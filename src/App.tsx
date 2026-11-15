@@ -1,29 +1,34 @@
 import { useState } from "react";
 import "./App.css";
 import { Button } from "./button";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 function App() {
-    let [clicked, setClicked] = useState(false);
+  const [clicked, setClicked] = useState(false);
+  const [name, setName] = useState("");
 
-    function click() {
-        setClicked(true)
-    }
+  async function greet() {
+    const msg = await invoke<string>("greet", { name: "Letov" });
+    setName(msg);
+  }
 
-    function reset() {
-        setClicked(false)
-    }
-
-    return (
-        <main className="container">
-            <div className="p-5">
-                <p>{clicked ? "" : "not"} clicked</p>
-                <div className="flex items-center gap-2">
-                  <Button onClick={click}>Click</Button>
-                  <Button onClick={reset}>Reset</Button>
-                </div>
-            </div>
-      </main>
-    );
+  return (
+    <main className="flex flex-col gap-3 p-5">
+      <div className="flex flex-row items-center gap-3">
+        <p aria-live="polite" className="text-sm text-neutral-300">
+          {clicked ? "clicked" : "not clicked"}
+        </p>
+        <Button onClick={() => setClicked(true)}>Click</Button>
+        <Button variant="secondary" onClick={() => setClicked(false)}>Reset</Button>
+        <Button>Record</Button>
+        <Button onClick={greet}>Greet</Button>
+        <Button onClick={() => void getCurrentWindow().setTheme("dark")}>Dark</Button>
+        <Button onClick={() => void getCurrentWindow().setTheme("light")}>Light</Button>
+      </div>
+      <p>greet: {name || "no name"}</p>
+    </main>
+  );
 }
 
 export default App;
