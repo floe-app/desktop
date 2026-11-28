@@ -57,7 +57,7 @@ pub fn image(scene: &Scene, w: u32, h: u32) -> Arc<RenderImage> {
 }
 /// RenderImage uses BGRA bytes even though the frame container is named RgbaImage.
 pub fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
-    for p in pixels.chunks_exact_mut(4) {
+    for p in pixels.as_chunks_mut::<4>().0 {
         p.swap(0, 2)
     }
     let frame =
