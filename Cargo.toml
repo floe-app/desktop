@@ -28,7 +28,6 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features =
 ] }
 
 # --- general purpose ------------------------------------------------------------
-thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "5"
