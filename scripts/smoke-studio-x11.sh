@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end GUI check on a PRIVATE virtual desktop. Never records the caller's desktop.
 # Usage: scripts/smoke-studio-x11.sh /absolute/path/to/floe /new/output/directory
-# Requires Xvfb, xauth, xdotool, ImageMagick (import), FFmpeg/ffprobe, Python and a GPUI-capable GPU/driver.
+# Requires Xvfb, xauth, xdotool, ImageMagick (import and convert), FFmpeg/ffprobe, Python and a GPUI-capable GPU/driver.
 set -euo pipefail
 if [[ ${1:-} != --isolated ]]; then
   [[ $# == 2 ]] || { echo 'Usage: smoke-studio-x11.sh <floe executable> <new output dir>' >&2; exit 2; }
@@ -20,9 +20,34 @@ id=''; for ((i=0; i<150; i++)); do
   [[ -z $id ]] || break; kill -0 "$app_pid"; sleep .1
 done
 [[ -n $id ]] || { echo 'Studio window did not open' >&2; exit 1; }
-xdotool windowfocus --sync "$id"; sleep .5
-import -window "$id" "$out/studio.png"
-xdotool key r; sleep 2; xdotool key Right; sleep .5; xdotool key Right; sleep .5; xdotool key r
+xdotool windowfocus --sync "$id"
+# A mapped window can still be a blank framebuffer while the GPU pipeline warms up.
+painted=0
+for ((i=0; i<80; i++)); do
+  import -window "$id" "$out/studio.png"
+  colors=$(convert "$out/studio.png" -sample 64x64 -format '%k' info:)
+  if ((colors > 16)); then painted=1; break; fi
+  kill -0 "$app_pid"; sleep .1
+done
+((painted)) || { echo 'Studio never painted its first frame' >&2; exit 1; }
+# Compare only the monitor, not a live timer, footer message or PNG metadata.
+stage_pixels() { convert "$1" -crop 400x100+50+245 +repage -depth 8 "RGB:$2"; }
+wait_stage() {
+  local mode=$1 baseline=$2 dest=$3
+  for ((i=0; i<80; i++)); do
+    kill -0 "$app_pid"
+    import -window "$id" "$dest.png"; stage_pixels "$dest.png" "$dest.rgb"
+    if cmp -s "$baseline" "$dest.rgb"; then
+      if [[ $mode == same ]]; then return 0; fi
+    elif [[ $mode == different ]]; then return 0; fi
+    sleep .1
+  done
+  echo "Stage did not become $mode: $dest" >&2; return 1
+}
+stage_pixels "$out/studio.png" "$out/studio.rgb"
+xdotool key Right; wait_stage different "$out/studio.rgb" "$out/alternate"
+xdotool key Left; wait_stage same "$out/studio.rgb" "$out/reset"
+xdotool key r; sleep 3; xdotool key r
 wait_for() {
   local name=$1
   for ((i=0; i<300; i++)); do
@@ -44,13 +69,8 @@ assert (video['codec_name'], video['r_frame_rate']) == ('h264', '30/1')
 assert int(video['nb_frames']) > 1 and 0 < video['width'] <= 1280 and 0 < video['height'] <= 720
 print('Export:', video)
 PY
-import -window "$id" "$out/before.png"; xdotool key p; sleep 1
-import -window "$id" "$out/preview.png"; xdotool key p; sleep .4
-import -window "$id" "$out/after.png"
-# Compare decoded pixels in the stage, not dates in PNG headers or status/footer text.
-for file in before preview after; do
-  ffmpeg -v error -y -i "$out/$file.png" -vf crop=400:100:50:245 -threads 1 -f rawvideo -pix_fmt rgb24 "$out/$file.rgb"
-done
-! cmp -s "$out/before.rgb" "$out/preview.rgb" || { echo 'Frame preview did not change the stage' >&2; exit 1; }
-cmp "$out/before.rgb" "$out/after.rgb"; rm "$out/"*.rgb
-echo "Capture, styled export and preview/reset passed. Inspect files in $out."
+import -window "$id" "$out/before.png"; stage_pixels "$out/before.png" "$out/before.rgb"
+xdotool key p; wait_stage different "$out/before.rgb" "$out/preview"
+xdotool key p; wait_stage same "$out/before.rgb" "$out/after"
+rm "$out/"*.rgb
+echo "Scene switching, capture, styled export and preview/reset passed. Inspect files in $out."
