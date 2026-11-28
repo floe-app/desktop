@@ -1,0 +1,212 @@
+use super::*;
+
+#[test]
+fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
+    let scene = floe_core::scene::preset("bare").unwrap().scene;
+    let layout = FrameLayout::new(8, 8, &scene);
+    let source = vec![255; 8 * 8 * 4];
+    let mut out = vec![0; source.len()];
+    layout.compose(
+        &source,
+        Camera::IDENTITY,
+        Some(Vec2::new(1., 1.)),
+        1.,
+        &mut out,
+    );
+    assert_eq!(&out[out.len() - 4..], &[24, 24, 24, 255]);
+}
+
+#[test]
+fn full_bleed_matches_sampler_with_and_without_zoom_and_cursor() {
+    let scene = floe_core::scene::preset("bare").unwrap().scene;
+    let fast = FrameLayout::new(34, 26, &scene);
+    assert!(fast.base.is_none());
+    let mut reference = FrameLayout::new(34, 26, &scene);
+    let source: Vec<_> = (0..34 * 26 * 4).map(|idx| (idx % 251) as u8).collect();
+    // Force the general matte + viewport sampler even for an identity view.
+    reference.base = Some(vec![0xff; source.len()]);
+    for cam in [
+        Camera::IDENTITY,
+        Camera {
+            center: Vec2::new(0.6, 0.4),
+            scale: 2.,
+        },
+    ] {
+        for cursor in [None, Some(Vec2::new(0.58, 0.4))] {
+            let mut actual = vec![0; source.len()];
+            let mut expected = actual.clone();
+            fast.compose(&source, cam, cursor, 1., &mut actual);
+            reference.compose(&source, cam, cursor, 1., &mut expected);
+            assert_eq!(actual, expected);
+        }
+    }
+}
+
+struct TestTake(PathBuf);
+impl TestTake {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "floe-private-{}-{label}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("take.json"),
+            serde_json::to_vec(&Take {
+                version: 1,
+                scene: Scene::default(),
+                pointer: Default::default(),
+                duration: 1.0,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        Self(dir)
+    }
+    fn jobs(&self) -> Vec<PathBuf> {
+        fs::read_dir(self.0.join("renders"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect()
+    }
+    fn logs(&self, job: &Path, outcome: &str) -> (String, String) {
+        let read = |file| {
+            let log = fs::read_to_string(job.join(file)).unwrap();
+            assert!(!log.contains("floe-private-"), "{log}");
+            assert!(
+                log.contains(outcome) && log.contains("export_elapsed_ms="),
+                "{log}"
+            );
+            log
+        };
+        (read("decode.log"), read("render.log"))
+    }
+}
+impl Drop for TestTake {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn real_export_then_truncated_decode_keeps_source_and_last_export() {
+    let take = TestTake::new("truncated");
+    let src = take.0.join("source.mkv");
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=128x72:rate=30:duration=1",
+                "-c:v",
+                "ffv1",
+                "-threads",
+                "1",
+                "source.mkv"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let original = fs::read(&src).unwrap();
+    let good = export(&take.0, None).unwrap();
+    assert_eq!(fs::read(&src).unwrap(), original);
+    let published = fs::read(&good).unwrap();
+    let verified = program("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&good)
+        .output()
+        .unwrap();
+    assert!(verified.status.success());
+    assert_eq!(String::from_utf8(verified.stdout).unwrap().trim(), "30");
+    let good_job = good.parent().unwrap();
+    let (decode, render) = take.logs(good_job, "export_status=success");
+    assert!(
+        decode.contains("frames_decoded=30 ") && decode.contains("input_size=128x72"),
+        "{decode}"
+    );
+    assert!(
+        render.contains("frames_submitted=30 ") && render.contains("codec=libx264"),
+        "{render}"
+    );
+
+    let truncated = &original[..original.len() / 2];
+    fs::write(&src, truncated).unwrap();
+    export(&take.0, None).unwrap_err();
+    let bad_job = take.jobs().into_iter().find(|p| p != good_job).unwrap();
+    let (decode, render) = take.logs(&bad_job, "export_status=failed");
+    assert!(
+        decode.contains("expected_frames_approx=30") && !decode.contains("frames_decoded=30 "),
+        "{decode}"
+    );
+    assert!(
+        decode
+            .lines()
+            .any(|line| !line.starts_with("floe decode:") && !line.trim().is_empty()),
+        "FFmpeg stderr missing: {decode}"
+    );
+    assert!(render.contains("error=") && !bad_job.join("Floe.mp4").exists());
+    assert_eq!(fs::read(good).unwrap(), published);
+    assert_eq!(fs::read(src).unwrap(), truncated);
+}
+
+#[test]
+fn failed_probes_log_stderr_for_invalid_and_missing_media() {
+    for data in [None, Some(b"not a movie".as_slice())] {
+        let take = TestTake::new("probe");
+        let src = take.0.join("source.mkv");
+        if let Some(bytes) = data {
+            fs::write(&src, bytes).unwrap();
+        }
+        export(&take.0, None).unwrap_err();
+        let job = &take.jobs()[0];
+        let (decode, render) = take.logs(job, "export_status=failed stage=probe");
+        assert!(
+            decode
+                .lines()
+                .any(|line| !line.starts_with("floe decode:") && line.contains("source.mkv")),
+            "ffprobe stderr missing: {decode}"
+        );
+        assert!(decode.contains("frames_decoded=0 ") && render.contains("frames_submitted=0 "));
+        assert!(!job.join("Floe.mp4").exists());
+        assert_eq!(fs::read(src).ok().as_deref(), data);
+    }
+}
+
+#[test]
+fn unreadable_metadata_logs_without_echoing_metadata_or_touching_source() {
+    let take = TestTake::new("metadata");
+    let metadata = br#"{"version":"sensitive metadata"}"#;
+    fs::write(take.0.join("take.json"), metadata).unwrap();
+    fs::write(take.0.join("source.mkv"), b"leave untouched").unwrap();
+    export(&take.0, None).unwrap_err();
+    let job = &take.jobs()[0];
+    let (decode, render) = take.logs(job, "export_status=failed stage=metadata");
+    assert!(render.contains("Invalid take.json") && !render.contains("sensitive metadata"));
+    assert!(decode.contains("frames_decoded=0 ") && !decode.contains("sensitive metadata"));
+    assert_eq!(fs::read(take.0.join("take.json")).unwrap(), metadata);
+    assert_eq!(
+        fs::read(take.0.join("source.mkv")).unwrap(),
+        b"leave untouched"
+    );
+    assert!(!job.join("Floe.mp4").exists());
+}
