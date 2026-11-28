@@ -1,0 +1,17 @@
+[package]
+name = "floe-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+gpui.workspace = true
+floe-core.workspace = true
+floe-capture.workspace = true
+image.workspace = true
+
+[lints]
+workspace = true

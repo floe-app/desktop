@@ -1,58 +1,114 @@
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: "1"
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  checks:
-    runs-on: ubuntu-22.04
+  lint:
+    name: Format and clippy (Linux)
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: scripts/ci/setup-rust.sh
+      - name: Install native dependencies
+        run: scripts/ci/install-linux-deps.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Install Linux dependencies
+  test:
+    name: Build and test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-24.04
+          # Windows: GPUI's build script needs fxc.exe (Windows SDK, preinstalled) for release
+          # builds and rc.exe/MSVC for the embedded manifest.
+          - name: Windows x86_64
+            os: windows-2025
+          # macOS 15 / Xcode 16 ships the Metal compiler GPUI's build script calls via xcrun.
+          - name: macOS arm64
+            os: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: scripts/ci/setup-rust.sh
+      - name: Install native dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/ci/install-linux-deps.sh
+      - name: Ensure Metal toolchain (macOS)
+        if: runner.os == 'macOS'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev \
-            librsvg2-dev patchelf
-
-      - uses: pnpm/action-setup@v4
+          # gpui-pre-apple's build.rs runs `xcrun -sdk macosx metal` / `metallib`. Xcode 26+ ships
+          # the Metal toolchain as a separate component, so fetch it if this image lacks it.
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          version: 10
+          shared-key: test-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install and verify ffmpeg, ffprobe and libx264
+        run: scripts/ci/setup-ffmpeg.sh
+      - name: Build all crates and test targets
+        run: cargo build --workspace --all-targets --locked
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Check the release profile (Windows)
+        if: runner.os == 'Windows'
+        # Release builds compile GPUI's HLSL shaders with fxc.exe and embed the manifest;
+        # `check` runs those build scripts without paying for LTO.
+        run: cargo check --release -p floe --locked
 
-      - uses: actions/setup-node@v4
+  release-metadata:
+    name: Release metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-          cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm tsc --noEmit
-
-      - name: Build frontend
-        run: pnpm build
-
-      - name: Rust format
-        working-directory: src-tauri
-        run: cargo fmt --check
-
-      - name: Rust clippy
-        working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+          persist-credentials: false
+      - name: Versions and Cargo.lock are consistent
+        run: |
+          version="$(python3 - <<'PY'
+          import tomllib
+          print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])
+          PY
+          )"
+          python3 scripts/release/check-tag.py "v${version}"
