@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# End-to-end GUI check on a PRIVATE virtual desktop. Never records the caller's desktop.
+# Usage: scripts/smoke-studio-x11.sh /absolute/path/to/floe /new/output/directory
+# Requires Xvfb, xauth, xdotool, ImageMagick (import), FFmpeg/ffprobe, Python and a GPUI-capable GPU/driver.
+set -euo pipefail
+if [[ ${1:-} != --isolated ]]; then
+  [[ $# == 2 ]] || { echo 'Usage: smoke-studio-x11.sh <floe executable> <new output dir>' >&2; exit 2; }
+  app=$(realpath "$1"); [[ -x $app ]]
+  mkdir "$2"; out=$(realpath "$2")
+  # Xvfb chooses a free server number; unsetting Wayland prevents GPUI opening the host compositor.
+  exec env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' "$0" --isolated "$app" "$out"
+fi
+app=$2; out=$3
+export FLOE_LIBRARY="$out/library" XDG_RUNTIME_DIR="$out/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+"$app" >"$out/studio.log" 2>&1 & app_pid=$!
+trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+id=''; for ((i=0; i<150; i++)); do
+  id=$(xdotool search --onlyvisible --name '^Floe \| Capture studio$' 2>/dev/null | head -1 || true)
+  [[ -z $id ]] || break; kill -0 "$app_pid"; sleep .1
+done
+[[ -n $id ]] || { echo 'Studio window did not open' >&2; exit 1; }
+xdotool windowfocus --sync "$id"; sleep .5
+import -window "$id" "$out/studio.png"
+xdotool key r; sleep 2; xdotool key Right; sleep .5; xdotool key Right; sleep .5; xdotool key r
+wait_for() {
+  local name=$1
+  for ((i=0; i<300; i++)); do
+    if compgen -G "$FLOE_LIBRARY/$name" >/dev/null; then return 0; fi
+    kill -0 "$app_pid" || return 1; sleep .1
+  done
+  echo "Timed out waiting for $name" >&2; return 1
+}
+wait_for 'Take-*/take.json'; sleep .4
+xdotool key e; wait_for 'Take-*/renders/Take-*/Floe.mp4'; sleep .4
+mp4=("$FLOE_LIBRARY"/Take-*/renders/Take-*/Floe.mp4)
+ffprobe -v error -show_entries stream=codec_name,codec_type,width,height,r_frame_rate,nb_frames -of json "${mp4[0]}" >"$out/probe.json"
+python3 - "$out/probe.json" <<'PY'
+import json, sys
+streams = json.load(open(sys.argv[1]))['streams']
+assert len(streams) == 1
+video = streams[0]
+assert (video['codec_name'], video['r_frame_rate']) == ('h264', '30/1')
+assert int(video['nb_frames']) > 1 and 0 < video['width'] <= 1280 and 0 < video['height'] <= 720
+print('Export:', video)
+PY
+import -window "$id" "$out/before.png"; xdotool key p; sleep 1
+import -window "$id" "$out/preview.png"; xdotool key p; sleep .4
+import -window "$id" "$out/after.png"
+# Compare decoded pixels in the stage, not dates in PNG headers or status/footer text.
+for file in before preview after; do
+  ffmpeg -v error -y -i "$out/$file.png" -vf crop=400:100:50:245 -threads 1 -f rawvideo -pix_fmt rgb24 "$out/$file.rgb"
+done
+! cmp -s "$out/before.rgb" "$out/preview.rgb" || { echo 'Frame preview did not change the stage' >&2; exit 1; }
+cmp "$out/before.rgb" "$out/after.rgb"; rm "$out/"*.rgb
+echo "Capture, styled export and preview/reset passed. Inspect files in $out."
