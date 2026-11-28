@@ -11,6 +11,7 @@ Produces in --out:
 Zip layout:
   floe.exe
   install-ffmpeg-windows.ps1   downloads ffmpeg/ffprobe (libx264) next to floe.exe
+  check-windows.ps1            verifies local capture/codec support without recording
   README.txt
   LICENSE*                     if the repository has licence files at its root
 
@@ -33,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = """\
 Floe {version} (Windows x64, prerelease)
 
-Run floe.exe.
+Run floe.exe after installing the encoder.
 
 Floe records and exports video by running ffmpeg and ffprobe, and encodes H.264 with libx264,
 so they must be available. They are NOT included in this download (the common Windows builds
@@ -43,7 +44,10 @@ are GPL-licensed). Install them once with the bundled script, from this folder:
 
 It downloads a pinned gyan.dev ffmpeg build, checks its SHA-256, and places ffmpeg.exe and
 ffprobe.exe next to floe.exe, where Windows finds them without any PATH change. If you already
-have an ffmpeg build with libx264 on PATH, you can skip this.
+have an ffmpeg build with libx264 on PATH, you can skip this. To check your setup without
+recording your screen:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\\check-windows.ps1
 
 Verify this download: compare the SHA-256 of the zip with the .sha256 file published next to it
 (PowerShell: Get-FileHash .\\floe-{version}-windows-x86_64.zip).
@@ -92,6 +96,7 @@ def main() -> None:
     base = f"floe-{args.version}-windows-x86_64"
     files: dict[str, bytes] = {
         "floe.exe": args.exe.read_bytes(),
+        "check-windows.ps1": (ROOT / "scripts" / "check-windows.ps1").read_bytes(),
         "install-ffmpeg-windows.ps1": (ROOT / "scripts" / "install-ffmpeg-windows.ps1").read_bytes(),
         "README.txt": README.format(version=args.version).replace("\n", "\r\n").encode("utf-8"),
     }
@@ -121,9 +126,8 @@ def main() -> None:
         names = zf.namelist()
         if any("\\" in n for n in names):
             sys.exit("archive contains backslash entry names")
-        for expected in (f"{base}/floe.exe", f"{base}/install-ffmpeg-windows.ps1", f"{base}/README.txt"):
-            if expected not in names:
-                sys.exit(f"archive is missing {expected}")
+        if set(names) != {f"{base}/{name}" for name in files}:
+            sys.exit("archive does not contain the expected release files")
         if zf.read(f"{base}/floe.exe") != files["floe.exe"]:
             sys.exit("floe.exe in the archive differs from the input")
 

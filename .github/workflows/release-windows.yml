@@ -45,8 +45,14 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          git fetch --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/${DEFAULT_BRANCH}"; then
+          # checkout with fetch-depth: 0 already fetched all branches and tags.
+          # Do not fetch again: this private checkout deliberately keeps no credentials.
+          default_ref="refs/remotes/origin/${DEFAULT_BRANCH}"
+          git show-ref --verify --quiet "$default_ref" || {
+            echo "::error::checkout did not contain $default_ref"
+            exit 1
+          }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$default_ref"; then
             echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not reachable from ${DEFAULT_BRANCH}; merge before releasing"
             exit 1
           fi
