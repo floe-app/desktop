@@ -48,7 +48,7 @@ jobs:
   test:
     name: Build and test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 120 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -107,6 +107,29 @@ jobs:
         # Release builds compile GPUI's HLSL shaders with fxc.exe and embed the manifest;
         # `check` runs those build scripts without paying for LTO.
         run: cargo check --release -p floe --locked
+      # Existing manual CI trigger: test the exact branch's unsigned release build before tagging.
+      - name: Read candidate version
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+        id: candidate
+        run: python scripts/release/check-tag.py --workspace-version
+      - name: Build and package Windows candidate
+        if: steps.candidate.outcome == 'success'
+        env:
+          VERSION: ${{ steps.candidate.outputs.version }}
+        run: |
+          cargo build --release --locked -p floe
+          python scripts/package-windows.py --version "$VERSION" --exe target/release/floe.exe --out dist
+          (cd dist && sha256sum --check --strict "floe-${VERSION}-windows-x86_64.zip.sha256")
+      - name: Upload unsigned candidate for native testing
+        if: steps.candidate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: floe-candidate-${{ steps.candidate.outputs.version }}-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
 
   release-metadata:
     name: Release metadata
@@ -117,10 +140,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Versions and Cargo.lock are consistent
-        run: |
-          version="$(python3 - <<'PY'
-          import tomllib
-          print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])
-          PY
-          )"
-          python3 scripts/release/check-tag.py "v${version}"
+        run: python3 scripts/release/check-tag.py --workspace-version
+      - name: Check release packaging
+        run: python3 -m unittest discover -s scripts/release -p 'test_*.py'

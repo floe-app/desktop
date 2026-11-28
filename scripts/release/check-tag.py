@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fail unless a release tag matches the version Cargo will actually build.
 
-Usage: check-tag.py <tag>      (e.g. v0.1.0-alpha.1)
+Usage: check-tag.py <tag>      (e.g. v0.2.0 or v0.2.0-rc.1)
+       check-tag.py --workspace-version   (untagged candidate or CI check)
 
 Checks, using only the standard library (no cargo/rustup needed):
   * tag is `v` + a SemVer 2.0.0 version
@@ -9,7 +10,7 @@ Checks, using only the standard library (no cargo/rustup needed):
   * every workspace member either inherits it (`version.workspace = true`) or equals it
   * Cargo.lock lists every workspace crate at that version (i.e. it is not stale)
 
-Writes `version=<x>` to $GITHUB_OUTPUT when set.
+Writes `version=<x>` and `prerelease=true|false` to $GITHUB_OUTPUT when set.
 """
 from __future__ import annotations
 
@@ -34,9 +35,16 @@ def fail(message: str) -> None:
 
 def main(argv: list[str]) -> None:
     if len(argv) != 2:
-        fail("usage: check-tag.py <tag>")
+        fail("usage: check-tag.py <tag> | --workspace-version")
     tag = argv[1].removeprefix("refs/tags/")
     root = Path(__file__).resolve().parents[2]
+
+    manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    cargo_version = manifest.get("workspace", {}).get("package", {}).get("version")
+    if not cargo_version:
+        fail("Cargo.toml has no [workspace.package].version")
+    if argv[1] == "--workspace-version":
+        tag = f"v{cargo_version}"
 
     if not tag.startswith("v") or not SEMVER.match(tag[1:]):
         fail(f"tag {tag!r} must be 'v' followed by a SemVer version, e.g. v0.1.0 or v0.1.0-alpha.1")
@@ -44,10 +52,6 @@ def main(argv: list[str]) -> None:
     if "+" in tag_version:
         fail(f"tag {tag!r} must not carry build metadata (+...); Cargo versions and release names would disagree")
 
-    manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
-    cargo_version = manifest.get("workspace", {}).get("package", {}).get("version")
-    if not cargo_version:
-        fail("Cargo.toml has no [workspace.package].version")
     if cargo_version != tag_version:
         fail(f"tag {tag!r} does not match Cargo workspace version {cargo_version!r} (expected tag v{cargo_version})")
 
@@ -79,6 +83,7 @@ def main(argv: list[str]) -> None:
     if output:
         with open(output, "a", encoding="utf-8") as handle:
             handle.write(f"version={cargo_version}\n")
+            handle.write("prerelease=true\n" if "-" in cargo_version else "prerelease=false\n")
 
 
 if __name__ == "__main__":
