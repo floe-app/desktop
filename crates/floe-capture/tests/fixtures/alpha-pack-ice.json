@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scene": {
+    "preset": "pack-ice",
+    "background": {"type":"dither", "field":{"kind":"floes", "scale":4.5, "speed":0.0, "seed":11}, "mask":null, "matrix":"bayer4", "cell":4, "palette":["#070a0e", "#0f1a24", "#5cc8e8"], "gain":1.0, "bias":0.0},
+    "padding":0.09, "corner_radius":0.022, "shadow":0.7,
+    "cursor":{"size":1.5,"smoothing":"smooth","click_ripple":true},
+    "zoom":{"enabled":true,"scale":2.0,"lead_in":0.45,"hold":1.6,"merge_gap":1.2}
+  },
+  "pointer": {"samples":[{"t":0.0,"pos":{"x":0.5,"y":0.5}},{"t":1.0,"pos":{"x":0.5,"y":0.5}}], "clicks":[]},
+  "duration":1.0
+}
