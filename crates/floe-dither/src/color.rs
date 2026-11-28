@@ -125,10 +125,23 @@ impl<'de> Deserialize<'de> for Rgba8 {
 ///
 /// With two stops this is a classic 1-bit dither. More stops give a
 /// posterised multi-tone look while still only ever showing palette colours.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Palette {
     stops: Vec<Rgba8>,
+}
+
+// Project JSON is an input boundary: do not construct a palette that pick() cannot index.
+impl<'de> Deserialize<'de> for Palette {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stops = Vec::<Rgba8>::deserialize(deserializer)?;
+        if stops.len() < 2 {
+            return Err(D::Error::custom(
+                "a palette must contain at least two colours",
+            ));
+        }
+        Ok(Self { stops })
+    }
 }
 
 impl Palette {
@@ -209,6 +222,13 @@ mod tests {
             assert_eq!(palette.pick(7.5, threshold), palette.ink());
             assert_eq!(palette.pick(-3.0, threshold), palette.paper());
             assert!(palette.stops().contains(&palette.pick(0.4, threshold)));
+        }
+    }
+
+    #[test]
+    fn invalid_project_palettes_are_rejected() {
+        for value in ["[]", r##"["#101010"]"##] {
+            assert!(serde_json::from_str::<Palette>(value).is_err());
         }
     }
 
