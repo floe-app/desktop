@@ -3,5 +3,3 @@
 *.mp4
 *.mkv
 .DS_Store
-# legacy frontend (removed together with the Tauri shell)
-node_modules/
