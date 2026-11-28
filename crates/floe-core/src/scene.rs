@@ -1,9 +1,5 @@
-//! Scenes: how a recording is framed and dressed.
-//!
-//! A [`Scene`] is the full "look" of a shot: the background behind the
-//! recording, how the recording is inset and rounded, how the cursor is
-//! drawn and how the camera behaves. Ready-made scenes ([`presets`]) are
-//! simply named `Scene` values the user can apply with one click.
+//! Version-1 framing metadata. New takes are full bleed; the old scene
+//! definitions remain available for reading and reproducing earlier projects.
 
 use floe_dither::{DitherSpec, Field, Matrix, Palette, Rgba8};
 use serde::{Deserialize, Serialize};
@@ -83,7 +79,17 @@ impl Scene {
 
 impl Default for Scene {
     fn default() -> Self {
-        presets().swap_remove(0).scene
+        Self {
+            preset: None,
+            background: Background::Solid {
+                color: Rgba8::rgb(0x000000),
+            },
+            padding: 0.0,
+            corner_radius: 0.0,
+            shadow: 0.0,
+            cursor: CursorStyle::default(),
+            zoom: ZoomConfig::default(),
+        }
     }
 }
 
@@ -105,8 +111,7 @@ const GLACIER: Rgba8 = Rgba8::rgb(0x5cc8e8);
 const ICE: Rgba8 = Rgba8::rgb(0xe6f2f7);
 const EMBER: Rgba8 = Rgba8::rgb(0xff6a3d);
 
-/// The built-in scenes, in the order they appear in the picker. The first
-/// entry is the default for new recordings.
+/// Historical presets. Keep identifiers and values stable for version-1 projects.
 pub fn presets() -> Vec<ScenePreset> {
     let scene =
         |id: &'static str, background: Background, padding: f32, radius: f32, shadow: f32| Scene {
@@ -302,10 +307,14 @@ mod tests {
     }
 
     #[test]
-    fn new_takes_use_an_untextured_scene_without_retiring_pack_ice() {
+    fn new_takes_are_full_bleed_without_retiring_pack_ice() {
         let default = Scene::default();
-        assert_eq!(default.preset.as_deref(), Some("blue-hour"));
-        assert!(matches!(default.background, Background::Gradient { .. }));
+        assert!(default.preset.is_none());
+        assert!(matches!(default.background, Background::Solid { .. }));
+        assert_eq!(
+            (default.padding, default.corner_radius, default.shadow),
+            (0., 0., 0.)
+        );
         assert!(matches!(
             preset("pack-ice").unwrap().scene.background,
             Background::Dither(_)
