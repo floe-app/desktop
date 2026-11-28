@@ -1,7 +1,7 @@
-//! The inspector describes the real backend, not a list of prospective features.
+//! Read-only source facts, Windows pointer treatment and one explicit export action.
 use super::*;
 
-fn property(key: &'static str, value: impl Into<SharedString>) -> Div {
+fn property(key: &'static str, value: &'static str) -> Div {
     row().justify_between().gap_2().child(body(key)).child(text(
         value,
         13.,
@@ -9,15 +9,11 @@ fn property(key: &'static str, value: impl Into<SharedString>) -> Div {
         FontWeight::MEDIUM,
     ))
 }
-fn switch(on: bool, enabled: bool) -> Div {
+fn section_tag(icon_id: Icon, caption: &'static str) -> Div {
     row()
-        .w(px(30.))
-        .h(px(17.))
-        .px(px(3.))
-        .rounded_full()
-        .bg(rgb(if on && enabled { ACCENT } else { LINE }))
-        .when(on, |e| e.justify_end())
-        .child(dot(if on && enabled { ON_ACCENT } else { MUTED }, 11.))
+        .gap(px(8.))
+        .child(icon(icon_id, 16., ACCENT))
+        .child(mono(caption, 11., ACCENT))
 }
 impl Studio {
     fn motion_option(&self, zoom: bool, cx: &Context<Self>) -> AnyElement {
@@ -26,136 +22,135 @@ impl Studio {
         } else {
             ("smooth", "Smooth cursor", self.smooth)
         };
-        let enabled = !self.busy();
+        let switch = row()
+            .w(px(29.))
+            .h(px(17.))
+            .px(px(3.))
+            .rounded_full()
+            .bg(rgb(if on { BRAND } else { LINE }))
+            .when(on, |e| e.justify_end())
+            .child(dot(TEXT, 11.));
         let line = row()
-            .h(px(29.))
+            .min_h(px(30.))
             .justify_between()
-            .px(px(4.))
-            .gap_2()
-            .rounded(px(5.))
+            .px(px(3.))
+            .rounded(px(4.))
             .border_1()
             .border_color(transparent_black())
-            .child(text(name, 13., TEXT, FontWeight::NORMAL))
+            .child(body(name))
             .child(
                 row()
-                    .gap(px(7.))
+                    .gap(px(6.))
                     .child(text(
                         if on { "On" } else { "Off" },
                         11.,
                         MUTED,
-                        FontWeight::MEDIUM,
+                        FontWeight::NORMAL,
                     ))
-                    .child(switch(on, enabled)),
+                    .child(switch),
             );
-        if !enabled {
+        if self.busy() {
             return line.into_any_element();
         }
-        line.id(id)
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Switch)
-            .aria_label(name)
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(RAISED)))
-            .focus_visible(|s| s.border_color(rgb(TEXT)))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if !s.busy() {
-                    if zoom {
-                        s.zoom = !s.zoom;
-                    } else {
-                        s.smooth = !s.smooth;
+        self.desk_control(
+            line.id(id)
+                .focusable()
+                .tab_stop(true)
+                .role(Role::Switch)
+                .aria_label(name)
+                .aria_toggled(on.into())
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(RAISED)))
+                .focus_visible(|s| s.border_color(rgb(TEXT)))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if !s.busy() {
+                        s.clear_review(w, cx);
+                        if zoom {
+                            s.zoom = !s.zoom
+                        } else {
+                            s.smooth = !s.smooth
+                        }
+                        cx.notify()
                     }
-                    cx.notify();
-                }
-            }))
-            .into_any_element()
+                })),
+        )
+        .into_any_element()
     }
     pub(super) fn inspector(&self, cx: &Context<Self>) -> Div {
-        let source = if floe_capture::supported() {
-            floe_capture::source_label()
-        } else {
-            "Capture unavailable"
-        };
-        let source_note = if !floe_capture::supported() {
-            "Scene previews work in this session."
-        } else if cfg!(windows) {
-            "Records the entire virtual desktop."
-        } else if cfg!(target_os = "macos") {
-            "First screen input · experimental"
-        } else {
-            "Records the entire X11 display."
-        };
-        let capture = col()
+        let src = col()
+            .gap(px(14.))
             .p(px(16.))
-            .gap(px(12.))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(icon(Icon::Monitor, 17., ACCENT))
-                    .child(label("Desktop source")),
-            )
-            .child(
+            .child(section_tag(Icon::Monitor, "SOURCE"))
+            .child(text(
+                if self.supported {
+                    floe_capture::source_label()
+                } else {
+                    "Unavailable"
+                },
+                18.,
+                TEXT,
+                FontWeight::MEDIUM,
+            ));
+        let src = if self.supported {
+            src.child(
                 col()
-                    .gap(px(3.))
-                    .child(text(source, 16., TEXT, FontWeight::SEMIBOLD))
-                    .child(body(source_note)),
-            )
-            .when(floe_capture::supported(), |el| {
-                el.child(property("Frame rate", "30 fps"))
+                    .gap(px(8.))
+                    .child(property("Capture rate", "30 fps"))
                     .child(property("Audio", "Not recorded"))
-            });
-        let motion = col().p(px(16.)).gap(px(8.)).child(label("Pointer motion"));
-        let motion = if cfg!(windows) {
-            motion
-                .child(self.motion_option(true, cx))
-                .child(self.motion_option(false, cx))
-        } else if floe_capture::supported() {
-            motion.child(body("The system cursor is part of the video. Zoom and smoothing use Windows pointer data."))
+                    .when(!cfg!(windows), |el| {
+                        el.child(property("Pointer", "System cursor"))
+                    }),
+            )
+            .when(cfg!(windows), |el| {
+                el.child(rule()).child(
+                    col()
+                        .gap(px(2.))
+                        .child(self.motion_option(true, cx))
+                        .child(self.motion_option(false, cx)),
+                )
+            })
         } else {
-            motion.child(body(
-                "Click zoom and cursor smoothing are available with Windows capture.",
-            ))
+            src.child(body("You can still review and export saved takes."))
         };
-        let setup = panel().child(capture).child(rule()).child(motion);
         let export_cmd = if self.take.is_some() && !self.busy() {
-            button("export", "Export styled MP4")
-                .aria_keyshortcuts("E")
-                .on_click(cx.listener(|s, _, _, cx| s.render_take(cx)))
-                .into_any_element()
+            self.desk_control(
+                button("export", "Export MP4")
+                    .w_full()
+                    .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
+            )
+            .into_any_element()
         } else {
             inactive(if self.exporting {
-                "Rendering MP4…"
+                "Exporting…"
             } else {
-                "Export styled MP4"
+                "Export MP4"
             })
+            .w_full()
             .into_any_element()
         };
-        let mut out = col().p(px(16.)).gap(px(12.)).child(
-            row()
-                .gap(px(8.))
-                .child(icon(Icon::Export, 16., ACCENT))
-                .child(label("Export")),
-        );
-        out = if let Some(p) = &self.take {
-            out.child(
-                col()
-                    .gap(px(4.))
-                    .child(mono(name(p), 11., TEXT).truncate())
-                    .child(body(format!(
-                        "{} scene · H.264 MP4",
-                        self.presets[self.selected].name
-                    ))),
-            )
-        } else {
-            out.child(body(
-                "Record a take to export a styled MP4. Your original stays untouched.",
-            ))
-        };
-        col()
+        let delivery = col()
+            .p(px(16.))
             .gap(px(14.))
-            .child(title("Recording setup"))
-            .child(setup)
-            .child(panel().child(out.child(export_cmd)))
+            .child(section_tag(Icon::Export, "OUTPUT"))
+            .child(
+                col()
+                    .gap(px(8.))
+                    .child(property("Format", "H.264 / MP4"))
+                    .child(property("Framing", "Edge to edge")),
+            )
+            .child(export_cmd)
+            .child(body(if self.take.is_some() {
+                "Exports a new file. The source stays unchanged."
+            } else {
+                "Record or select a take to export."
+            }));
+        col()
+            .gap(px(13.))
+            .child(row().justify_between().child(title("Session")).child(mono(
+                "02  /  SETUP",
+                11.,
+                QUIET,
+            )))
+            .child(panel().child(src).child(rule()).child(delivery))
     }
 }
