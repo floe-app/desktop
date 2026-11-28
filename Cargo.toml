@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+default-members = ["crates/floe"]
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.100"
+authors = ["Floe contributors"]
+repository = "https://github.com/floe-app/desktop"
+publish = false
+
+[workspace.dependencies]
+# --- internal crates ---------------------------------------------------------
+floe-core = { path = "crates/floe-core" }
+floe-dither = { path = "crates/floe-dither" }
+floe-capture = { path = "crates/floe-capture" }
+floe-ui = { path = "crates/floe-ui" }
+
+# --- GPUI ---------------------------------------------------------------------
+# Exact crates.io snapshot of Zed f126950; the platform crate owns native backends.
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = [
+    "font-kit",
+    "wayland",
+    "x11",
+] }
+
+# --- general purpose ------------------------------------------------------------
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+# Optimise dependencies even in debug builds: GPUI's text shaping, layout and
+# our dither rasteriser are painfully slow at opt-level 0.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
