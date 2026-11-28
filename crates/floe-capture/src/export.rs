@@ -178,8 +178,14 @@ impl FrameLayout {
         }
         if let Some(p) = cursor {
             let p = cam.project(p);
-            let tipx = (p.x * self.iw as f32) as i32;
-            let tipy = (p.y * self.ih as f32) as i32;
+            // Positions include both endpoints (Windows samples x / (width-1)).
+            // At the right or bottom edge the hotspot is on the last pixel,
+            // not one pixel past the frame. Keep off-viewport arrows clipped.
+            let tipx = (p.x * (self.iw - 1) as f32).round() as i32;
+            let tipy = (p.y * (self.ih - 1) as f32).round() as i32;
+            if tipx >= self.iw as i32 || tipy >= self.ih as i32 {
+                return;
+            }
             let k = (self.h as f32 / 680. * size).clamp(0.75, 4.);
             for j in 0..(16. * k) as i32 {
                 for i in 0..(12. * k) as i32 {
@@ -235,9 +241,11 @@ pub fn export(dir: &Path, override_scene: Option<Scene>) -> io::Result<PathBuf> 
     let partial = job.join("render.partial.mp4");
     let mut decode = Process(
         program("ffmpeg")
-            .args(["-v", "error", "-nostdin", "-i"])
+            .args(["-v", "error", "-xerror", "-nostdin", "-i"])
             .arg(&input)
             .args([
+                "-map",
+                "0:v:0",
                 "-an",
                 "-vf",
                 &format!("fps=30,scale={w}:{h}"),
@@ -316,9 +324,40 @@ pub fn export(dir: &Path, override_scene: Option<Scene>) -> io::Result<PathBuf> 
             job.display()
         )));
     }
+    // The Matroska demuxer can report premature EOF yet return success. Our
+    // silent capture has one video stream; the 30 fps conversion should span
+    // its probed duration (one frame of tolerance for timestamp rounding).
+    let expected = (src.duration * fps as f64).round() as u64;
+    if count.abs_diff(expected) > 1 {
+        return Err(err(format!(
+            "Incomplete export: decoded {count} frames, expected about {expected}. Inspect {}",
+            job.display()
+        )));
+    }
     let result = job.join("Floe.mp4");
     fs::rename(partial, &result)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
+        let scene = floe_core::scene::preset("bare").unwrap().scene;
+        let layout = FrameLayout::new(8, 8, &scene);
+        let source = vec![255; 8 * 8 * 4];
+        let mut out = vec![0; source.len()];
+        layout.compose(
+            &source,
+            Camera::IDENTITY,
+            Some(Vec2::new(1., 1.)),
+            1.,
+            &mut out,
+        );
+        assert_eq!(&out[out.len() - 4..], &[24, 24, 24, 255]);
+    }
 }
 
 mod preview;

@@ -3,7 +3,7 @@ mod export;
 pub use export::{PreviewFrame, backdrop, export, preview};
 #[cfg(windows)]
 mod windows_pointer;
-use floe_core::{CursorTrack, Scene};
+use floe_core::{CursorSample, CursorTrack, Scene};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -32,6 +32,13 @@ pub enum State {
     Error(String),
 }
 impl State {
+    // Stop may win the lock before the first encoder progress report arrives.
+    fn on_first_frame(&mut self, origin: Instant) {
+        if matches!(self, Self::Starting) {
+            *self = Self::Recording(origin);
+        }
+    }
+
     pub fn busy(&self) -> bool {
         matches!(self, Self::Starting | Self::Recording(_) | Self::Finalizing)
     }
@@ -147,7 +154,9 @@ impl Recording {
         let worker = thread::Builder::new()
             .name("floe-capture".into())
             .spawn(move || {
-                let result = record(&root, scene, rx, |s| *shared.lock().unwrap() = s);
+                let result = record(&root, scene, rx, |origin| {
+                    shared.lock().unwrap().on_first_frame(origin)
+                });
                 *shared.lock().unwrap() = match result {
                     Ok(dir) => State::Saved(dir),
                     Err(e) => State::Error(e.to_string()),
@@ -172,7 +181,7 @@ impl Recording {
 }
 impl Drop for Recording {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        self.stop();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
@@ -182,7 +191,7 @@ fn record(
     root: &Path,
     scene: Scene,
     stop: mpsc::Receiver<()>,
-    publish: impl Fn(State),
+    on_first_frame: impl Fn(Instant),
 ) -> io::Result<PathBuf> {
     let dir = fresh_dir(root)?;
     let log = dir.join("capture.log");
@@ -276,7 +285,6 @@ fn record(
             }
         }
     });
-    #[allow(unused_mut)]
     let mut pointer = CursorTrack::new();
     #[cfg(windows)]
     let mut sampler = windows_pointer::PointerSampler::new();
@@ -287,7 +295,7 @@ fn record(
             let o = now.checked_sub(t).unwrap_or(start).max(start);
             origin = Some(o);
             if stopping.is_none() {
-                publish(State::Recording(o));
+                on_first_frame(o);
             }
         }
         if stopping.is_none() {
@@ -305,7 +313,6 @@ fn record(
                     let _ = stdin.write_all(b"q\n");
                 }
                 stopping = Some(Instant::now());
-                publish(State::Finalizing);
             }
         }
         if let Some(status) = child.0.try_wait()? {
@@ -331,13 +338,7 @@ fn record(
     }
     let probe = export::probe(&dir.join("source.mkv"))?;
     let offset = origin.unwrap_or(start).duration_since(start).as_secs_f64();
-    for s in &mut pointer.samples {
-        s.t = (s.t - offset).max(0.).min(probe.duration)
-    }
-    pointer.clicks.retain_mut(|e| {
-        e.t -= offset;
-        (0.0..probe.duration).contains(&e.t)
-    });
+    trim_pointer(&mut pointer, offset, probe.duration);
     let take = Take {
         version: 1,
         scene,
@@ -348,4 +349,71 @@ fn record(
     serde_json::to_writer(fs::File::create(&temp)?, &take)?;
     fs::rename(temp, dir.join("take.json"))?;
     Ok(dir)
+}
+
+/// Crop the wall-clock samples to the actual media interval. Merely clamping
+/// timestamps piles up preroll samples at t=0 and starts the spring at the
+/// wrong position. Preserve the interpolated position at each cut instead.
+fn trim_pointer(pointer: &mut CursorTrack, offset: f64, duration: f64) {
+    let end = offset + duration;
+    if !pointer.is_empty() {
+        let first = pointer.position_at(offset);
+        let last = pointer.position_at(end);
+        pointer.samples.retain_mut(|s| {
+            let interior = offset < s.t && s.t < end;
+            s.t -= offset;
+            interior
+        });
+        pointer
+            .samples
+            .insert(0, CursorSample { t: 0., pos: first });
+        pointer.push_sample(duration, last);
+    }
+    pointer.clicks.retain_mut(|e| {
+        let in_media = (offset..end).contains(&e.t);
+        e.t -= offset;
+        in_media
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use floe_core::{MouseButton, Vec2};
+
+    #[test]
+    fn late_first_frame_never_reopens_a_stopping_recording() {
+        let now = Instant::now();
+        let mut state = State::Starting;
+        state.on_first_frame(now);
+        assert!(matches!(state, State::Recording(t) if t == now));
+        let mut state = State::Finalizing;
+        state.on_first_frame(now);
+        assert!(matches!(state, State::Finalizing));
+    }
+
+    #[test]
+    fn media_clock_crops_and_interpolates_instead_of_clamping_timestamps() {
+        let mut track = CursorTrack::new();
+        for (t, x) in [(0., 0.), (2., 0.5), (4., 1.)] {
+            track.push_sample(t, Vec2::new(x, 0.));
+        }
+        for t in [0., 1., 2., 3., 4.] {
+            track.push_click(t, Vec2::CENTER, MouseButton::Left);
+        }
+        trim_pointer(&mut track, 1., 2.);
+        assert_eq!(track.position_at(0.).x, 0.25);
+        assert_eq!(track.position_at(1.).x, 0.5);
+        assert_eq!(track.position_at(2.).x, 0.75);
+        assert!(track.samples.windows(2).all(|s| s[0].t < s[1].t));
+        assert_eq!(
+            track.clicks.iter().map(|e| e.t).collect::<Vec<_>>(),
+            [0., 1.]
+        );
+
+        // Backends with a baked-in pointer must stay empty.
+        let mut baked = CursorTrack::new();
+        trim_pointer(&mut baked, 0., 1.);
+        assert!(baked.is_empty());
+    }
 }
