@@ -1,13 +1,15 @@
 //! Explicit, local-only full-desktop capture. Each take has an exclusive directory.
+mod capture_command;
+mod capture_progress;
 mod export;
 pub use export::{PreviewFrame, backdrop, export, preview};
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod windows_pointer;
 use floe_core::{CursorSample, CursorTrack, Scene};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
@@ -133,10 +135,15 @@ fn log_tail(path: &Path) -> String {
     .unwrap_or_default()
 }
 
+enum CaptureEvent {
+    Stop(Instant),
+    First(capture_progress::FirstReport),
+}
+
 /// UI polls a cheap snapshot; the worker owns both the encoder and the stop deadline.
 pub struct Recording {
     state: Arc<Mutex<State>>,
-    stop: mpsc::Sender<()>,
+    stop: mpsc::Sender<CaptureEvent>,
     worker: Option<thread::JoinHandle<()>>,
 }
 impl Recording {
@@ -150,10 +157,11 @@ impl Recording {
         let (stop, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::Starting));
         let shared = state.clone();
+        let reports = stop.clone();
         let worker = thread::Builder::new()
             .name("floe-capture".into())
             .spawn(move || {
-                let result = record(&root, scene, rx, |origin| {
+                let result = record(&root, scene, rx, reports, |origin| {
                     shared.lock().unwrap().on_first_frame(origin)
                 });
                 *shared.lock().unwrap() = match result {
@@ -174,7 +182,7 @@ impl Recording {
         let mut s = self.state.lock().unwrap();
         if matches!(*s, State::Starting | State::Recording(_)) {
             *s = State::Finalizing;
-            let _ = self.stop.send(());
+            let _ = self.stop.send(CaptureEvent::Stop(Instant::now()));
         }
     }
 }
@@ -189,129 +197,52 @@ impl Drop for Recording {
 fn record(
     root: &Path,
     scene: Scene,
-    stop: mpsc::Receiver<()>,
+    events: mpsc::Receiver<CaptureEvent>,
+    reports: mpsc::Sender<CaptureEvent>,
     on_first_frame: impl Fn(Instant),
 ) -> io::Result<PathBuf> {
     let dir = fresh_dir(root)?;
     let log = dir.join("capture.log");
-    let mut c = program("ffmpeg");
-    c.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-n",
-        "-stats_period",
-        "0.1",
-        "-progress",
-        "pipe:1",
-    ]);
-    if cfg!(windows) {
-        c.args([
-            "-f",
-            "gdigrab",
-            "-framerate",
-            "30",
-            "-draw_mouse",
-            "0",
-            "-i",
-            "desktop",
-        ]);
-    } else if cfg!(target_os = "macos") {
-        c.args([
-            "-f",
-            "avfoundation",
-            "-capture_cursor",
-            "1",
-            "-framerate",
-            "30",
-            "-i",
-            "Capture screen 0:none",
-        ]);
-    } else {
-        c.args([
-            "-f",
-            "x11grab",
-            "-framerate",
-            "30",
-            "-draw_mouse",
-            "1",
-            "-i",
-        ])
-        .arg(std::env::var_os("DISPLAY").ok_or_else(|| err("No X11 display"))?);
-    }
+    let native =
+        std::env::var_os("FLOE_CAPTURE_NATIVE").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let mut c = capture_command::command(&capture_command::Input::current()?, native);
+    let stderr = fs::File::create(&log)?;
     let start = Instant::now();
     let mut child = Process(
-        c.args([
-            "-an",
-            "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "17",
-            "-pix_fmt",
-            "yuv420p",
-            "-threads",
-            "4",
-        ])
-        .arg(dir.join("source.mkv"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(fs::File::create(&log)?)
-        .spawn()
-        .map_err(|e| {
-            err(format!(
-                "Could not start FFmpeg ({e}). Install ffmpeg with libx264 on PATH."
-            ))
-        })?,
+        c.arg(dir.join("source.mkv"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .spawn()
+            .map_err(|e| {
+                err(format!(
+                    "Could not start FFmpeg ({e}). Install ffmpeg with libx264 on PATH."
+                ))
+            })?,
     );
-    // Use media-time reports, not process creation, as the approximate pointer clock origin.
-    let (time_tx, time_rx) = mpsc::channel();
     let pipe = child.0.stdout.take().unwrap();
-    thread::spawn(move || {
-        let mut first = true;
-        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-            if first
-                && let Some(us) = line
-                    .strip_prefix("out_time_us=")
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .filter(|t| *t > 0)
-            {
-                let _ = time_tx.send((Instant::now(), Duration::from_micros(us)));
-                first = false;
-            }
-        }
-    });
+    let progress = thread::Builder::new()
+        .name("floe-capture-progress".into())
+        .spawn(move || {
+            capture_progress::read(BufReader::new(pipe), |report| {
+                let _ = reports.send(CaptureEvent::First(report));
+            })
+        })?;
     let mut pointer = CursorTrack::new();
     #[cfg(windows)]
     let mut sampler = windows_pointer::PointerSampler::new();
     let mut origin = None;
     let mut stopping = None;
     loop {
-        if let Ok((now, t)) = time_rx.try_recv() {
-            let o = now.checked_sub(t).unwrap_or(start).max(start);
-            origin = Some(o);
-            if stopping.is_none() {
-                on_first_frame(o);
-            }
-        }
-        if stopping.is_none() {
-            #[cfg(windows)]
-            if let Some((x, y, click)) = sampler.sample() {
-                let t = start.elapsed().as_secs_f64();
-                let p = floe_core::Vec2::new(x, y);
-                pointer.push_sample(t, p);
-                if click {
-                    pointer.push_click(t, p, floe_core::MouseButton::Left)
-                }
-            }
-            if stop.try_recv().is_ok() {
-                if let Some(mut stdin) = child.0.stdin.take() {
-                    let _ = stdin.write_all(b"q\n");
-                }
-                stopping = Some(Instant::now());
+        #[cfg(windows)]
+        if stopping.is_none()
+            && let Some((x, y, click)) = sampler.sample()
+        {
+            let t = start.elapsed().as_secs_f64();
+            let p = floe_core::Vec2::new(x, y);
+            pointer.push_sample(t, p);
+            if click {
+                pointer.push_click(t, p, floe_core::MouseButton::Left)
             }
         }
         if let Some(status) = child.0.try_wait()? {
@@ -333,10 +264,45 @@ fn record(
         if stopping.is_none() && origin.is_none() && start.elapsed() > Duration::from_secs(25) {
             return Err(err(format!("No frames arrived. Check {}", log.display())));
         }
-        thread::sleep(Duration::from_millis(12));
+        // Stop and first progress wake immediately. Only Windows needs to wake
+        // frequently while recording (to sample the unembedded pointer).
+        let poll_ms = if cfg!(windows) || stopping.is_some() {
+            12
+        } else {
+            200
+        };
+        match events.recv_timeout(Duration::from_millis(poll_ms)) {
+            Ok(CaptureEvent::First(report)) => {
+                let o = report.origin(start);
+                origin = Some(o);
+                if stopping.is_none() {
+                    on_first_frame(o);
+                }
+            }
+            Ok(CaptureEvent::Stop(request)) if stopping.is_none() => {
+                stopping = Some(request);
+                if let Some(mut stdin) = child.0.stdin.take() {
+                    let _ = stdin.write_all(b"q\n");
+                }
+            }
+            _ => (),
+        }
     }
+    let exited = Instant::now();
+    // The encoder has closed its progress pipe. Missing telemetry must not
+    // invalidate a playable take (ffprobe below remains authoritative).
+    let totals = progress
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    let probe_start = Instant::now();
     let probe = export::probe(&dir.join("source.mkv"))?;
-    let offset = origin.unwrap_or(start).duration_since(start).as_secs_f64();
+    let probe_ms = probe_start.elapsed().as_millis();
+    let origin = origin
+        .or_else(|| totals.first.map(|r| r.origin(start)))
+        .unwrap_or(start);
+    let offset = origin.duration_since(start).as_secs_f64();
     trim_pointer(&mut pointer, offset, probe.duration);
     let take = Take {
         version: 1,
@@ -345,8 +311,33 @@ fn record(
         duration: probe.duration,
     };
     let temp = dir.join("take.partial.json");
-    serde_json::to_writer(fs::File::create(&temp)?, &take)?;
+    {
+        let mut out = BufWriter::new(fs::File::create(&temp)?);
+        serde_json::to_writer(&mut out, &take)?;
+        out.flush()?;
+    }
     fs::rename(temp, dir.join("take.json"))?;
+    // One best-effort line at completion, never synchronous logging per frame.
+    // dup/drop are FFmpeg output sync counters, not missed device samples.
+    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&log) {
+        let number = |v: Option<u64>| v.map_or_else(|| "na".into(), |n| n.to_string());
+        let first_ms = totals
+            .first
+            .map(|r| r.at.duration_since(start).as_millis() as u64);
+        let _ = writeln!(
+            f,
+            "floe capture: size_policy={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
+            if native { "native" } else { "fit-1920x1080" },
+            number(first_ms),
+            number(stopping.map(|t| exited.saturating_duration_since(t).as_millis() as u64)),
+            start.elapsed().as_millis(),
+            probe.duration,
+            number(totals.frames),
+            number(totals.dup),
+            number(totals.drop),
+            take.pointer.samples.len()
+        );
+    }
     Ok(dir)
 }
 
