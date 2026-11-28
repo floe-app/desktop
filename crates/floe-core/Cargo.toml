@@ -11,6 +11,8 @@ repository.workspace = true
 [dependencies]
 floe-dither.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
 
 [lints]

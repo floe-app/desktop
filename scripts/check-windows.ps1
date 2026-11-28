@@ -1,9 +1,16 @@
 # Read-only device/codec inspection. Does not capture the desktop or start Floe.
 # Run from PowerShell: .\check-windows.ps1
 $ErrorActionPreference = 'Stop'
+function Resolve-Tool([string] $Name) {
+    # Packaged installs may put the encoder in the same directory as the app.
+    $sibling = Join-Path $PSScriptRoot $Name
+    if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot 'floe.exe')) -and
+        (Test-Path -LiteralPath $sibling -PathType Leaf)) { return $sibling }
+    return (Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+}
 try {
-    $ffmpeg = (Get-Command ffmpeg.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $ffprobe = (Get-Command ffprobe.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $ffmpeg = Resolve-Tool 'ffmpeg.exe'
+    $ffprobe = Resolve-Tool 'ffprobe.exe'
     $devices = & $ffmpeg -hide_banner -devices
     if ($LASTEXITCODE -ne 0 -or -not ($devices -match '\bgdigrab\b')) {
         throw 'This FFmpeg build does not list the Windows gdigrab capture device.'
