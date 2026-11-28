@@ -128,9 +128,25 @@ pub fn presets() -> Vec<ScenePreset> {
 
     vec![
         ScenePreset {
+            id: "blue-hour",
+            name: "Blue Hour",
+            tagline: "A quiet indigo gradient that keeps the focus on your recording.",
+            scene: scene(
+                "blue-hour",
+                Background::Gradient {
+                    from: Rgba8::rgb(0x181d38),
+                    to: Rgba8::rgb(0x516e93),
+                    angle: 32.0,
+                },
+                0.085,
+                0.02,
+                0.55,
+            ),
+        },
+        ScenePreset {
             id: "pack-ice",
             name: "Pack Ice",
-            tagline: "Drifting halftone floes. The house look.",
+            tagline: "Drifting halftone floes for a graphic frame.",
             scene: scene(
                 "pack-ice",
                 dither(
@@ -283,6 +299,17 @@ mod tests {
             assert!(preset.scene.padding <= Scene::MAX_PADDING);
             assert!(preset.scene.corner_radius <= Scene::MAX_CORNER_RADIUS);
         }
+    }
+
+    #[test]
+    fn new_takes_use_an_untextured_scene_without_retiring_pack_ice() {
+        let default = Scene::default();
+        assert_eq!(default.preset.as_deref(), Some("blue-hour"));
+        assert!(matches!(default.background, Background::Gradient { .. }));
+        assert!(matches!(
+            preset("pack-ice").unwrap().scene.background,
+            Background::Dither(_)
+        ));
     }
 
     #[test]
