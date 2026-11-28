@@ -2,7 +2,7 @@
 """Package the Windows build of Floe into a zip plus a SHA-256 file.
 
 Usage:
-  package-windows.py --version 0.1.0-alpha.1 [--exe target/release/floe.exe] [--out dist]
+  package-windows.py --version 0.2.0 [--exe target/release/floe.exe] [--out dist]
 
 Produces in --out:
   floe-<version>-windows-x86_64.zip         (single top-level folder of the same name)
@@ -19,7 +19,7 @@ ffmpeg is deliberately NOT bundled: the usable builds are GPL (libx264) and ship
 make Floe's release a GPL redistribution. Users run the installer (pinned URL + SHA-256).
 
 The archive is reproducible (fixed timestamps, sorted entries, fixed permissions). The script
-validates floe.exe is a 64-bit x86 GUI-subsystem PE unless --no-pe-check is given (tests only).
+validates floe.exe is a 64-bit x86 GUI-subsystem PE with the supplied icon unless --no-pe-check is given (tests only).
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 README = """\
-Floe {version} (Windows x64, prerelease)
+Floe {version} (Windows x64, unsigned)
 
 Run floe.exe after installing the encoder.
 
@@ -55,7 +55,7 @@ Verify this download: compare the SHA-256 of the zip with the .sha256 file publi
 
 
 def pe_check(exe: Path) -> None:
-    data = exe.read_bytes()[:4096]
+    data = exe.read_bytes()
     if data[:2] != b"MZ":
         sys.exit(f"{exe} is not a PE executable")
     (pe_offset,) = struct.unpack_from("<I", data, 0x3C)
@@ -70,6 +70,54 @@ def pe_check(exe: Path) -> None:
     (subsystem,) = struct.unpack_from("<H", data, pe_offset + 24 + 68)
     if subsystem != 2:
         sys.exit(f"{exe} subsystem is {subsystem}, expected 2 (Windows GUI); was it built in release mode?")
+
+    # Follow PE resource IDs, not a filename/string search or a loose icon beside the exe.
+    # PE32+ optional header data directory 2 is IMAGE_DIRECTORY_ENTRY_RESOURCE.
+    section_count, = struct.unpack_from("<H", data, pe_offset + 6)
+    optional_size, = struct.unpack_from("<H", data, pe_offset + 20)
+    resource_rva, resource_size = struct.unpack_from("<II", data, pe_offset + 24 + 112 + 2 * 8)
+    sections = [struct.unpack_from("<IIII", data, pe_offset + 24 + optional_size + i * 40 + 8)
+                for i in range(section_count)]
+
+    def at_rva(rva: int, size: int) -> memoryview:
+        for _, start, raw_size, offset in sections:
+            if start <= rva and rva + size <= start + raw_size:
+                pos = offset + rva - start
+                if pos + size <= len(data):
+                    return memoryview(data)[pos:pos + size]
+        raise ValueError("invalid or missing PE resource section")
+
+    directory = at_rva(resource_rva, resource_size)
+
+    def entries(offset: int) -> dict[int, int]:
+        named, ids = struct.unpack_from("<HH", directory, offset + 12)
+        return dict(struct.unpack_from("<II", directory, offset + 16 + 8 * i)
+                    for i in range(named, named + ids))
+
+    def subdir(offset: int, key: int) -> int:
+        entry = entries(offset).get(key, 0)
+        if not entry & 0x80000000:
+            raise ValueError(f"missing PE resource directory ID {key}")
+        return entry & 0x7fffffff
+
+    def resource(kind: int, key: int) -> memoryview:
+        languages = entries(subdir(subdir(0, kind), key))
+        if not languages:
+            raise ValueError(f"missing PE resource data for {kind}/{key}")
+        leaf = next(iter(languages.values()))
+        rva, size = struct.unpack_from("<II", directory, leaf)
+        return at_rva(rva, size)
+
+    ico = (ROOT / "crates/floe/assets/floe.ico").read_bytes()
+    group = resource(14, 1)  # RT_GROUP_ICON, ID 1 is loaded by GPUI
+    if group[:6] != ico[:6]:
+        raise ValueError("embedded icon group does not match floe.ico")
+    count, = struct.unpack_from("<H", ico, 4)
+    for i in range(count):
+        size, pos = struct.unpack_from("<II", ico, 6 + 16 * i + 8)
+        frame_id, = struct.unpack_from("<H", group, 6 + 14 * i + 12)
+        if resource(3, frame_id) != ico[pos:pos + size]:  # RT_ICON
+            raise ValueError(f"embedded icon frame {i} differs from floe.ico")
 
 
 def sha256(path: Path) -> str:
@@ -91,7 +139,10 @@ def main() -> None:
     if not args.exe.is_file():
         sys.exit(f"missing {args.exe}; run `cargo build --release --locked -p floe` first")
     if not args.no_pe_check:
-        pe_check(args.exe)
+        try:
+            pe_check(args.exe)
+        except (struct.error, ValueError) as err:
+            sys.exit(f"{args.exe}: invalid Windows application resources: {err}")
 
     base = f"floe-{args.version}-windows-x86_64"
     files: dict[str, bytes] = {
