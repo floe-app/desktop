@@ -2,14 +2,14 @@
 
 A Windows-first screen recorder in Rust with a native GPUI studio. Record once, then try a different backdrop or pointer treatment without overwriting the original. This is the `0.1.0-alpha.1` foundation, not feature parity with Screen Studio.
 
-![Native GPUI studio with the Pack Ice backdrop on Linux](docs/assets/studio.png)
+![Native GPUI studio on Linux/X11 with the default Blue Hour scene](docs/assets/studio.png)
 
 ## Try it on Windows x64
 
 1. Install an FFmpeg build containing `ffmpeg.exe`, `ffprobe.exe`, `gdigrab` and `libx264`. Both executables must be on PATH. The [FFmpeg project lists Windows builds](https://www.ffmpeg.org/download.html); [Gyan's essentials package](https://www.gyan.dev/ffmpeg/builds/) includes the encoder. Reopen your shell after setting PATH.
 2. With a packaged test build: extract the zip, run `check-windows.ps1` in PowerShell, then launch `floe.exe`. With source: install [Rust/MSVC build tools](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup), include the Windows SDK, and run the commands below from this directory. Release builds use the SDK shader compiler `fxc.exe`.
-3. Choose **Pack Ice** and press **Start recording**. Switch to the app you want to demonstrate, move the pointer and left-click a few targets. Return to Floe and press **Stop recording**. The Windows backend records the full virtual desktop, including Floe if it is visible. Shortcuts are local to the studio, not system-wide.
-4. Pick **Preview take** for a real still rendered with the current scene. Select a different preset, enable or disable **Zoom** and **Smooth**, and preview again. **Export styled MP4** writes a separate file. **Show export** reveals the result. Previous sessions appear under **Takes**.
+3. Keep **Blue Hour** or choose another scene. Press **Start recording**. Switch to the app you want to demonstrate, move the pointer and left-click a few targets. Return to Floe and press **Stop recording**. The Windows backend records the full virtual desktop, including Floe if it is visible. Shortcuts are local to the studio, not system-wide.
+4. Pick **Preview take** for a real still rendered with the current scene. Select a different preset, enable or disable **Click to zoom** and **Smooth cursor**, and preview again. **Export styled MP4** writes a separate file. **Show export** reveals the result. Previous sessions appear under **Takes**.
 
 ```powershell
 .\scripts\check-windows.ps1
@@ -19,7 +19,7 @@ cargo run --locked -p floe
 
 ### What's in this build
 
-- Seven original scenes. The same renderer draws the preview backdrop and the exported frame. The studio keeps artwork separate from typography and controls.
+- Eight original scenes. Blue Hour starts with a smooth indigo gradient; halftone scenes such as Pack Ice are opt-in. The same renderer draws the preview backdrop and the exported frame. The studio keeps artwork separate from typography and controls.
 - Windows captures video at 30 fps without burning in the system cursor. It records pointer movement and left-click transitions separately while recording. Export reconstructs the arrow, optionally smooths it, and animates the camera around groups of clicks. This is a stylized arrow, not a copy of every system cursor shape.
 - Source video and time-stamped motion metadata are local. Styled exports are silent H.264 at 30 fps, fit within 1280 × 720, and do not intentionally upscale the source. The original remains available at its captured resolution. No microphone, system audio, webcam, window picker, global hotkey, or timeline editor in this version.
 - Keyboard: **R** starts/stops, **E** exports, **P** toggles the take preview, **Left/Right** select scenes, **Tab/Shift+Tab** move focus, **Enter/Space** activate a focused button.
