@@ -36,11 +36,11 @@ impl Studio {
             return inactive("Preview take").into_any_element();
         }
         let label = if self.current_review().is_some() {
-            "Show backdrop"
+            "Show guide"
         } else {
             "Preview take"
         };
-        button("review", label, PANEL, PAPER)
+        button("review", label)
             .aria_keyshortcuts("P")
             .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx)))
             .into_any_element()
@@ -80,7 +80,7 @@ impl Studio {
                             });
                         }
                         Err(e) => {
-                            s.message = format!("Preview unavailable: {e}");
+                            s.message = Notice::error(format!("Preview unavailable: {e}"));
                         }
                     }
                 }

@@ -1,47 +1,74 @@
-//! GPUI owns the UI thread. Capture and export never encode frames in a render callback.
+//! Native Floe studio. Commands stay visible while the work area reflows and scrolls.
 mod design;
+mod inspector;
+mod layout;
 mod review;
 mod session;
+mod stage;
 use design::*;
 use floe_capture::{Recording, State};
 use floe_core::{Scene, ScenePreset, Smoothing};
 use gpui::{prelude::*, *};
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
+#[derive(Default)]
+struct Notice {
+    text: String,
+    error: bool,
+}
+impl Notice {
+    fn info(msg: impl Into<String>) -> Self {
+        Self {
+            text: msg.into(),
+            error: false,
+        }
+    }
+    fn error(msg: impl Into<String>) -> Self {
+        Self {
+            text: msg.into(),
+            error: true,
+        }
+    }
+}
 pub struct Studio {
     focus: FocusHandle,
+    font: &'static str,
     presets: Vec<ScenePreset>,
     selected: usize,
     zoom: bool,
     smooth: bool,
-    poster: Option<((usize, u32, u32), Arc<RenderImage>)>,
+    poster: Option<(usize, Arc<RenderImage>)>,
     thumbs: Vec<Arc<RenderImage>>,
     rec: Option<Recording>,
     takes: Vec<PathBuf>,
     take: Option<PathBuf>,
     output: Option<PathBuf>,
     exporting: bool,
-    message: String,
+    message: Notice,
     takes_page: bool,
     loading_review: bool,
     review: Option<review::ReviewImage>,
 }
-fn takes() -> Vec<PathBuf> {
-    let mut v = floe_capture::library()
-        .ok()
-        .and_then(|p| fs::read_dir(p).ok())
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.join("take.json").is_file())
-        .collect::<Vec<_>>();
+fn takes() -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(floe_capture::library()?) {
+        Ok(it) => it,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut v = Vec::new();
+    for e in entries {
+        let p = e?.path();
+        if p.join("take.json").is_file() {
+            v.push(p);
+        }
+    }
     v.sort_unstable_by(|a, b| b.cmp(a));
-    v
+    Ok(v)
 }
 fn name(p: &Path) -> String {
     p.file_name()
@@ -59,10 +86,22 @@ impl Studio {
         let presets = floe_core::scene::presets();
         let thumbs = presets
             .iter()
-            .map(|p| design::image(&p.scene, 70, 38))
+            .map(|p| design::image(&p.scene, 208, 96))
             .collect();
-        let takes = takes();
-        let take = takes.first().cloned();
+        let font = if cfg!(windows) {
+            "Segoe UI"
+        } else if cfg!(target_os = "macos") {
+            ".SystemUIFont"
+        } else if cx
+            .text_system()
+            .all_font_names()
+            .iter()
+            .any(|f| f == "Inter")
+        {
+            "Inter"
+        } else {
+            ".SystemUIFont"
+        };
         let weak = cx.weak_entity();
         w.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |s, cx| {
@@ -70,8 +109,9 @@ impl Studio {
                     if let Some(r) = &s.rec {
                         r.stop();
                     }
-                    s.message =
-                        "Finishing your work. Close the window again when it is saved.".into();
+                    s.message = Notice::info(
+                        "Finishing your work. Close the window again after it is saved.",
+                    );
                     cx.notify();
                     false
                 } else {
@@ -80,8 +120,9 @@ impl Studio {
             })
             .unwrap_or(true)
         });
-        Self {
+        let mut studio = Self {
             focus,
+            font,
             presets,
             selected: 0,
             zoom: true,
@@ -89,14 +130,28 @@ impl Studio {
             poster: None,
             thumbs,
             rec: None,
-            takes,
-            take,
+            takes: vec![],
+            take: None,
             output: None,
             exporting: false,
-            message: String::new(),
+            message: Notice::default(),
             takes_page: false,
             loading_review: false,
             review: None,
+        };
+        studio.refresh_takes();
+        studio
+    }
+    fn refresh_takes(&mut self) {
+        match takes() {
+            Ok(paths) => {
+                if !self.take.as_ref().is_some_and(|p| paths.contains(p)) {
+                    self.take = paths.first().cloned();
+                    self.output = None;
+                }
+                self.takes = paths;
+            }
+            Err(e) => self.message = Notice::error(format!("Could not read the take library: {e}")),
         }
     }
     fn scene(&self) -> Scene {
@@ -113,501 +168,366 @@ impl Studio {
         self.exporting || self.rec.is_some()
     }
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
-        self.selected = i;
-        cx.notify()
+        if !self.busy() {
+            self.selected = i;
+            cx.notify();
+        }
     }
-    fn stage(&mut self, width: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let h = 232.;
-        if let Some(frame) = self.current_review() {
-            return div()
-                .relative()
-                .overflow_hidden()
-                .w(px(width))
-                .h(px(h))
-                .rounded_lg()
-                .bg(rgb(0x080f11))
-                .child(
-                    img(frame.image.clone())
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
+    fn nav(&self, library: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let active = self.takes_page == library;
+        let name = if library { "Takes" } else { "Studio" };
+        interactive(if library { "takes-tab" } else { "studio-tab" }, name)
+            .role(Role::Tab)
+            .aria_selected(active)
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(40.))
+            .px(px(10.))
+            .rounded(px(4.))
+            .hover(|s| s.bg(rgb(RAISED)))
+            .child(text(
+                name,
+                13.,
+                if active { TEXT } else { MUTED },
+                FontWeight::SEMIBOLD,
+            ))
+            .when(library, |e| {
+                e.child(
+                    mono(self.takes.len().to_string(), 10., MUTED)
+                        .px(px(5.))
+                        .rounded(px(3.))
+                        .bg(rgb(RAISED)),
                 )
-                .child(
+            })
+            .when(active, |e| {
+                e.child(
                     div()
                         .absolute()
-                        .top(px(12.))
-                        .left(px(12.))
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(INK))
-                        .child(cap(format!("TAKE FRAME   /   {:.2} s", frame.time))),
-                );
-        }
-        let scale = w.scale_factor();
-        let key = (
-            self.selected,
-            (width * scale).round().clamp(1., 4096.) as u32,
-            (h * scale).round().clamp(1., 2048.) as u32,
-        );
-        if self.poster.as_ref().map(|(k, _)| *k) != Some(key) {
-            if let Some((_, old)) = self.poster.take() {
-                cx.drop_image(old, Some(w))
-            }
-            self.poster = Some((
-                key,
-                design::image(&self.presets[self.selected].scene, key.1, key.2),
-            ))
-        }
-        let p = &self.presets[self.selected];
-        let im = self.poster.as_ref().unwrap().1.clone();
-        let plaque = col()
-            .gap_1()
-            .px_4()
-            .py_3()
-            .bg(rgb(INK))
-            .rounded_sm()
-            .child(cap(format!("FIELD STUDY   /   {:02}", self.selected + 1)))
-            .child(typo(p.name, 32., PAPER, FontWeight::BOLD));
-        div()
-            .relative()
-            .overflow_hidden()
-            .w(px(width))
-            .h(px(h))
-            .rounded_lg()
-            .child(img(im).absolute().inset_0().size_full())
-            .child(div().absolute().left(px(18.)).bottom(px(18.)).child(plaque))
-            .child(
-                div()
-                    .absolute()
-                    .right(px(14.))
-                    .top(px(14.))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(rgb(INK))
-                    .child(cap("BACKDROP PREVIEW")),
-            )
+                        .bottom(px(1.))
+                        .left(px(10.))
+                        .w(px(18.))
+                        .h(px(2.))
+                        .rounded_full()
+                        .bg(rgb(ACCENT)),
+                )
+            })
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.takes_page = library;
+                if library && !s.busy() {
+                    s.refresh_takes();
+                }
+                cx.notify()
+            }))
     }
-    fn scenes(&self, cx: &mut Context<Self>) -> Div {
-        let mut wrap = row().flex_wrap().gap_2();
-        for (i, p) in self.presets.iter().enumerate() {
-            let active = self.selected == i;
-            let tile = div()
-                .id(("scene", i))
-                .focusable()
-                .tab_stop(true)
-                .role(Role::Button)
-                .aria_label(format!(
-                    "Scene {}{}",
-                    p.name,
-                    if active { ", selected" } else { "" }
-                ))
-                .cursor_pointer()
-                .hover(|s| s.border_color(rgb(ICE)))
-                .focus_visible(|s| s.border_color(rgb(PAPER)))
-                .border_1()
-                .border_color(rgb(if active { ICE } else { LINE }))
-                .rounded_md()
-                .bg(rgb(if active { 0x263c39 } else { PANEL }))
+    fn header(&self, layout: layout::Layout, cx: &Context<Self>) -> Div {
+        let state = self.rec.as_ref().map(|r| r.status());
+        let (status, cmd, color, enabled) = match state {
+            Some(State::Starting) => ("Starting…".into(), "Cancel start", HOT, true),
+            Some(State::Recording(t)) => {
+                (clock(t.elapsed().as_secs()), "Stop recording", HOT, true)
+            }
+            Some(State::Finalizing | State::Saved(_) | State::Error(_)) => {
+                ("Finalizing".into(), "Saving take…", HOT, false)
+            }
+            None if self.exporting => ("Exporting".into(), "Start recording", ACCENT, false),
+            None if !floe_capture::supported() => {
+                ("Preview only".into(), "Capture unavailable", QUIET, false)
+            }
+            None => ("Ready".into(), "Start recording", ACCENT, true),
+        };
+        let capturing = self.rec.is_some();
+        let primary = if enabled {
+            interactive("record", cmd)
+                .aria_keyshortcuts("R")
                 .flex()
                 .items_center()
-                .gap_2()
-                .p_1()
-                .pr_2()
+                .gap(px(8.))
+                .h(px(34.))
+                .px(px(12.))
+                .rounded(px(6.))
+                .bg(rgb(color))
+                .hover(move |s| s.bg(rgb(if capturing { 0xffc8b8 } else { 0xc6f2e9 })))
+                .active(move |s| s.bg(rgb(if capturing { 0xe79783 } else { 0x87c7bb })))
                 .child(
-                    img(self.thumbs[i].clone())
-                        .w(px(32.))
-                        .h(px(23.))
-                        .rounded_sm(),
+                    div()
+                        .size(px(8.))
+                        .rounded(px(if capturing { 1. } else { 4. }))
+                        .bg(rgb(ON_ACCENT)),
                 )
-                .child(typo(
-                    p.name,
-                    12.,
-                    if active { ICE } else { PAPER },
-                    FontWeight::MEDIUM,
-                ))
-                .on_click(cx.listener(move |s, _, _, cx| s.select(i, cx)));
-            wrap = wrap.child(tile)
-        }
-        wrap
-    }
-    fn controls(&self, cx: &mut Context<Self>) -> Div {
-        let state = self.rec.as_ref().map(|r| r.status());
-        let busy = self.busy();
-        let can_record = floe_capture::supported()
-            && !self.exporting
-            && !matches!(
-                state,
-                Some(State::Finalizing | State::Saved(_) | State::Error(_))
-            );
-        let (rec_text, fill) = match state {
-            Some(State::Recording(_)) => ("Stop recording", HOT),
-            Some(State::Starting) => ("Cancel start", HOT),
-            Some(State::Finalizing) => ("Saving take…", PANEL),
-            _ if self.exporting => ("Export in progress", PANEL),
-            _ if !floe_capture::supported() => ("Preview only", PANEL),
-            _ => ("Start recording", ICE),
-        };
-        let platform = if cfg!(windows) {
-            "Click-driven motion"
-        } else {
-            "System cursor in source"
-        };
-        let mut card = col()
-            .gap_3()
-            .p_4()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(LINE))
-            .rounded_lg()
-            .child(cap("02    /    CAPTURE DESK"))
-            .child(typo("Recording setup", 22., PAPER, FontWeight::SEMIBOLD))
-            .child(rule())
-            .child(cap("SOURCE"))
-            .child(typo(
-                floe_capture::source_label(),
-                16.,
-                PAPER,
-                FontWeight::MEDIUM,
-            ))
-            .child(typo(
-                if floe_capture::supported() {
-                    "Entire display  ·  30 fps  ·  No audio"
-                } else {
-                    "Preview only in this session"
-                },
-                12.,
-                MUTED,
-                FontWeight::NORMAL,
-            ))
-            .child(rule())
-            .child(cap("POINTER"))
-            .child(typo(platform, 14., PAPER, FontWeight::MEDIUM));
-        if cfg!(windows) {
-            card = card.child(
-                row()
-                    .gap_2()
-                    .child(
-                        button(
-                            "zoom",
-                            if self.zoom { "Zoom on" } else { "Zoom off" },
-                            INK,
-                            ICE,
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.zoom = !s.zoom;
-                            cx.notify()
-                        })),
+                .child(text(cmd, 13., ON_ACCENT, FontWeight::SEMIBOLD))
+                .when(!layout.stacked, |e| {
+                    e.child(
+                        mono("R", 10., ON_ACCENT)
+                            .px(px(4.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(0x719f96)),
                     )
-                    .child(
-                        button(
-                            "smooth",
-                            if self.smooth {
-                                "Smooth on"
-                            } else {
-                                "Smooth off"
-                            },
-                            INK,
-                            ICE,
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.smooth = !s.smooth;
-                            cx.notify()
-                        })),
-                    ),
-            );
-        } else {
-            card = card.child(typo(
-                "Auto-zoom and smoothing use Windows pointer data.",
-                12.,
-                MUTED,
-                FontWeight::NORMAL,
-            ))
-        }
-        let export_active = self.take.is_some() && !busy;
-        let capture_button = if can_record {
-            button("record", rec_text, fill, INK)
-                .aria_keyshortcuts("R")
+                })
                 .on_click(cx.listener(|s, _, _, cx| s.toggle(cx)))
                 .into_any_element()
         } else {
-            inactive(rec_text).into_any_element()
+            inactive(cmd).into_any_element()
         };
-        let export_button = if export_active {
-            button("export", "Export styled MP4", INK, PAPER)
-                .aria_keyshortcuts("E")
-                .on_click(cx.listener(|s, _, _, cx| s.render_take(cx)))
-                .into_any_element()
-        } else {
-            inactive(if self.exporting {
-                "Rendering MP4…"
-            } else {
-                "Export styled MP4"
-            })
-            .into_any_element()
-        };
-        card.child(rule())
-            .child(capture_button)
-            .child(export_button)
-            .child(typo(
-                "Export uses the selected take and current scene.",
-                12.,
-                MUTED,
-                FontWeight::NORMAL,
-            ))
-    }
-    fn library_view(&self, cx: &mut Context<Self>) -> Div {
-        let mut panel = col()
-            .gap_2()
-            .child(cap("01    /    TAKE LIBRARY"))
-            .child(typo("Local takes", 28., PAPER, FontWeight::BOLD));
-        if self.takes.is_empty() {
-            return panel.child(typo(
-                "No recordings yet. Start one from the capture desk.",
-                15.,
-                MUTED,
-                FontWeight::NORMAL,
-            ));
-        }
-        for (i, p) in self.takes.iter().enumerate() {
-            let path = p.clone();
-            let selected = self.take.as_ref() == Some(p);
-            panel = panel.child(
-                button(
-                    ("take", i),
-                    &format!(
-                        "{}    {}",
-                        if selected { "Selected  /" } else { "Take  /" },
-                        name(p)
+        row()
+            .w_full()
+            .h(px(58.))
+            .px(px(layout.pad))
+            .flex_none()
+            .justify_between()
+            .bg(rgb(BAR))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .child(
+                row()
+                    .gap(px(if layout.stacked { 10. } else { 20. }))
+                    .child(
+                        row()
+                            .gap(px(7.))
+                            .child(icon(Icon::Logo, 25., ACCENT))
+                            .child(text("Floe", 24., TEXT, FontWeight::SEMIBOLD)),
+                    )
+                    .child(div().w(px(1.)).h(px(19.)).bg(rgb(LINE)))
+                    .child(
+                        row()
+                            .id("workspace-tabs")
+                            .role(Role::TabList)
+                            .aria_label("Workspace")
+                            .gap(px(3.))
+                            .child(self.nav(false, cx))
+                            .child(self.nav(true, cx)),
                     ),
-                    if selected { 0x263c39 } else { PANEL },
-                    PAPER,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.take = Some(path.clone());
-                    s.output = None;
-                    s.message = "Take selected for export.".into();
-                    cx.notify()
-                })),
+            )
+            .child(
+                row()
+                    .gap(px(if layout.stacked { 8. } else { 16. }))
+                    .when(!layout.stacked || capturing || self.exporting, |el| {
+                        el.child(
+                            row()
+                                .gap(px(7.))
+                                .child(dot(color, 6.))
+                                .child(mono(status, 11., MUTED)),
+                        )
+                    })
+                    .child(primary),
+            )
+    }
+    fn library_view(&self, width: f32, cx: &Context<Self>) -> Div {
+        let mut view = col().w(px(width)).gap(px(14.)).child(title("Take library"));
+        if self.takes.is_empty() {
+            return view.child(
+                panel()
+                    .items_center()
+                    .justify_center()
+                    .min_h(px(214.))
+                    .p(px(20.))
+                    .gap(px(8.))
+                    .child(icon(Icon::Folder, 28., ACCENT))
+                    .child(label("No saved takes"))
+                    .child(body(if floe_capture::supported() {
+                        "Start a recording. When you stop, the take will appear here."
+                    } else {
+                        "Open Floe in a supported capture session to record a take."
+                    })),
             );
         }
-        panel
+        view = view.child(body(
+            "Select a take to preview in Studio or export with the current scene.",
+        ));
+        let mut list = panel();
+        for (i, p) in self.takes.iter().enumerate() {
+            let selected = self.take.as_ref() == Some(p);
+            let path = p.clone();
+            let line = row()
+                .w_full()
+                .min_h(px(49.))
+                .gap(px(10.))
+                .px(px(14.))
+                .justify_between()
+                .border_1()
+                .border_color(transparent_black())
+                .bg(rgb(if selected { TINT } else { PANEL }))
+                .child(
+                    row()
+                        .min_w(px(0.))
+                        .gap(px(10.))
+                        .child(icon(
+                            Icon::Folder,
+                            16.,
+                            if selected { ACCENT } else { QUIET },
+                        ))
+                        .child(mono(name(p), 12., TEXT).truncate()),
+                )
+                .when(selected, |e| {
+                    e.child(
+                        row()
+                            .gap(px(5.))
+                            .child(icon(Icon::Check, 13., ACCENT))
+                            .child(text("Selected", 11., ACCENT, FontWeight::MEDIUM)),
+                    )
+                });
+            if i > 0 {
+                list = list.child(rule());
+            }
+            list = if self.busy() {
+                list.child(line)
+            } else {
+                list.child(
+                    line.id(("take", i))
+                        .role(Role::RadioButton)
+                        .aria_label(name(p))
+                        .aria_toggled(selected.into())
+                        .focusable()
+                        .tab_stop(true)
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(rgb(QUIET)))
+                        .focus_visible(|s| s.border_color(rgb(TEXT)))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if !s.busy() && s.take.as_ref() != Some(&path) {
+                                s.take = Some(path.clone());
+                                s.output = None;
+                                s.message = Notice::info(
+                                    "Take selected. Preview it in Studio or export an MP4.",
+                                );
+                                cx.notify();
+                            }
+                        })),
+                )
+            };
+        }
+        view.child(list)
+    }
+    fn statusbar(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
+        let msg = if !self.message.text.is_empty() {
+            self.message.text.as_str()
+        } else if self.rec.is_some() {
+            "Capturing the full desktop. Stop to save your take."
+        } else if !floe_capture::supported() {
+            "Preview only · Desktop capture is unavailable in this session."
+        } else if self.take.is_some() {
+            "Selected take is ready for preview or export."
+        } else {
+            "Takes are saved on this device."
+        };
+        let fg = if self.message.error { HOT } else { MUTED };
+        row()
+            .w_full()
+            .flex_none()
+            .gap(px(12.))
+            .px(px(l.pad))
+            .py(px(7.))
+            .min_h(px(36.))
+            .bg(rgb(BAR))
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(
+                row()
+                    .gap(px(7.))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(if self.message.error {
+                        text("Error", 12., HOT, FontWeight::SEMIBOLD).into_any_element()
+                    } else {
+                        icon(Icon::Folder, 14., QUIET).into_any_element()
+                    })
+                    .child(
+                        text(msg.to_string(), 12., fg, FontWeight::NORMAL)
+                            .flex_1()
+                            .min_w(px(0.)),
+                    ),
+            )
+            .when(self.take.is_some() || self.output.is_some(), |e| {
+                e.child(
+                    button(
+                        "reveal",
+                        if self.output.is_some() {
+                            "Show export"
+                        } else {
+                            "Show source"
+                        },
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| s.reveal(cx))),
+                )
+            })
+            .when(self.take.is_none() && !l.stacked && !self.takes_page, |e| {
+                e.child(mono("← →   Change scene", 10., QUIET))
+            })
     }
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ww = f32::from(w.viewport_size().width);
-        let compact = ww < 850.;
-        let content = (ww - 48.).max(200.);
-        let left = if compact {
-            content
-        } else {
-            content - 290. - 20.
-        };
-        let (state, accent) = if self.exporting {
-            ("RENDERING".to_string(), ICE)
-        } else {
-            match self.rec.as_ref().map(|r| r.status()) {
-                Some(State::Starting) => ("STARTING".into(), HOT),
-                Some(State::Recording(t)) => {
-                    (format!("REC     {}", clock(t.elapsed().as_secs())), HOT)
-                }
-                Some(State::Finalizing) => ("SAVING".into(), HOT),
-                _ => ("STANDBY".into(), ICE),
-            }
-        };
-        let header = row()
-            .justify_between()
-            .child(
-                row()
-                    .gap_3()
-                    .child(mark())
-                    .child(typo("floe", 29., PAPER, FontWeight::BOLD))
-                    .child(cap("/   RECORDING STUDIO")),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(accent)))
-                    .child(typo(state, 11., accent, FontWeight::BOLD)),
-            );
-        let nav = row()
-            .gap_2()
-            .child(
-                button(
-                    "studio-tab",
-                    "Studio",
-                    if !self.takes_page { 0x30433e } else { PANEL },
-                    PAPER,
-                )
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.takes_page = false;
-                    cx.notify()
-                })),
-            )
-            .child(
-                button(
-                    "takes-tab",
-                    &format!("Takes   {}", self.takes.len()),
-                    if self.takes_page { 0x30433e } else { PANEL },
-                    PAPER,
-                )
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.takes_page = true;
-                    s.takes = takes();
-                    cx.notify()
-                })),
-            );
+        let size = w.viewport_size();
+        let l = layout::Layout::new(size.width.into(), size.height.into());
         let main = if self.takes_page {
-            self.library_view(cx)
+            self.library_view(l.main, cx)
         } else {
-            col()
-                .gap_3()
-                .child(
-                    row()
-                        .justify_between()
-                        .child(cap("01    /    SCENE LIBRARY"))
-                        .child(self.review_button(cx)),
-                )
-                .child(self.stage(left, w, cx))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(typo("Scene collection", 18., PAPER, FontWeight::SEMIBOLD))
-                        .child(cap(format!("{:02}   PRESETS", self.presets.len()))),
-                )
-                .child(self.scenes(cx))
-                .child(typo(
-                    self.presets[self.selected].tagline,
-                    13.,
-                    MUTED,
-                    FontWeight::NORMAL,
-                ))
+            self.studio_view(l, w, cx)
         };
-        let controls = self.controls(cx);
-        let content_area = if compact {
+        let body = if l.stacked {
             col()
         } else {
             div().flex().flex_row().items_start()
         }
-        .gap(px(20.))
-        .child(main.w(px(left)))
-        .child(controls.w(px(if compact { content } else { 290. })));
-        let foot = row()
-            .flex_wrap()
-            .gap_3()
-            .justify_between()
-            .child(
-                typo(
-                    if self.message.is_empty() {
-                        if self.take.is_some() {
-                            "Ready to export a saved take."
-                        } else {
-                            "Your takes stay on this device."
-                        }
-                    } else {
-                        &self.message
-                    },
-                    13.,
-                    if self.message.is_empty() {
-                        MUTED
-                    } else {
-                        PAPER
-                    },
-                    FontWeight::NORMAL,
-                )
-                .flex_1(),
-            )
-            .child(if self.take.is_some() || self.output.is_some() {
-                button(
-                    "reveal",
-                    if self.output.is_some() {
-                        "Show export"
-                    } else {
-                        "Show file"
-                    },
-                    INK,
-                    MUTED,
-                )
-                .on_click(cx.listener(|s, _, _, cx| s.reveal(cx)))
-                .into_any_element()
-            } else {
-                cap("R  Record     /     ← →  Scene").into_any_element()
-            });
-        div()
+        .w(px(l.content))
+        .gap(px(l.gap))
+        .py(px(if l.stacked { 16. } else { 22. }))
+        .child(main)
+        .child(self.inspector(cx).w(px(l.inspector)).flex_none());
+        col()
             .id("studio")
-            .track_focus(&self.focus)
             .role(Role::Application)
             .aria_label("Floe recording studio")
+            .track_focus(&self.focus)
             .size_full()
-            .overflow_y_scroll()
-            .bg(rgb(INK))
-            .text_color(rgb(PAPER))
-            .font_family(if cfg!(windows) {
-                "Segoe UI"
-            } else if cfg!(target_os = "macos") {
-                ".AppleSystemUIFont"
-            } else {
-                "DejaVu Sans"
-            })
+            .overflow_hidden()
+            .bg(rgb(SHELL))
+            .text_color(rgb(TEXT))
+            .font_family(self.font)
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if e.is_held {
                     return;
                 }
+                if e.keystroke.key == "tab"
+                    && !e.keystroke.modifiers.control
+                    && !e.keystroke.modifiers.alt
+                    && !e.keystroke.modifiers.platform
+                {
+                    if e.keystroke.modifiers.shift {
+                        w.focus_prev(cx)
+                    } else {
+                        w.focus_next(cx)
+                    }
+                    return;
+                }
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
                 match e.keystroke.key.as_str() {
-                    "r" if !e.keystroke.modifiers.modified() && floe_capture::supported() => {
-                        s.toggle(cx)
-                    }
-                    "p" if !s.takes_page && !e.keystroke.modifiers.modified() => {
-                        s.request_review(w, cx)
-                    }
-                    "e" if !e.keystroke.modifiers.modified() => s.render_take(cx),
-                    "left" if !s.takes_page && !e.keystroke.modifiers.modified() => {
+                    "r" if floe_capture::supported() => s.toggle(cx),
+                    "p" if !s.takes_page => s.request_review(w, cx),
+                    "e" if s.take.is_some() => s.render_take(cx),
+                    "left" if !s.takes_page => {
                         s.select((s.selected + s.presets.len() - 1) % s.presets.len(), cx)
                     }
-                    "right" if !s.takes_page && !e.keystroke.modifiers.modified() => {
-                        s.select((s.selected + 1) % s.presets.len(), cx)
-                    }
-                    "tab"
-                        if !e.keystroke.modifiers.control
-                            && !e.keystroke.modifiers.alt
-                            && !e.keystroke.modifiers.platform =>
-                    {
-                        if e.keystroke.modifiers.shift {
-                            w.focus_prev(cx)
-                        } else {
-                            w.focus_next(cx)
-                        }
-                    }
+                    "right" if !s.takes_page => s.select((s.selected + 1) % s.presets.len(), cx),
                     _ => {}
                 }
             }))
+            .child(self.header(l, cx))
             .child(
-                col()
-                    .p(px(24.))
-                    .gap_4()
-                    .child(header)
-                    .child(rule())
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(typo(
-                                if self.takes_page {
-                                    "Take library"
-                                } else {
-                                    "Capture studio"
-                                },
-                                32.,
-                                PAPER,
-                                FontWeight::BOLD,
-                            ))
-                            .child(nav),
-                    )
-                    .child(content_area)
-                    .child(rule())
-                    .child(foot),
+                div()
+                    .id(if self.takes_page {
+                        "library-scroll"
+                    } else {
+                        "studio-scroll"
+                    })
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .child(div().flex().w_full().justify_center().child(body)),
             )
+            .child(self.statusbar(l, cx))
     }
 }

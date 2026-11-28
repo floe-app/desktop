@@ -12,10 +12,10 @@ impl Studio {
             return;
         }
         match Recording::start(self.scene()) {
-            Err(e) => self.message = e.to_string(),
+            Err(e) => self.message = Notice::error(e.to_string()),
             Ok(r) => {
                 self.rec = Some(r);
-                self.message.clear();
+                self.message = Notice::default();
                 self.output = None;
                 // Poll only during recording. An idle studio schedules no periodic redraws.
                 cx.spawn(async move |this, cx| {
@@ -28,15 +28,15 @@ impl Studio {
                                 let Some(r) = &s.rec else { return false };
                                 match r.status() {
                                     State::Saved(dir) => {
-                                        s.take = Some(dir.clone());
-                                        s.takes = takes();
-                                        s.message =
-                                            "Take saved. Export an MP4 with the current scene."
-                                                .into();
+                                        s.take = Some(dir);
+                                        s.message = Notice::info(
+                                            "Take saved. Preview the frame or export an MP4.",
+                                        );
+                                        s.refresh_takes();
                                         s.rec = None;
                                     }
                                     State::Error(e) => {
-                                        s.message = e;
+                                        s.message = Notice::error(e);
                                         s.rec = None;
                                     }
                                     _ => {}
@@ -60,13 +60,13 @@ impl Studio {
             return;
         }
         let Some(path) = self.take.clone() else {
-            self.message = "Record a take before exporting.".into();
+            self.message = Notice::info("Record a take before exporting.");
             cx.notify();
             return;
         };
         let scene = self.scene();
         self.exporting = true;
-        self.message = "Rendering your MP4. The source stays untouched.".into();
+        self.message = Notice::info("Rendering your MP4. The source stays untouched.");
         self.output = None;
         let job = cx
             .background_executor()
@@ -77,10 +77,10 @@ impl Studio {
                 s.exporting = false;
                 match res {
                     Ok(path) => {
-                        s.message = "MP4 exported. Use Show export to find it.".into();
+                        s.message = Notice::info("MP4 exported. Use Show export to find it.");
                         s.output = Some(path);
                     }
-                    Err(e) => s.message = format!("Export failed: {e}"),
+                    Err(e) => s.message = Notice::error(format!("Export failed: {e}")),
                 };
                 cx.notify();
             });
@@ -94,7 +94,7 @@ impl Studio {
         } else if let Some(p) = &self.take {
             cx.reveal_path(&p.join("source.mkv"))
         } else {
-            self.message = "Your library is empty. Record your first take here.".into();
+            self.message = Notice::info("Record a take to reveal its source file.");
         }
         cx.notify()
     }
