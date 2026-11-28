@@ -12,7 +12,7 @@ for tool in ffmpeg ffprobe; do
     exit 1
   fi
   echo "$tool: $(command -v "$tool")"
-  "$tool" -version | head -n 1
+  "$tool" -version | sed -n '1p'
 done
 
 encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)"  # not piped to grep -q: SIGPIPE + pipefail
@@ -24,10 +24,19 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# Odd dimensions on purpose: Floe pads to even sizes before libx264.
+# The color source can negotiate yuv420p and round 321x181 down before pad
+# on FFmpeg 6. Use RGB testsrc and keep the pad input RGB; convert only after
+# padding. Check the fixture as well as the encoded output to catch regressions.
+fixture='testsrc=size=321x181:rate=30:duration=1,format=rgb24'
+input_size="$(ffprobe -v error -f lavfi -i "$fixture" -select_streams v:0 \
+  -show_entries stream=width,height -of csv=p=0:s=x | tr -d '\r')"
+if [[ "$input_size" != 321x181 ]]; then
+  echo "::error::odd-size fixture is $input_size (expected: 321x181)" >&2
+  exit 1
+fi
 ffmpeg -hide_banner -loglevel error -n \
-  -f lavfi -i 'color=c=0x336699:size=321x181:rate=30:duration=1' \
-  -an -vf 'pad=ceil(iw/2)*2:ceil(ih/2)*2' \
+  -f lavfi -i "$fixture" \
+  -an -vf 'format=rgb24,pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p' \
   -c:v libx264 -preset ultrafast -crf 17 -pix_fmt yuv420p -threads 4 \
   "$work/source.mkv"
 
@@ -48,5 +57,11 @@ ffmpeg -v error -nostdin -i "$work/source.mkv" -an -vf 'fps=30,scale=322:182' \
     -an -c:v libx264 -threads 4 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart \
     "$work/render.mp4"
 
-test -s "$work/render.mp4"
+# The final MP4 must contain all 30 frames, not just a nonempty container.
+frames="$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
+  -of default=nw=1:nk=1 "$work/render.mp4" | tr -d '\r')"
+if [[ "$frames" != 30 ]]; then
+  echo "::error::export produced $frames frames (expected: 30)" >&2
+  exit 1
+fi
 echo "ffmpeg/ffprobe/libx264 OK"
