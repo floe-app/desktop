@@ -55,4 +55,4 @@ Only takes with a final `take.json` appear in the library. A failed or interrupt
 | `floe-core` | Cursor interpolation, springs, zoom intervals, camera and presets |
 | `floe-dither` | Deterministic fields, threshold matrices, palettes and rasterization |
 
-Read [design notes](docs/DESIGN.md), [migration](docs/MIGRATION.md), and [release instructions](docs/RELEASE.md) before making this the default desktop build.
+Read [design notes](docs/DESIGN.md), [migration](docs/MIGRATION.md), and [release instructions](docs/RELEASE.md), and the [roadmap](docs/ROADMAP.md) before making this the default desktop build.

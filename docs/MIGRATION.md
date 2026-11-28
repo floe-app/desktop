@@ -1,26 +1,33 @@
-# Integrating with the existing Tauri repository
+# Migrating from the Tauri shell to native GPUI
 
-**This is a standalone native implementation, not a rewrite of the original Git history.** The original private tree was not available to inspect. No legacy project files, old recordings, CI secrets, signing settings, bundle IDs or update channels have been copied, migrated or deleted. The native build has no Node, WebView or Tauri runtime dependency.
+The original `floe-app/desktop` app was a Tauri 2 + React prototype. This branch replaces it with a
+native Rust workspace that renders with GPUI. There is no WebView, Node or Tauri runtime anymore.
 
-## First, run it independently
+## What the old app did
 
-The handoff zip includes this source tree and `floe-native.bundle`, a local Git bundle containing the conventional commits. From its extracted directory, `git clone -b feat/native-studio ./floe-native.bundle floe-native-checkout` produces an independent checkout. No credentials are needed for this step.
+The Tauri prototype had one command, `record_screen`. It recorded 5 seconds of the main display at
+720p and 60 fps with the `scap` crate and piped raw BGRA frames into an `ffmpeg` process (libx264,
+yuv420p), writing an MP4 into the temp directory. The React UI was a single "Record" button.
 
-## Then integrate on an ordinary feature branch
+The native studio covers the same capture-to-MP4 path and adds scenes, dithered backgrounds,
+auto-zoom, cursor smoothing and non-destructive exports. See `docs/DESIGN.md` and `docs/ROADMAP.md`.
 
-Start in a clean clone of `floe-app/desktop` on its actual integration branch. Use a new branch name, and point the bundle path to your extracted file. These PowerShell commands use local Git only:
+## How this branch is organised
 
-```powershell
-git status --short
-git switch -c migration/native-studio
-git fetch C:/path/to/floe-native.bundle refs/heads/feat/native-studio:refs/heads/import/floe-native
-$series = @(git rev-list --reverse import/floe-native)
-git cherry-pick $series
-```
+1. Commits `build:` .. `ci:` add the native workspace (`crates/`), scripts and CI. They are written to be
+   added next to the Tauri tree without touching it.
+2. The final `build: retire legacy Tauri desktop shell` commit removes the Tauri entry points, the
+   Vite/React frontend, `pnpm` files and the old Tauri release workflow. Nothing is lost: the old code
+   stays in the history of `main` and can be restored with `git checkout <old-sha> -- src-tauri src`.
 
-This replays the local conventional commits *on top of your branch*. If Git reports an add/add conflict (for example README, Cargo workspace, `.gitignore` or workflow), inspect both versions and resolve it explicitly; then `git add <resolved-files>` and `git cherry-pick --continue`. `git cherry-pick --abort` abandons the series. Do not replace `.git`, force-push default branches, or merge unrelated histories just to make the diff apply.
+## Before merging
 
-1. Keep the existing Tauri tree while running the Windows acceptance test. Inventory any old IPC commands, file formats, preferences, signing and updater setup. Preserve existing app data; this alpha has its own versioned take format, not a converter.
-2. Review existing `.github/workflows` **before** pushing a tag. There must not be a legacy workflow trying to publish the same release. Check the project's existing license/notice and distribution policy before publishing binaries. This handoff does not assign a new license to the entire project.
-3. Only after verifying parity for the features you need, remove the superseded Tauri entry points, frontend build and old dependencies in a separate, reviewable commit (e.g. `build: retire legacy Tauri desktop shell`). Run native CI and review the full diff before merging.
-4. Follow `docs/RELEASE.md` for maintainer-run publishing. The handoff itself does not publish a release to GitHub.
+- Run `scripts/check-windows.ps1` on Windows and make sure `cargo test --workspace` and
+  `cargo build --release -p floe` pass. This branch was authored without a Windows machine, so the
+  first Windows run is the real acceptance test.
+- Check that CI is green on the pull request.
+- The app identifier `app.floe.desktop` and the product name `floe` from `tauri.conf.json` are not
+  used by the native build yet. Add them when installers and auto-update are built.
+- Check the project license before publishing binaries.
+
+Releases are described in `docs/RELEASE.md`.
