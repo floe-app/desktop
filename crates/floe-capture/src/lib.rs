@@ -124,8 +124,7 @@ fn log_tail(path: &Path) -> String {
         f.read_to_end(&mut b)?;
         Ok(String::from_utf8_lossy(&b)
             .lines()
-            .filter(|l| !l.trim().is_empty())
-            .last()
+            .rfind(|l| !l.trim().is_empty())
             .unwrap_or("")
             .chars()
             .take(220)

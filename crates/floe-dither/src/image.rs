@@ -96,10 +96,19 @@ mod tests {
             &palette,
             PixelFormat::Rgba8,
         );
-        assert!(out.chunks_exact(4).all(|p| p == [255, 255, 255, 255]));
+        assert!(
+            out.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 255, 255, 255])
+        );
 
         let mut black = vec![0u8; 8 * 8 * 4];
-        black.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        black
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p[3] = 255);
         let out = dither_luma(
             &black,
             8,
@@ -111,7 +120,7 @@ mod tests {
             &palette,
             PixelFormat::Rgba8,
         );
-        assert!(out.chunks_exact(4).all(|p| p == [0, 0, 0, 255]));
+        assert!(out.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 255]));
     }
 
     #[test]
@@ -128,6 +137,11 @@ mod tests {
             &palette,
             PixelFormat::Rgba8,
         );
-        assert!(out.chunks_exact(4).all(|p| p == [0x10, 0x10, 0x10, 0xff]));
+        assert!(
+            out.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0x10, 0x10, 0x10, 0xff])
+        );
     }
 }

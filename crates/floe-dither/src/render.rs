@@ -180,7 +180,7 @@ pub fn render_into(
 
             let start = column * cell;
             let end = (start + cell).min(width);
-            for pixel in line[start * 4..end * 4].chunks_exact_mut(4) {
+            for pixel in line[start * 4..end * 4].as_chunks_mut::<4>().0 {
                 pixel.copy_from_slice(&color);
             }
         }
@@ -209,7 +209,7 @@ mod tests {
         let spec = spec().cell(2);
         let pixels = render(&spec, 64, 32, 0.0, PixelFormat::Rgba8);
         assert_eq!(pixels.len(), 64 * 32 * 4);
-        for pixel in pixels.chunks_exact(4) {
+        for pixel in pixels.as_chunks::<4>().0 {
             let color = Rgba8 {
                 r: pixel[0],
                 g: pixel[1],
