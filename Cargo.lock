@@ -1425,7 +1425,7 @@ checksum = "8ce81f49ae8a0482e4c55ea62ebbd7e5a686af544c00b9d090bba3ff9be97b3d"
 
 [[package]]
 name = "floe"
-version = "0.1.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "floe-ui",
  "gpui-pre",
@@ -1434,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "floe-capture"
-version = "0.1.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "floe-core",
@@ -1444,7 +1444,7 @@ dependencies = [
 
 [[package]]
 name = "floe-core"
-version = "0.1.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "floe-dither",
  "serde",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "floe-dither"
-version = "0.1.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "floe-ui"
-version = "0.1.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "floe-capture",
  "floe-core",
