@@ -16,10 +16,10 @@ try {
         throw 'This FFmpeg build does not list the Windows gdigrab capture device.'
     }
     $encoders = & $ffmpeg -hide_banner -encoders
-    if ($LASTEXITCODE -ne 0 -or -not ($encoders -match '\blibx264\b')) {
+    if ($LASTEXITCODE -ne 0 -or -not ($encoders -match '^\s*V\S+\s+libx264\s')) {
         throw 'This FFmpeg build does not list the libx264 H.264 encoder.'
     }
-    $probeVersion = & $ffprobe -version
+    $probeVersion = @(& $ffprobe -version)
     if ($LASTEXITCODE -ne 0) { throw 'ffprobe could not run.' }
     Write-Output "Recorder: $ffmpeg"
     Write-Output "Inspector: $($probeVersion[0])"
@@ -27,6 +27,6 @@ try {
     exit 0
 } catch {
     [Console]::Error.WriteLine("Preflight failed: $($_.Exception.Message)")
-    [Console]::Error.WriteLine('Install FFmpeg with ffmpeg.exe and ffprobe.exe on PATH, then reopen PowerShell or Floe.')
+    [Console]::Error.WriteLine('Run install-ffmpeg-windows.ps1 from the extracted Floe folder, or install both tools on PATH.')
     exit 1
 }

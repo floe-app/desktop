@@ -83,15 +83,20 @@ try {
 }
 
 if (-not $SkipVerify) {
-  $encoders = & (Join-Path $Destination 'ffmpeg.exe') -hide_banner -encoders 2>&1 | Out-String
-  if ($encoders -notmatch '(?m)^\s*V\S+\s+libx264\s') { throw 'The installed ffmpeg has no libx264 encoder.' }
-  & (Join-Path $Destination 'ffprobe.exe') -version | Select-Object -First 1
-  if ($LASTEXITCODE -ne 0) { throw 'ffprobe.exe failed to run.' }
+  # Consume all stdout before inspecting exit status. Piping ffprobe into Select-Object
+  # -First can stop the native process early on Windows PowerShell 5.1. Leave stderr
+  # as stderr (merging it with stdout can throw under ErrorActionPreference=Stop).
+  $encoders = @(& (Join-Path $Destination 'ffmpeg.exe') -hide_banner -encoders)
+  if ($LASTEXITCODE -ne 0) { throw "ffmpeg.exe -encoders failed (exit $LASTEXITCODE)." }
+  if (-not ($encoders -match '^\s*V\S+\s+libx264\s')) { throw 'The installed ffmpeg has no libx264 encoder.' }
+  $probeVersion = @(& (Join-Path $Destination 'ffprobe.exe') -version)
+  if ($LASTEXITCODE -ne 0) { throw "ffprobe.exe -version failed (exit $LASTEXITCODE)." }
+  Write-Host $probeVersion[0]
 }
 
 if ($GitHubPath) {
   if (-not $env:GITHUB_PATH) { throw '-GitHubPath was given but GITHUB_PATH is not set.' }
-  Add-Content -LiteralPath $env:GITHUB_PATH -Value $Destination
+  Add-Content -LiteralPath $env:GITHUB_PATH -Value $Destination -Encoding utf8
 }
 
 $suffix = if ($SkipVerify) { " (not verified)" } else { " (libx264 verified)" }

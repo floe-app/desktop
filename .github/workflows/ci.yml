@@ -84,7 +84,19 @@ jobs:
         with:
           shared-key: test-${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install FFmpeg with Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\scripts\install-ffmpeg-windows.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'ffmpeg') -GitHubPath
+      - name: Check Windows capture device and codec
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\scripts\check-windows.ps1
+      - name: Verify FFmpeg encode and probe (Windows)
+        if: runner.os == 'Windows'
+        run: scripts/ci/verify-ffmpeg.sh
       - name: Install and verify ffmpeg, ffprobe and libx264
+        if: runner.os != 'Windows'
         run: scripts/ci/setup-ffmpeg.sh
       - name: Build all crates and test targets
         run: cargo build --workspace --all-targets --locked
