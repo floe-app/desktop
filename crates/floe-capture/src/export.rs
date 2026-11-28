@@ -320,3 +320,6 @@ pub fn export(dir: &Path, override_scene: Option<Scene>) -> io::Result<PathBuf> 
     fs::rename(partial, &result)?;
     Ok(result)
 }
+
+mod preview;
+pub use preview::{PreviewFrame, preview};

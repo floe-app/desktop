@@ -1,6 +1,6 @@
 //! Explicit, local-only full-desktop capture. Each take has an exclusive directory.
 mod export;
-pub use export::{backdrop, export};
+pub use export::{PreviewFrame, backdrop, export, preview};
 #[cfg(windows)]
 mod windows_pointer;
 use floe_core::{CursorTrack, Scene};
