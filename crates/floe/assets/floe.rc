@@ -1,0 +1,2 @@
+// GPUI loads icon resource 1 for the window; Explorer uses this group too.
+1 ICON "floe.ico"
