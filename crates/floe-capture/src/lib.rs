@@ -1,6 +1,8 @@
 //! Explicit, local-only full-desktop capture. Each take has an exclusive directory.
 mod capture_command;
 mod capture_progress;
+mod monitor;
+pub use monitor::{Monitor, monitors};
 mod export;
 pub mod settings;
 pub use export::{PreviewFrame, backdrop, export, preview};
@@ -51,13 +53,15 @@ pub struct CaptureRate {
 }
 impl CaptureRate {
     fn new(frames: Option<u64>, media: f64, target: u32) -> Self {
-        let fps = frames.filter(|_| media.is_finite() && media > 0.0)
+        let fps = frames
+            .filter(|_| media.is_finite() && media > 0.0)
             .map(|n| n as f64 / media);
         Self { fps, target }
     }
 
     pub fn below_target(&self) -> bool {
-        self.fps.is_some_and(|fps| fps < f64::from(self.target) * 0.95)
+        self.fps
+            .is_some_and(|fps| fps < f64::from(self.target) * 0.95)
     }
 }
 
@@ -197,12 +201,13 @@ fn log_tail(path: &Path) -> String {
 
 enum CaptureEvent {
     Stop(Instant),
-    First(capture_progress::FirstReport),
+    First(u8, capture_progress::FirstReport),
 }
 
 /// UI polls a cheap snapshot; the worker owns both the encoder and the stop deadline.
 pub struct Recording {
     state: Arc<Mutex<State>>,
+    fallback: Arc<Mutex<Option<String>>>,
     stop: mpsc::Sender<CaptureEvent>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -216,18 +221,43 @@ impl Recording {
         let root = settings.library()?;
         let native =
             std::env::var_os("FLOE_CAPTURE_NATIVE").as_deref() == Some(std::ffi::OsStr::new("1"));
-        let options = capture_command::Options::from_settings(settings, native);
+        let mut options = capture_command::Options::from_settings(settings, native);
+        if cfg!(windows) {
+            let monitor = monitors()
+                .into_iter()
+                .find(|m| settings.monitor.as_ref().is_none_or(|n| &m.name == n))
+                .ok_or_else(|| {
+                    err("Selected monitor not connected. Choose an available monitor in Settings.")
+                })?;
+            options.duplicate = !settings.force_gdi && monitor.duplication.is_some();
+            options.monitor = Some(monitor);
+        }
         let microphone = settings.microphone;
         let (stop, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::Starting));
         let shared = state.clone();
+        let fallback = Arc::new(Mutex::new(None));
+        let warning = fallback.clone();
         let reports = stop.clone();
         let worker = thread::Builder::new()
             .name("floe-capture".into())
             .spawn(move || {
-                let result = record(&root, scene, options, microphone, rx, reports, |origin| {
-                    shared.lock().unwrap().on_first_frame(origin)
-                });
+                let result = record(
+                    &root,
+                    scene,
+                    options,
+                    microphone,
+                    rx,
+                    reports,
+                    |origin| shared.lock().unwrap().on_first_frame(origin),
+                    |reason| {
+                        *warning.lock().unwrap() = Some(reason);
+                        let mut state = shared.lock().unwrap();
+                        if !matches!(*state, State::Finalizing) {
+                            *state = State::Starting;
+                        }
+                    },
+                );
                 *shared.lock().unwrap() = match result {
                     Ok((dir, rate)) => State::Saved(dir, rate),
                     Err(e) => State::Error(e.to_string()),
@@ -237,7 +267,11 @@ impl Recording {
             state,
             stop,
             worker: Some(worker),
+            fallback,
         })
+    }
+    pub fn fallback_reason(&self) -> Option<String> {
+        self.fallback.lock().unwrap().clone()
     }
     pub fn status(&self) -> State {
         self.state.lock().unwrap().clone()
@@ -266,6 +300,7 @@ fn record(
     events: mpsc::Receiver<CaptureEvent>,
     reports: mpsc::Sender<CaptureEvent>,
     on_first_frame: impl Fn(Instant),
+    on_fallback: impl Fn(String),
 ) -> io::Result<(PathBuf, CaptureRate)> {
     let input = capture_command::Input::current()?;
     // Look for the microphone before reserving a take, so a missing device leaves no folder.
@@ -274,8 +309,78 @@ fn record(
     }
     let dir = fresh_dir(root)?;
     let log = dir.join("capture.log");
-    let mut c = capture_command::command(&input, &options);
-    let stderr = fs::File::create(&log)?;
+    for attempt in 0..=1 {
+        match record_attempt(
+            &dir,
+            &log,
+            &scene,
+            &input,
+            &options,
+            &events,
+            reports.clone(),
+            attempt,
+            &on_first_frame,
+        )? {
+            Attempt::Saved(rate) => return Ok((dir, rate)),
+            Attempt::Fallback(reason) => {
+                on_fallback(reason.clone());
+                if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&log) {
+                    let _ = writeln!(f, "floe fallback: {reason}");
+                }
+                let failed = dir.join("source.mkv");
+                if failed.exists() {
+                    fs::rename(failed, dir.join("source-attempt-1.mkv"))?;
+                }
+                options.duplicate = false;
+            }
+        }
+    }
+    Err(err("Capture fallback exhausted"))
+}
+
+enum Attempt {
+    Saved(CaptureRate),
+    Fallback(String),
+}
+fn record_attempt(
+    dir: &Path,
+    log: &Path,
+    scene: &Scene,
+    input: &capture_command::Input,
+    options: &capture_command::Options,
+    events: &mpsc::Receiver<CaptureEvent>,
+    reports: mpsc::Sender<CaptureEvent>,
+    attempt: u8,
+    on_first_frame: &impl Fn(Instant),
+) -> io::Result<Attempt> {
+    let mut c = capture_command::command(input, options);
+    let mut stderr = fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let method = if options.duplicate {
+        "ddagrab"
+    } else {
+        match input {
+            capture_command::Input::Gdi => "gdigrab",
+            capture_command::Input::X11(_) => "x11grab",
+            capture_command::Input::AvFoundation => "avfoundation",
+        }
+    };
+    let args: Vec<_> = c
+        .get_args()
+        .map(|a| a.to_string_lossy())
+        .map(|a| {
+            if a.starts_with("audio=") {
+                "audio=<microphone>".into()
+            } else {
+                a
+            }
+        })
+        .collect();
+    writeln!(
+        stderr,
+        "floe start: attempt={} capture={method} encoder=libx264 logical_cpus={} args={args:?} output=source.mkv",
+        attempt + 1,
+        std::thread::available_parallelism().map_or(1, usize::from)
+    )?;
     let start = Instant::now();
     let mut child = Process(
         c.arg(dir.join("source.mkv"))
@@ -294,12 +399,14 @@ fn record(
         .name("floe-capture-progress".into())
         .spawn(move || {
             capture_progress::read(BufReader::new(pipe), |report| {
-                let _ = reports.send(CaptureEvent::First(report));
+                let _ = reports.send(CaptureEvent::First(attempt, report));
             })
         })?;
     let mut pointer = CursorTrack::new();
     #[cfg(windows)]
-    let mut sampler = windows_pointer::PointerSampler::new();
+    let mut sampler = windows_pointer::PointerSampler::new(
+        options.monitor.as_ref().expect("resolved Windows monitor"),
+    );
     let mut origin = None;
     let mut stopping = None;
     loop {
@@ -315,10 +422,32 @@ fn record(
             }
         }
         if let Some(status) = child.0.try_wait()? {
+            if !status.success()
+                && stopping.is_none()
+                && attempt == 0
+                && options.duplicate
+                && start.elapsed() <= Duration::from_secs(5)
+            {
+                let _ = progress.join();
+                // A stop queued at the point of failure must not restart the take.
+                if events
+                    .try_iter()
+                    .any(|e| matches!(e, CaptureEvent::Stop(_)))
+                {
+                    return Err(err(format!(
+                        "Capture stopped; partial files in {}",
+                        dir.display()
+                    )));
+                }
+                return Ok(Attempt::Fallback(format!(
+                    "{method} failed ({status}): {}. Using GDI / libx264.",
+                    log_tail(log)
+                )));
+            }
             if !status.success() || stopping.is_none() {
                 return Err(err(format!(
                     "Capture ended: {}. Files: {}",
-                    log_tail(&log),
+                    log_tail(log),
                     dir.display()
                 )));
             }
@@ -341,7 +470,7 @@ fn record(
             200
         };
         match events.recv_timeout(Duration::from_millis(poll_ms)) {
-            Ok(CaptureEvent::First(report)) => {
+            Ok(CaptureEvent::First(id, report)) if id == attempt => {
                 let o = report.origin(start);
                 origin = Some(o);
                 if stopping.is_none() {
@@ -375,7 +504,7 @@ fn record(
     trim_pointer(&mut pointer, offset, probe.duration);
     let take = Take {
         version: 1,
-        scene,
+        scene: scene.clone(),
         pointer,
         duration: probe.duration,
         fps: options.fps,
@@ -389,14 +518,14 @@ fn record(
     fs::rename(temp, dir.join("take.json"))?;
     // One best-effort line at completion, never synchronous logging per frame.
     // dup/drop are FFmpeg output sync counters, not missed device samples.
-    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&log) {
+    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(log) {
         let number = |v: Option<u64>| v.map_or_else(|| "na".into(), |n| n.to_string());
         let first_ms = totals
             .first
             .map(|r| r.at.duration_since(start).as_millis() as u64);
         let _ = writeln!(
             f,
-            "floe capture: resolution={} fps={} microphone={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
+            "floe capture: capture={method} encoder=libx264 cursor_origin_estimate_s={offset:.6} resolution={} fps={} microphone={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
             options.resolution.label(),
             options.fps,
             options.microphone.is_some(),
@@ -410,7 +539,11 @@ fn record(
             take.pointer.samples.len()
         );
     }
-    Ok((dir, CaptureRate::new(totals.frames, probe.duration, options.fps)))
+    Ok(Attempt::Saved(CaptureRate::new(
+        totals.frames,
+        probe.duration,
+        options.fps,
+    )))
 }
 
 /// Crop the wall-clock samples to the actual media interval. Merely clamping

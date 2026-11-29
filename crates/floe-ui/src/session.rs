@@ -42,6 +42,13 @@ impl Studio {
     }
     fn poll_capture(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(r) = &self.rec else { return false };
+        let fallback = r.fallback_reason();
+        if let Some(reason) = &fallback
+            && self.message.text != *reason
+        {
+            self.message = Notice::info(reason.clone());
+            cx.notify();
+        }
         let next = match r.status() {
             State::Starting => Some(Phase::Starting),
             State::Finalizing => Some(Phase::Saving),
@@ -61,6 +68,10 @@ impl Studio {
                     || "Take saved. Measured FPS unavailable.".to_owned(),
                     |fps| format!("Take saved. {fps:.2} fps (target {}).", rate.target),
                 );
+                let message = match &fallback {
+                    Some(reason) => format!("{message} {reason}"),
+                    None => message,
+                };
                 self.message = if rate.below_target() {
                     Notice::error(format!("{message} Below 95% of target."))
                 } else {

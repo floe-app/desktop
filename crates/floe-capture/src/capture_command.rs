@@ -81,6 +81,8 @@ pub(super) fn first_dshow_audio(listing: &str) -> Option<String> {
 
 /// Everything the user can change about a capture.
 pub(super) struct Options {
+    pub monitor: Option<crate::Monitor>,
+    pub duplicate: bool,
     pub fps: u32,
     pub resolution: Resolution,
     pub quality: Quality,
@@ -91,6 +93,8 @@ impl Options {
     /// `FLOE_CAPTURE_NATIVE=1` still forces the full desktop size, as in 0.3.
     pub(super) fn from_settings(settings: &Settings, native: bool) -> Self {
         Self {
+            monitor: None,
+            duplicate: false,
             fps: settings.fps,
             resolution: if native {
                 Resolution::Native
@@ -118,8 +122,21 @@ pub(super) fn video_filter(resolution: Resolution) -> String {
 }
 
 pub(super) fn command(input: &Input, options: &Options) -> Command {
-    let fps = options.fps.to_string();
     let mut cmd = program("ffmpeg");
+    cmd.args(arguments(input, options));
+    cmd
+}
+
+/// No device, process, environment or filesystem access.
+pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
+    // Command stores opaque OS arguments without quoting or parsing them.
+    let mut cmd = Command::new("ffmpeg");
+    let fps = options.fps.to_string();
+    let dda = options
+        .monitor
+        .as_ref()
+        .and_then(|m| m.duplication)
+        .filter(|_| options.duplicate && matches!(input, Input::Gdi));
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -133,7 +150,7 @@ pub(super) fn command(input: &Input, options: &Options) -> Command {
         "-filter_threads",
         "2",
     ]);
-    if !matches!(input, Input::AvFoundation) {
+    if dda.is_none() && !matches!(input, Input::AvFoundation) {
         // Known fixed-rate desktop device: keep the first packet (GDI needs its
         // BMP header), but don't buffer a stream's worth of frames to guess FPS.
         cmd.args([
@@ -148,14 +165,26 @@ pub(super) fn command(input: &Input, options: &Options) -> Command {
         ]);
     }
     match input {
-        // Setting -video_size here would select a REGION. Let gdigrab open its
-        // default virtual rectangle (possibly a negative X/Y); resize downstream.
-        Input::Gdi => cmd.args(["-f", "gdigrab", "-framerate", &fps]).args([
-            "-draw_mouse",
-            "0",
-            "-i",
-            "desktop",
+        Input::Gdi if let Some((adapter, _)) = dda => cmd.args([
+            "-init_hw_device",
+            &format!("d3d11va=floe:{adapter}"),
+            "-filter_hw_device",
+            "floe",
         ]),
+        Input::Gdi => {
+            cmd.args(["-f", "gdigrab", "-framerate", &fps, "-draw_mouse", "0"]);
+            if let Some(m) = &options.monitor {
+                cmd.args([
+                    "-offset_x",
+                    &m.left.to_string(),
+                    "-offset_y",
+                    &m.top.to_string(),
+                    "-video_size",
+                    &format!("{}x{}", m.width, m.height),
+                ]);
+            }
+            cmd.args(["-i", "desktop"])
+        }
         Input::X11(display) => cmd
             .args(["-f", "x11grab", "-framerate", &fps])
             .args(["-draw_mouse", "1", "-i"])
@@ -184,7 +213,17 @@ pub(super) fn command(input: &Input, options: &Options) -> Command {
     } else {
         cmd.arg("-an");
     }
-    cmd.arg("-vf").arg(video_filter(options.resolution));
+    if let Some((_, output)) = dda {
+        cmd.args(["-filter_complex", &format!("ddagrab=output_idx={output}:framerate={fps}:draw_mouse=0,hwdownload,format=bgra,{}[video]", video_filter(options.resolution)), "-map", "[video]"]);
+        if options.microphone.is_some() {
+            cmd.args(["-map", "0:a:0"]);
+        }
+    } else {
+        cmd.arg("-vf").arg(video_filter(options.resolution));
+    }
+    if matches!(input, Input::Gdi) {
+        cmd.args(["-fps_mode:v", "vfr"]);
+    }
     cmd.args([
         "-c:v",
         "libx264",
@@ -199,7 +238,7 @@ pub(super) fn command(input: &Input, options: &Options) -> Command {
         "-threads",
         "2",
     ]);
-    cmd
+    cmd.get_args().map(OsString::from).collect()
 }
 
 #[cfg(test)]
@@ -216,6 +255,8 @@ mod tests {
     }
     fn options(resolution: Resolution) -> Options {
         Options {
+            monitor: None,
+            duplicate: false,
             fps: 30,
             resolution,
             quality: Quality::High,
@@ -245,6 +286,46 @@ mod tests {
         }
     }
 
+    fn side_monitor() -> crate::Monitor {
+        crate::Monitor {
+            name: "Left".into(),
+            left: -1920,
+            top: -50,
+            width: 1920,
+            height: 1080,
+            duplication: Some((1, 2)),
+        }
+    }
+    #[test]
+    fn selected_screen_and_audio_are_scoped_to_the_correct_input() {
+        for fps in [30, 60] {
+            for mic in [false, true] {
+                for duplicate in [false, true] {
+                    let mut o = options(Resolution::P1080);
+                    o.monitor = Some(side_monitor());
+                    o.duplicate = duplicate;
+                    o.fps = fps;
+                    o.microphone = mic.then(|| Microphone::DirectShow("Desk mic".into()));
+                    let a = args_of(&o);
+                    assert!(!a.iter().any(|v| v == "-thread_queue_size"));
+                    assert_eq!(has(&a, ["-f", "dshow"]), mic);
+                    assert_eq!(has(&a, ["-c:a", "aac"]), mic);
+                    assert!(has(&a, ["-fps_mode:v", "vfr"]));
+                    if duplicate {
+                        assert!(has(&a, ["-init_hw_device", "d3d11va=floe:1"]));
+                        assert!(a.iter().any(|s|s.contains(&format!("ddagrab=output_idx=2:framerate={fps}:draw_mouse=0,hwdownload,format=bgra"))));
+                        assert_eq!(has(&a, ["-map", "0:a:0"]), mic);
+                    } else {
+                        assert!(has(&a, ["-offset_x", "-1920"]) && has(&a, ["-offset_y", "-50"]));
+                        assert!(
+                            has(&a, ["-video_size", "1920x1080"])
+                                && has(&a, ["-framerate", &fps.to_string()])
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn settings_reach_the_encoder() {
         let settings = Settings {

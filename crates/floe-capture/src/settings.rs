@@ -85,6 +85,8 @@ pub const FRAME_RATES: [u32; 4] = [15, 24, 30, 60];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub monitor: Option<String>,
+    pub force_gdi: bool,
     pub resolution: Resolution,
     /// Frames per second, one of [`FRAME_RATES`].
     pub fps: u32,
@@ -97,6 +99,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            monitor: None,
+            force_gdi: false,
             resolution: Resolution::P1080,
             fps: 30,
             quality: Quality::High,
@@ -222,6 +226,7 @@ mod tests {
             quality: Quality::Maximum,
             microphone: true,
             library: Some(dir.0.join("takes")),
+            ..Settings::default()
         };
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);

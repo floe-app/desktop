@@ -10,7 +10,11 @@ struct Desktop {
 
 impl Desktop {
     fn normalize(self, x: i32, y: i32) -> Option<(f32, f32)> {
-        if self.width < 2 || self.height < 2 {
+        if self.width < 2
+            || self.height < 2
+            || !(0..self.width).contains(&x.saturating_sub(self.left))
+            || !(0..self.height).contains(&y.saturating_sub(self.top))
+        {
             return None;
         }
         let axis = |pixel: i32, origin, length: i32| {
@@ -38,7 +42,6 @@ mod platform {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetCursorPos(point: *mut Point) -> i32;
-        fn GetSystemMetrics(index: i32) -> i32;
         fn GetAsyncKeyState(button: i32) -> i16;
         fn SetThreadDpiAwarenessContext(value: *mut c_void) -> *mut c_void;
     }
@@ -48,17 +51,17 @@ mod platform {
         bounds: Desktop,
     }
     impl PointerSampler {
-        pub fn new() -> Self {
+        pub fn new(monitor: &crate::Monitor) -> Self {
             // SAFETY: -4 is PER_MONITOR_AWARE_V2. Restore on this same thread.
             unsafe {
                 Self {
                     previous: SetThreadDpiAwarenessContext(-4isize as *mut c_void),
                     left: GetAsyncKeyState(1) < 0,
                     bounds: Desktop {
-                        left: GetSystemMetrics(76), // SM_XVIRTUALSCREEN
-                        top: GetSystemMetrics(77),  // SM_YVIRTUALSCREEN
-                        width: GetSystemMetrics(78),
-                        height: GetSystemMetrics(79),
+                        left: monitor.left,
+                        top: monitor.top,
+                        width: monitor.width as i32,
+                        height: monitor.height as i32,
                     },
                 }
             }
@@ -105,7 +108,7 @@ mod tests {
             desktop.normalize(0, 0),
             Some((1920. / 3839., 1080. / 2159.))
         );
-        assert_eq!(desktop.normalize(i32::MAX, i32::MIN), Some((1., 0.)));
+        assert_eq!(desktop.normalize(i32::MAX, i32::MIN), None);
         assert!(
             Desktop {
                 width: 0,
