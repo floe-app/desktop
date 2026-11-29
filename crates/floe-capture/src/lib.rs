@@ -10,6 +10,8 @@ pub use export::{PreviewFrame, backdrop, export, preview};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 #[cfg(any(windows, test))]
 mod windows_pointer;
+#[cfg(windows)]
+mod windows_timing;
 use floe_core::{CursorSample, CursorTrack, Scene};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -369,6 +371,13 @@ fn record_attempt(
     on_first_frame: &impl Fn(Instant),
 ) -> io::Result<Attempt> {
     let mut c = capture_command::command(input, options);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // creation_flags replaces the previous value: retain CREATE_NO_WINDOW.
+        c.creation_flags(0x08000000 | 0x00008000); // ABOVE_NORMAL_PRIORITY_CLASS
+    }
+
     let mut stderr = fs::OpenOptions::new().create(true).append(true).open(log)?;
     let encoder = options.encoder.name();
     let method = if options.duplicate {
@@ -410,6 +419,8 @@ fn record_attempt(
                 ))
             })?,
     );
+    #[cfg(windows)]
+    let period = windows_timing::Period::begin();
     let pipe = child.0.stdout.take().unwrap();
     let progress = thread::Builder::new()
         .name("floe-capture-progress".into())
@@ -423,9 +434,15 @@ fn record_attempt(
     let mut sampler = windows_pointer::PointerSampler::new(
         options.monitor.as_ref().expect("resolved Windows monitor"),
     );
+    #[cfg(windows)]
+    let mut cursor_polls = 0_u64;
     let mut origin = None;
     let mut stopping = None;
     loop {
+        #[cfg(windows)]
+        if stopping.is_none() {
+            cursor_polls += 1;
+        }
         #[cfg(windows)]
         if stopping.is_none()
             && let Some((x, y, click)) = sampler.sample()
@@ -503,6 +520,21 @@ fn record_attempt(
         }
     }
     let exited = Instant::now();
+    #[cfg(windows)]
+    {
+        let active = period.0;
+        drop(period);
+        if let Ok(mut file) = fs::OpenOptions::new().append(true).open(log) {
+            let sample_wall_s = stopping
+                .unwrap_or(exited)
+                .saturating_duration_since(start)
+                .as_secs_f64();
+            let _ = writeln!(
+                file,
+                "floe cursor: polls={cursor_polls} sampling_wall_s={sample_wall_s:.6} timer_1ms_requested={active}"
+            );
+        }
+    }
     // The encoder has closed its progress pipe. Missing telemetry must not
     // invalidate a playable take (ffprobe below remains authoritative).
     let totals = progress
