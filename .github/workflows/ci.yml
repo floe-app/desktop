@@ -87,6 +87,19 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Test
         run: cargo test --workspace --locked
+      - name: Windows desktop capture (FHD, 60 fps, CPU only)
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $env:FLOE_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "floe-perf-settings"
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
+            Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          }
+          ffmpeg -version | Select-Object -First 1
+          ffmpeg -hide_banner -encoders | Select-String 'libx264|h264_amf|h264_nvenc|h264_qsv'
+          ffmpeg -hide_banner -filters | Select-String 'ddagrab|hwdownload'
+          cargo test --locked -p floe-capture --test windows_cpu_60 -- --ignored --nocapture
       - name: Check the release profile (Windows)
         if: runner.os == 'Windows'
         # Release builds compile GPUI's HLSL shaders with fxc.exe and embed the manifest;
