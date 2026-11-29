@@ -53,7 +53,11 @@ enum Phase {
 struct Elapsed(u64);
 impl Render for Elapsed {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        mono(format!("{:02}:{:02}", self.0 / 60, self.0 % 60), 13., HOT)
+        mono(
+            format!("{:02}:{:02}", self.0 / 60, self.0 % 60),
+            font::MD,
+            Tone::Record,
+        )
     }
 }
 pub struct Studio {
@@ -274,14 +278,14 @@ impl Studio {
             .px(px(l.pad))
             .justify_end()
             .gap(px(if l.compact { 10. } else { 16. }))
-            .bg(rgb(SHELL))
+            .bg(Tone::Surface)
             .border_b_1()
-            .border_color(rgb(LINE))
+            .border_color(Tone::BorderSubtle)
             .when(self.phase == Some(Phase::Recording), |el| {
                 el.child(
                     row()
                         .gap(px(8.))
-                        .child(dot(HOT, 8.))
+                        .child(dot(Tone::Record, 8.))
                         .child(self.elapsed.clone()),
                 )
             })
@@ -334,19 +338,27 @@ impl Studio {
             .flex_none()
             .px(px(l.pad))
             .gap(px(10.))
-            .bg(rgb(SHELL))
+            .bg(Tone::Surface)
             .border_t_1()
-            .border_color(rgb(LINE))
+            .border_color(Tone::BorderSubtle)
             .child(icon(
-                Icon::Folder,
+                IconName::Folder,
                 15.,
-                if self.message.error { HOT } else { QUIET },
+                if self.message.error {
+                    Tone::Danger
+                } else {
+                    Tone::TextTertiary
+                },
             ))
             .child(
                 text(
                     msg.to_string(),
                     12.,
-                    if self.message.error { HOT } else { MUTED },
+                    if self.message.error {
+                        Tone::Danger
+                    } else {
+                        Tone::TextSecondary
+                    },
                     FontWeight::NORMAL,
                 )
                 .min_w(px(0.))
@@ -386,8 +398,8 @@ impl Render for Studio {
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
-            .bg(rgb(SHELL))
-            .text_color(rgb(TEXT))
+            .bg(Tone::Surface)
+            .text_color(Tone::Text)
             .font_family(self.font)
             // Local transport keys; held keys must never start/stop multiple takes.
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
