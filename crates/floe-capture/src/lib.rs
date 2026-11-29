@@ -150,7 +150,7 @@ impl Recording {
     pub fn start(scene: Scene) -> io::Result<Self> {
         if !supported() {
             return Err(err(
-                "Capture is unavailable in this session. Use native Windows, macOS or X11. Scene preview is available here.",
+                "Capture is unavailable in this session. Use native Windows, macOS or X11. Saved takes can still be reviewed here.",
             ));
         }
         let root = library()?;

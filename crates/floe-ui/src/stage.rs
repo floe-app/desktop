@@ -34,7 +34,7 @@ impl Studio {
                     .size_full()
                     .object_fit(ObjectFit::Contain),
             );
-            format!("FRAME   /   {:.2} s", frame.time)
+            format!("Frame at {:.2} s", frame.time)
         } else {
             let (head, note) = if self.rec.is_some() {
                 (
@@ -76,16 +76,11 @@ impl Studio {
                             .child(body(note)),
                     ),
             );
-            "STILL FRAME".into()
+            "Still preview".into()
         };
         col()
             .gap(px(13.))
-            .child(
-                row()
-                    .justify_between()
-                    .child(title("Take monitor"))
-                    .child(mono("01  /  REVIEW", 11., QUIET)),
-            )
+            .child(row().justify_between().child(title("Take monitor")))
             .child(
                 panel().child(well).child(rule()).child(
                     row()

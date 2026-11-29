@@ -147,11 +147,7 @@ impl Studio {
             }));
         col()
             .gap(px(13.))
-            .child(row().justify_between().child(title("Session")).child(mono(
-                "02  /  SETUP",
-                11.,
-                QUIET,
-            )))
+            .child(row().child(title("Session")))
             .child(panel().child(src).child(rule()).child(delivery))
     }
 }
