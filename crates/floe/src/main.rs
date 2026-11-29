@@ -1,6 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 fn main() {
+    // Lets packages and scripts check an install without opening a window.
+    let mut args = std::env::args().skip(1);
+    if args.any(|arg| arg == "--version" || arg == "-V") {
+        println!("floe {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     gpui_platform::application().run(|cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

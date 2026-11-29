@@ -1,0 +1,16 @@
+Floe third-party software notice
+================================
+
+Floe includes the ffmpeg and ffprobe programs from the FFmpeg project
+(https://ffmpeg.org), built with the x264 H.264 encoder
+(https://www.videolan.org/developers/x264.html). Floe starts them as separate
+programs to record your screen, read recordings and export MP4 files.
+
+These two programs are licensed under the GNU General Public License,
+version 3 or later. The full licence text is in LICENSE-FFmpeg.txt next to
+this file. BUILD-FFmpeg.txt lists the exact source releases and build
+configuration. The build recipe is scripts/ffmpeg.sh in
+https://github.com/floe-app/desktop, and the corresponding source code is
+available from the addresses listed in BUILD-FFmpeg.txt.
+
+FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.

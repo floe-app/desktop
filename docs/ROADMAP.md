@@ -8,6 +8,6 @@
 - Add a real timeline with trim points and manual zoom editing. Do not display controls for operations that have not shipped.
 - Improve export progress and cancellation without changing the original take.
 - Verify macOS permissions and Retina capture on hardware; design a native Wayland capture path. WSLg preview is not Windows-host screen capture.
-- Add Windows signing and installer/update distribution once the release path is established.
+- Add code signing (Windows Authenticode, macOS notarization), an Intel macOS build and in-app updates. Installers for Linux, Windows and macOS ship since 0.3.0.
 
 Background and dither pickers are intentionally outside the current scope.

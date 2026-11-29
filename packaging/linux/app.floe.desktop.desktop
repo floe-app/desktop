@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Floe
+GenericName=Screen Recorder
+Comment=Record your desktop and export a smooth MP4
+Exec=floe
+Icon=floe
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=screen;recorder;capture;screencast;video;
+StartupWMClass=app.floe.desktop

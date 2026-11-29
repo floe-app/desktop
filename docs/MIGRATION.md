@@ -22,7 +22,7 @@ Version 0.2.0 removes the backdrop controls and uses a clean, edge-to-edge frame
 
 ## Before merging
 
-- Run `scripts/check-windows.ps1` on Windows and make sure `cargo test --workspace` and
+- Make sure `cargo test --workspace` and
   `cargo build --release -p floe` pass. This branch was authored without a Windows machine, so the
   first Windows run is the real acceptance test.
 - Check that CI is green on the pull request.

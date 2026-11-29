@@ -2,30 +2,59 @@
 
 # Floe
 
-A Windows-first screen recorder with a native Rust/GPUI studio. Record the desktop, choose how the pointer moves, and export a silent MP4. The source stays on disk. Version **0.2.0** removes the scene gallery: new recordings use the screen edge to edge, without a decorative backdrop.
+A screen recorder with a native Rust/GPUI studio for Linux, Windows and macOS. Record the desktop, choose how the pointer moves, and export a silent MP4. The source stays on disk. FFmpeg ships inside every package, so there is nothing else to install.
 
 ![Floe studio on a private X11 test desktop](docs/assets/studio.png)
 
-## Windows 11 quick start
+## Install
 
-1. Extract the whole `floe-0.2.0-windows-x86_64.zip` to one folder. Open PowerShell there. The runtime needs `ffmpeg.exe` and `ffprobe.exe` with `gdigrab` and `libx264`; if you don't already have the tools, run the first command below. The installer and preflight do not record your screen.
+Download a package from the [latest release](https://github.com/floe-app/desktop/releases/latest). `0.3.0` below stands for the version you downloaded.
 
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\install-ffmpeg-windows.ps1
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\check-windows.ps1
-   .\floe.exe
-   ```
+**Linux (x86_64).** Recording needs an X11 session; on a Wayland desktop, pick an X11/Xorg session at login.
 
-2. Start a recording, switch to the app you want to show, and return to Floe to stop. Windows records the full virtual desktop, including Floe if it is visible. **R** starts/stops only when the studio has focus; it is not a global hotkey.
-3. Select a take. **P** shows a real still from it; **E** exports a new MP4. Windows captures pointer position and left-clicks separately, so you can change smoothing and click-to-zoom for export. The arrow in a Windows export is reconstructed, not a copy of every system cursor shape.
+```bash
+# Debian, Ubuntu, Mint, Pop!_OS
+sudo apt install ./floe-0.3.0-linux-x86_64.deb
+
+# Fedora, openSUSE, RHEL
+sudo dnf install ./floe-0.3.0-linux-x86_64.rpm
+
+# Any distribution, no root needed
+chmod +x floe-0.3.0-linux-x86_64.AppImage
+./floe-0.3.0-linux-x86_64.AppImage
+```
+
+The `.deb` and `.rpm` add Floe to the application menu and pull in the usual desktop libraries. A portable `floe-0.3.0-linux-x86_64.tar.gz` is also available: extract it and run `bin/floe`.
+
+**Windows 10/11 (x64).** Run `floe-0.3.0-windows-x86_64.msi` for a Start menu entry and a clean uninstall, or extract `floe-0.3.0-windows-x86_64.zip` anywhere and run `floe.exe`. The builds are not code-signed yet, so SmartScreen may warn: choose **More info**, then **Run anyway**.
+
+**macOS 12+ (Apple silicon, experimental).** Open `floe-0.3.0-macos-arm64.dmg` and drag Floe to Applications. The app is not notarized: open it once, then allow it in **System Settings → Privacy & Security**, and grant **Screen Recording** when asked.
+
+Check a download against `SHA256SUMS` from the same release:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+## Record and export
+
+1. Start a recording, switch to the app you want to show, and return to Floe to stop. Floe records the whole desktop, including Floe if it is visible. **R** starts and stops only while the studio has focus; it is not a global hotkey.
+2. Select a take. **P** shows a real still from it; **E** exports a new MP4.
+3. On Linux/X11 the pointer is part of the recorded video. On Windows, Floe records pointer position and left clicks separately, so you can change smoothing and click-to-zoom at export. The arrow in a Windows export is reconstructed, not a copy of every system cursor shape.
 
 ## Recording quality and load
 
-Capture targets 30 fps. By default larger desktops fit inside **1920 × 1080** before encoding. This reduces encoder work without cropping away monitors; on larger displays it trades source detail for less load. To keep native source size, set `$env:FLOE_CAPTURE_NATIVE = '1'` before launching Floe; close it and remove the variable to restore the default. The MP4 export size limit is independent of the source-size setting.
+Capture targets 30 fps. By default, larger desktops fit inside **1920 × 1080** before encoding. This reduces encoder work without cropping away monitors; on large displays it trades source detail for less load. To keep the native size, start Floe with `FLOE_CAPTURE_NATIVE=1`:
+
+```bash
+FLOE_CAPTURE_NATIVE=1 floe
+```
+
+On Windows, set `$env:FLOE_CAPTURE_NATIVE = '1'` in PowerShell and start `floe.exe` from the same window. The MP4 export size limit does not depend on this setting.
 
 ## Recordings and diagnostics
 
-The library defaults to `Floe` under your OS video folder (fallback `~/Videos/Floe`). Set `FLOE_LIBRARY` before launch to choose another location. A take appears in the library only after `take.json` has been finalized. Source video and pointer tracks remain local. Exports are silent H.264 at 30 fps and fit within 1280 × 720. Recordings use a new folder; exports never overwrite source media.
+The library defaults to `Floe` in your videos folder (fallback `~/Videos/Floe`). Set `FLOE_LIBRARY` before launch to use another folder. A take appears in the library only after `take.json` has been written. Source video and pointer tracks stay local. Exports are silent H.264 at 30 fps and fit within 1280 × 720. Each recording gets a new folder, and exports never overwrite source media.
 
 ```
 Take-…/
@@ -38,17 +67,25 @@ Take-…/
     Floe.mp4          finished MP4
 ```
 
-`decode.log` and `render.log` describe an **export**, not a recording. Stop alone does not create an export job. To report lag, say whether the desktop felt slow during capture, whether the source video stutters, or whether only the export looks wrong. Include the text logs from that take and export. No video or pointer data is needed. [Windows comparison and local timing inspector](docs/WINDOWS-ACCEPTANCE.md).
+`decode.log` and `render.log` describe an **export**, not a recording. To report lag, say whether the desktop felt slow during capture, whether the source video stutters, or whether only the export looks wrong, and attach the text logs from that take and export. No video or pointer data is needed. [Windows comparison and local timing inspector](docs/WINDOWS-ACCEPTANCE.md).
+
+Floe uses the `ffmpeg` and `ffprobe` that come with it. To use other builds, set `FLOE_FFMPEG_DIR` to a folder containing both (they need `libx264` and your platform's capture device).
 
 ## Build from source
 
-Use the pinned Rust toolchain in `rust-toolchain.toml`. For Windows install the MSVC build tools and Windows SDK; release builds need the SDK shader compiler. Put the FFmpeg tools on `PATH` for tests and source builds that run the app.
+Use the pinned Rust toolchain from `rust-toolchain.toml` (with [rustup](https://rustup.rs), run `rustup toolchain install` in the checkout). On Debian or Ubuntu:
 
-```powershell
+```bash
+git clone https://github.com/floe-app/desktop.git floe && cd floe
+scripts/ci/install-linux-deps.sh        # GPUI build dependencies (apt)
+scripts/ffmpeg.sh .ffmpeg               # build the bundled FFmpeg once (about 10 minutes)
+export FLOE_FFMPEG_DIR="$PWD/.ffmpeg"   # or put any ffmpeg/ffprobe with libx264 on PATH
 cargo test --workspace --locked
 cargo run --locked -p floe
 ```
 
-**Linux/X11** captures the X11 desktop with the pointer already in the video. For development, install dependencies using `scripts/ci/install-linux-deps.sh`. **WSLg/Wayland** is for preview or engine tests, not capture of the Windows host. **macOS** has an experimental AVFoundation backend; permission, display selection and Retina capture still need real-device testing. No microphone, system audio, global shortcut, timeline editor or window picker in this release.
+Release packages are built and tested by the [Package workflow](.github/workflows/package.yml); see [Release and packaging](docs/RELEASE.md) for running it yourself. Windows source builds need the MSVC build tools and the Windows SDK (release builds use its shader compiler). macOS builds need Xcode with the Metal toolchain.
 
-[What's changed in 0.2.0](docs/releases/0.2.0.md) · [Design](docs/DESIGN.md) · [Release and packaging](docs/RELEASE.md) · [Roadmap](docs/ROADMAP.md)
+**Platform notes.** Linux capture uses X11; **Wayland** sessions and **WSLg** work for the studio and engine tests, not for capture. The **macOS** AVFoundation backend is experimental: permissions, display selection and Retina capture still need more real-device testing. There is no microphone, system audio, global shortcut, timeline editor or window picker in this release.
+
+[What's changed in 0.3.0](docs/releases/0.3.0.md) · [Design](docs/DESIGN.md) · [Release and packaging](docs/RELEASE.md) · [Roadmap](docs/ROADMAP.md)

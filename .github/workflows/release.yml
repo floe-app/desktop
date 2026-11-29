@@ -1,0 +1,110 @@
+name: Release
+
+# Tag-gated: only a pushed tag vX.Y.Z[-pre] starts this workflow. The tag must equal the Cargo
+# workspace version and be reachable from the default branch. The Package workflow then tests,
+# builds and smoke-tests Windows (MSI + zip), Linux (AppImage, deb, rpm, tar.gz) and macOS (dmg).
+# Only after every package passes is the GitHub release published. A plain tag becomes the latest
+# release; a SemVer suffix (v0.3.0-rc.1) makes a prerelease that is never marked latest.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: Verify tag
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag matches Cargo version and Cargo.lock
+        id: check
+        run: python3 scripts/release/check-tag.py "$GITHUB_REF_NAME"
+      - name: Tagged commit is on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # checkout with fetch-depth: 0 already fetched all branches and tags.
+          default_ref="refs/remotes/origin/${DEFAULT_BRANCH}"
+          git show-ref --verify --quiet "$default_ref" || {
+            echo "::error::checkout did not contain $default_ref"
+            exit 1
+          }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$default_ref"; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not reachable from ${DEFAULT_BRANCH}; merge before releasing"
+            exit 1
+          fi
+
+  package:
+    name: Package
+    needs: verify
+    uses: ./.github/workflows/package.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+
+  publish:
+    name: Publish GitHub release
+    needs: [verify, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: floe-${{ needs.verify.outputs.version }}-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums and notes
+        run: |
+          cd dist
+          expected=(
+            "floe-${VERSION}-windows-x86_64.msi" "floe-${VERSION}-windows-x86_64.zip"
+            "floe-${VERSION}-linux-x86_64.AppImage" "floe-${VERSION}-linux-x86_64.deb"
+            "floe-${VERSION}-linux-x86_64.rpm" "floe-${VERSION}-linux-x86_64.tar.gz"
+            "floe-${VERSION}-macos-arm64.dmg"
+          )
+          for file in "${expected[@]}"; do
+            [[ -s $file ]] || { echo "::error::missing package $file"; exit 1; }
+          done
+          sha256sum "${expected[@]}" > SHA256SUMS
+          cat SHA256SUMS
+          cd ..
+          python3 scripts/release/notes.py "$VERSION" dist > notes.md
+      - name: Create release
+        run: |
+          latest=true
+          if [[ $PRERELEASE == true ]]; then latest=false; fi
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Floe ${VERSION}" \
+            --notes-file notes.md \
+            --prerelease="$PRERELEASE" \
+            --latest="$latest" \
+            dist/floe-"${VERSION}"-* dist/SHA256SUMS

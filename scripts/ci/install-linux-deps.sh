@@ -10,6 +10,8 @@
 #                                                    -dev package is kept so pkg-config probes cannot fail
 #   * x11rb / xcb                                 -> X11 transport; xkbcommon-x11 needs libxcb headers
 # Vulkan/GL are loaded at runtime by wgpu; tests never open a window, so no GPU stack is installed.
+# The last group builds the FFmpeg that Floe bundles (scripts/ffmpeg.sh): NASM for x264/FFmpeg
+# assembly, XCB for the x11grab capture device, and zlib.
 set -euo pipefail
 
 sudo_cmd=()
@@ -25,4 +27,9 @@ if [[ $EUID -ne 0 ]]; then sudo_cmd=(sudo); fi
   libxkbcommon-x11-dev \
   libxcb1-dev \
   libx11-xcb-dev \
-  libwayland-dev
+  libwayland-dev \
+  nasm \
+  libxcb-shm0-dev \
+  libxcb-xfixes0-dev \
+  libxcb-shape0-dev \
+  zlib1g-dev

@@ -1,0 +1,189 @@
+name: Package
+
+# Builds every release package with FFmpeg bundled, then installs or opens each one to check it.
+# Called by the Release workflow for a tag. Pushing a release/* branch, or running it by hand
+# (Actions -> Package -> Run workflow), produces unsigned test builds without publishing anything.
+on:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version being released (already checked against Cargo.toml)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: "1"
+  WIX_VERSION: "5.0.2"
+  NFPM_URL: https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz
+  NFPM_SHA256: 2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7
+  APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+  APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x86_64
+            os: windows-2025
+            target: windows
+            exe: target/release/floe.exe
+          # The oldest supported Ubuntu image keeps the glibc requirement low (2.35).
+          - name: Linux x86_64
+            os: ubuntu-22.04
+            target: linux
+            exe: target/release/floe
+          - name: macOS arm64
+            os: macos-15
+            target: macos
+            exe: target/release/floe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -n $INPUT_VERSION ]]; then
+            echo "version=$INPUT_VERSION" >>"$GITHUB_OUTPUT"
+          else
+            python scripts/release/check-tag.py --workspace-version
+          fi
+      - name: Install pinned Rust toolchain
+        run: scripts/ci/setup-rust.sh
+      - name: Install native dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/ci/install-linux-deps.sh
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/ci/setup-macos.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: package-${{ matrix.os }}
+      - name: Cache bundled FFmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg
+          key: ffmpeg-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ffmpeg.sh') }}
+      - name: Build or reuse bundled FFmpeg and verify it
+        run: scripts/ffmpeg.sh "$RUNNER_TEMP/ffmpeg" --github-path
+      # Required gate: nothing is packaged unless the full test suite passes on this platform.
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build release binary
+        run: cargo build --release --locked -p floe
+
+      - name: Install WiX Toolset (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          dotnet tool install --global wix --version "$WIX_VERSION"
+          tools="$(cygpath -u "$USERPROFILE")/.dotnet/tools"
+          cygpath -w "$tools" >>"$GITHUB_PATH"
+          "$tools/wix" extension add --global "WixToolset.UI.wixext/$WIX_VERSION"
+          "$tools/wix" --version
+      - name: Download pinned packaging tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          curl -fsSL --retry 5 -o "$tools/nfpm.tar.gz" "$NFPM_URL"
+          curl -fsSL --retry 5 -o "$tools/appimagetool" "$APPIMAGETOOL_URL"
+          curl -fsSL --retry 5 -o "$tools/runtime-x86_64" "$APPIMAGE_RUNTIME_URL"
+          (
+            cd "$tools"
+            printf '%s  %s\n' "$NFPM_SHA256" nfpm.tar.gz "$APPIMAGETOOL_SHA256" appimagetool \
+              "$APPIMAGE_RUNTIME_SHA256" runtime-x86_64 | sha256sum --check --strict
+            tar -xzf nfpm.tar.gz nfpm
+            chmod +x nfpm appimagetool
+          )
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          extra=()
+          case $TARGET in
+            windows) extra=(--msi) ;;
+            linux) extra=(--appimagetool "$RUNNER_TEMP/tools/appimagetool" --runtime "$RUNNER_TEMP/tools/runtime-x86_64" --nfpm "$RUNNER_TEMP/tools/nfpm") ;;
+          esac
+          python scripts/release/package.py "$TARGET" --version "$VERSION" --exe "$EXE" \
+            --ffmpeg "$RUNNER_TEMP/ffmpeg" --out dist "${extra[@]}"
+          ls -l dist
+
+      - name: Install and remove the MSI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem dist/*.msi).FullName
+          $install = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi-install.log' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { Get-Content msi-install.log -Tail 60; throw "MSI install failed ($($install.ExitCode))" }
+          $dir = Join-Path $env:ProgramFiles 'Floe'
+          foreach ($file in 'floe.exe', 'ffmpeg.exe', 'ffprobe.exe', 'THIRD-PARTY-NOTICES.txt', 'LICENSE-FFmpeg.txt') {
+            if (-not (Test-Path (Join-Path $dir $file))) { throw "MSI did not install $file" }
+          }
+          $devices = @(& (Join-Path $dir 'ffmpeg.exe') -hide_banner -devices)
+          if (-not ($devices -match 'gdigrab')) { throw 'installed ffmpeg.exe lacks gdigrab' }
+          $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Floe.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut is missing' }
+          $remove = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
+          if ($remove.ExitCode -ne 0) { throw "MSI uninstall failed ($($remove.ExitCode))" }
+          if (Test-Path (Join-Path $dir 'floe.exe')) { throw 'uninstall left floe.exe behind' }
+          Write-Host 'MSI installs, works and uninstalls cleanly'
+      - name: Install the .deb and .rpm in clean containers, check the AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          check='floe --version && ldd /usr/bin/floe /usr/lib/floe/ffmpeg /usr/lib/floe/ffprobe | { ! grep "not found"; } && /usr/lib/floe/ffmpeg -hide_banner -devices | grep -q x11grab'
+          for image in ubuntu:22.04 debian:13; do
+            docker run --rm -v "$PWD/dist:/dist:ro" "$image" bash -euo pipefail -c \
+              "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /dist/*.deb >/dev/null && $check"
+          done
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest bash -euo pipefail -c \
+            "dnf install -y -q /dist/*.rpm && $check"
+          image="$(ls "$PWD"/dist/*.AppImage)"
+          (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null)
+          "$RUNNER_TEMP/squashfs-root/usr/bin/floe" --version
+          "$RUNNER_TEMP/squashfs-root/usr/lib/floe/ffmpeg" -hide_banner -devices | grep -q x11grab
+      - name: Open the disk image (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mount="$RUNNER_TEMP/floe-dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" dist/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Floe.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/floe" --version
+          "$app/Contents/MacOS/ffmpeg" -hide_banner -devices | grep -q avfoundation
+          plutil -p "$app/Contents/Info.plist"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: floe-${{ steps.version.outputs.version }}-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

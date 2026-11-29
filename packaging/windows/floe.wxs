@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Floe Windows installer (per-machine, x64). Built by scripts/release/package.py with WiX Toolset 5:
+    wix build floe.wxs -arch x64 -ext WixToolset.UI.wixext -d Version=... -d Stage=... -d Assets=... -d Icon=... -d License=... -o floe.msi
+  Stage is the portable folder (floe.exe, ffmpeg.exe, ffprobe.exe and notices). Keep UpgradeCode
+  fixed forever: MajorUpgrade uses it to replace any older Floe MSI in place.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Floe" Manufacturer="Floe" Version="$(var.Version)"
+           UpgradeCode="9A436B46-4219-44BB-BE30-34D80710337F" Scope="perMachine">
+    <SummaryInformation Description="Floe screen recorder" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Floe is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="FloeIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="FloeIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/floe-app/desktop" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/floe-app/desktop/issues" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Floe" />
+    </StandardDirectory>
+
+    <Feature Id="Floe" Title="Floe">
+      <Component Id="FloeExecutable" Directory="INSTALLFOLDER">
+        <File Id="FloeExe" Source="$(var.Stage)\floe.exe" KeyPath="yes">
+          <Shortcut Id="FloeStartMenu" Directory="ProgramMenuFolder" Name="Floe"
+                    Description="Record your screen" WorkingDirectory="INSTALLFOLDER" Advertise="yes"
+                    Icon="FloeIcon" />
+        </File>
+      </Component>
+      <Files Directory="INSTALLFOLDER" Include="$(var.Stage)\**">
+        <Exclude Files="$(var.Stage)\floe.exe" />
+      </Files>
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.Assets)\dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.Assets)\banner.bmp" />
+  </Package>
+</Wix>

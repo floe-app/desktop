@@ -3,3 +3,5 @@
 *.mp4
 *.mkv
 .DS_Store
+/.ffmpeg/
+__pycache__/
