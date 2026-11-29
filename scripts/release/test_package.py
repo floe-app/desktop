@@ -89,7 +89,9 @@ class PackageTest(unittest.TestCase):
     def test_desktop_entry_matches_app_id(self):
         desktop = (ROOT / f"packaging/linux/{package.APP_ID}.desktop").read_text()
         self.assertIn(f"StartupWMClass={package.APP_ID}\n", desktop)
-        self.assertIn(f'app_id: Some("{package.APP_ID}".into())', (ROOT / "crates/floe/src/main.rs").read_text())
+        main = (ROOT / "crates/floe/src/main.rs").read_text()
+        self.assertIn(f'const APP_ID: &str = "{package.APP_ID}";', main)
+        self.assertIn("app_id: Some(APP_ID.into())", main)
 
 
 if __name__ == "__main__":
