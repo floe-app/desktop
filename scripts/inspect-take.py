@@ -63,10 +63,44 @@ def packet_timing(lines, rate):
                 gaps_over_1_5_nominal_frames=gaps if rate and intervals else None)
 
 
+def packet_span(lines):
+    """Presentation endpoints; DTS would be wrong with reordered frames."""
+    first = last_pts = known_end = None
+    for line in lines:
+        row = dict(part.split('=', 1) for part in line.strip().split('|') if '=' in part)
+        try:
+            pts = float(row['pts_time'])
+            if not math.isfinite(pts):
+                continue
+        except (KeyError, ValueError):
+            continue
+        first = pts if first is None else min(first, pts)
+        last_pts = pts if last_pts is None else max(last_pts, pts)
+        try:
+            d = float(row['duration_time'])
+            if math.isfinite(d) and d > 0:
+                known_end = pts + d if known_end is None else max(known_end, pts + d)
+        except (KeyError, ValueError):
+            pass
+    if first is None or known_end is None or known_end <= last_pts:
+        return None
+    return first, known_end
+
+
+def av_skew(video, audio):
+    if not video or not audio:
+        return None
+    start = audio[0] - video[0]
+    end = audio[1] - video[1]
+    return dict(start_skew_ms=round(1000 * start, 2), end_skew_ms=round(1000 * end, 2),
+                span_difference_ms=round(1000 * (end - start), 2))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('take', type=Path, help='folder containing source.mkv')
     p.add_argument('--ffprobe', help='explicit ffprobe executable (otherwise PATH)')
+    p.add_argument('--av-sync', action='store_true', help='also compare audio/video presentation spans')
     args = p.parse_args()
     source = (args.take / 'source.mkv').resolve()
     if not source.is_file():
@@ -95,6 +129,16 @@ def main():
     result = dict(source=dict(codec=v.get('codec_name'), width=v.get('width'), height=v.get('height'),
                               reported_fps=round(rate, 4) or None, duration_s=parsed.get('format', {}).get('duration')),
                   timing=timings)
+    if args.av_sync:
+        spans = []
+        for track in ('v:0', 'a:0'):
+            cmd = base[:-1] + [track, '-show_packets', '-show_entries', 'packet=pts_time,duration_time',
+                               '-of', 'compact=p=0:nk=0', str(source)]
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+                spans.append(packet_span(proc.stdout))
+                if proc.wait():
+                    p.exit(1, 'Could not read packet presentation times.\n')
+        result['audio_minus_video'] = av_skew(*spans)
     print(json.dumps(result, indent=2))
 
 

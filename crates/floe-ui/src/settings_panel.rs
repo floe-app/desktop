@@ -18,9 +18,11 @@ const QUALITY_LABELS: [&str; 3] = ["Standard", "High", "Maximum"];
 pub(super) struct SettingsPanel {
     studio: WeakEntity<Studio>,
     settings: Settings,
+    monitor: Entity<SelectState<Vec<String>>>,
     resolution: Choice,
     fps: Choice,
     quality: Choice,
+    encoder: Choice,
     error: Option<String>,
 }
 
@@ -39,6 +41,26 @@ impl SettingsPanel {
             let labels = labels.to_vec();
             cx.new(|cx| SelectState::new(labels, selected, w, cx))
         };
+        let mut names = vec!["Primary (automatic)".to_owned()];
+        names.extend(floe_capture::monitors().into_iter().map(|m| m.name));
+        let selected = settings
+            .monitor
+            .as_ref()
+            .map_or(Some(0), |n| names.iter().position(|v| v == n));
+        let monitor = cx.new(|cx| SelectState::new(names, selected.map(IndexPath::new), w, cx));
+        cx.subscribe_in(
+            &monitor,
+            w,
+            |this, _, e: &SelectEvent<Vec<String>>, _, cx| {
+                let SelectEvent::Confirm(Some(name)) = e else {
+                    return;
+                };
+                this.change(cx, |s| {
+                    s.monitor = (name != "Primary (automatic)").then(|| name.clone())
+                });
+            },
+        )
+        .detach();
         let resolution = choice(
             &RESOLUTION_LABELS,
             position(&Resolution::ALL, &settings.resolution),
@@ -52,6 +74,19 @@ impl SettingsPanel {
             w,
             cx,
         );
+        let encoder = choice(
+            &["Auto", "CPU"],
+            Some(IndexPath::new(usize::from(settings.cpu_encoder))),
+            w,
+            cx,
+        );
+        cx.subscribe_in(&encoder, w, |this, _, e: &SelectEvent<_>, _, cx| {
+            let SelectEvent::Confirm(Some(label)) = e else {
+                return;
+            };
+            this.change(cx, |s| s.cpu_encoder = *label == "CPU");
+        })
+        .detach();
         let pick = |labels: &'static [&'static str], value: &Option<&'static str>| {
             value.and_then(|v| labels.iter().position(|l| *l == v))
         };
@@ -78,10 +113,12 @@ impl SettingsPanel {
         .detach();
         Self {
             studio,
+            monitor,
             settings,
             resolution,
             fps,
             quality,
+            encoder,
             error: None,
         }
     }
@@ -222,6 +259,37 @@ impl Render for SettingsPanel {
                     .accessibility_label("Quality"),
             ))
             .child(rule())
+            .when(cfg!(windows), |el| {
+                el.child(setting(
+                    "Encoder",
+                    "Auto tests available hardware; CPU uses x264.",
+                    Select::new(&self.encoder)
+                        .id("encoder")
+                        .accessibility_label("Capture encoder"),
+                ))
+                .child(rule())
+                .child(setting(
+                    "Monitor",
+                    "Capture this display only.",
+                    Select::new(&self.monitor)
+                        .id("monitor")
+                        .accessibility_label("Capture monitor"),
+                ))
+                .child(rule())
+                .child(setting(
+                    "Use GDI capture",
+                    "Skip Desktop Duplication for this display.",
+                    row().justify_end().child(
+                        Switch::new("force-gdi")
+                            .checked(self.settings.force_gdi)
+                            .accessibility_label("Use GDI capture")
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.change(cx, |s| s.force_gdi = *on)
+                            })),
+                    ),
+                ))
+                .child(rule())
+            })
             .child(setting(
                 "Microphone",
                 "Record the default microphone with the screen.",
