@@ -62,7 +62,7 @@ impl Studio {
                         row()
                             .size(px(44.))
                             .justify_center()
-                            .rounded(px(9.))
+                            .rounded(px(RADIUS_LG))
                             .border_1()
                             .border_color(rgb(LINE))
                             .bg(rgb(PANEL))

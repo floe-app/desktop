@@ -1,4 +1,4 @@
-//! Shared type scale and inks, and the teal theme that GPUI Kit components draw with.
+//! Shared type scale and inks, and the graphite and teal theme that GPUI Kit components draw with.
 //! The only artwork in the shell is the supplied mark.
 use gpui::{
     component::{Theme, ThemeMode},
@@ -7,33 +7,38 @@ use gpui::{
 };
 use std::sync::Arc;
 
-pub const SHELL: u32 = 0x141519;
-pub const PANEL: u32 = 0x1b1d22;
-pub const RAISED: u32 = 0x292c34;
-pub const WELL: u32 = 0x0f1014;
-pub const LINE: u32 = 0x363942;
-pub const TEXT: u32 = 0xf0f1f6;
-pub const MUTED: u32 = 0xb6bac6;
-pub const QUIET: u32 = 0x9298a8;
+// Graphite: neutral, near-black greys with almost no hue, so recordings and the teal
+// brand carry the colour. Depth comes from lightness steps, not heavy borders.
+pub const WELL: u32 = 0x0e0f10;
+pub const SHELL: u32 = 0x161718;
+pub const PANEL: u32 = 0x1e1f21;
+pub const RAISED: u32 = 0x2a2b2e;
+pub const LINE: u32 = 0x2d2e31;
+pub const TEXT: u32 = 0xedeeef;
+pub const MUTED: u32 = 0xa9abaf;
+pub const QUIET: u32 = 0x8b8d92;
 pub const BRAND: u32 = 0x0b6f7d;
 pub const ACCENT: u32 = 0x7fd4e0;
-pub const TINT: u32 = 0x162b30;
+pub const TINT: u32 = 0x182a2d;
 pub const HOT: u32 = 0xffa398;
+/// Corner radii: controls, then panels and dialogs.
+pub const RADIUS: f32 = 7.;
+pub const RADIUS_LG: f32 = 10.;
 const BRAND_HOVER: u32 = 0x0e8495;
 const BRAND_ACTIVE: u32 = 0x095d69;
-const RAISED_HOVER: u32 = 0x343844;
+const RAISED_HOVER: u32 = 0x343538;
 const HOT_HOVER: u32 = 0xffbbb2;
 const HOT_ACTIVE: u32 = 0xff8b7d;
 
-/// Dark GPUI Kit theme in the Floe palette. Call once after `gpui::init`.
+/// Dark graphite GPUI Kit theme with the teal Floe accent. Call once after `gpui::init`.
 pub fn install_theme(font: &'static str, cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     // A second update: switching mode reloads the stock colours.
     Theme::update(cx, |t| {
         let c = |v: u32| -> Hsla { rgb(v).into() };
         t.font_family = font.into();
-        t.radius = px(6.);
-        t.radius_lg = px(8.);
+        t.radius = px(RADIUS);
+        t.radius_lg = px(RADIUS_LG);
         let k = &mut t.colors;
         k.background = c(SHELL);
         k.foreground = c(TEXT);
@@ -52,7 +57,7 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
         k.popover = c(PANEL);
         k.popover_foreground = c(TEXT);
         k.overlay = hsla(0., 0., 0., 0.55);
-        k.title_bar = c(PANEL);
+        k.title_bar = c(SHELL);
         k.title_bar_border = c(LINE);
         k.status_bar = c(PANEL);
         k.status_bar_border = c(LINE);
@@ -166,7 +171,7 @@ pub fn panel() -> Div {
         .bg(rgb(PANEL))
         .border_1()
         .border_color(rgb(LINE))
-        .rounded(px(8.))
+        .rounded(px(RADIUS_LG))
         .overflow_hidden()
 }
 /// RenderImage expects BGRA bytes in an RgbaImage container.

@@ -277,7 +277,7 @@ impl Studio {
             .flex_none()
             .px(px(l.pad))
             .justify_between()
-            .bg(rgb(PANEL))
+            .bg(rgb(SHELL))
             .border_b_1()
             .border_color(rgb(LINE))
             .child(
@@ -354,7 +354,7 @@ impl Studio {
             .flex_none()
             .px(px(l.pad))
             .gap(px(10.))
-            .bg(rgb(PANEL))
+            .bg(rgb(SHELL))
             .border_t_1()
             .border_color(rgb(LINE))
             .child(icon(

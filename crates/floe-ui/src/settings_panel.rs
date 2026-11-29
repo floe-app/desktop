@@ -163,7 +163,7 @@ impl Render for SettingsPanel {
                     .w_full()
                     .px(px(10.))
                     .py(px(7.))
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS))
                     .bg(rgb(WELL))
                     .border_1()
                     .border_color(rgb(LINE))
