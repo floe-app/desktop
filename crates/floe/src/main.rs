@@ -7,7 +7,7 @@ fn main() {
         println!("floe {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    gpui_platform::application().run(|cx: &mut App| {
+    gpui::platform::application().run(|cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

@@ -9,7 +9,6 @@ repository.workspace = true
 
 [dependencies]
 gpui.workspace = true
-gpui_platform.workspace = true
 floe-ui.workspace = true
 
 [lints]
