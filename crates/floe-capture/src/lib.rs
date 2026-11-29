@@ -180,6 +180,30 @@ impl Drop for Process {
         }
     }
 }
+/// Give the Matroska muxer a chance to write its trailer on unexpected exits
+/// from our loop. Never unlink or reopen the original, even if FFmpeg hangs.
+struct CaptureChild(Child);
+impl Drop for CaptureChild {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        if let Some(mut stdin) = self.0.stdin.take() {
+            let _ = stdin.write_all(b"q\n");
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            match self.0.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => thread::sleep(Duration::from_millis(20)),
+                Err(_) => break,
+            }
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn err(text: impl ToString) -> io::Error {
     io::Error::other(text.to_string())
 }
@@ -193,7 +217,9 @@ fn log_tail(path: &Path) -> String {
         f.read_to_end(&mut b)?;
         Ok(String::from_utf8_lossy(&b)
             .lines()
-            .rfind(|l| !l.trim().is_empty())
+            .rfind(|l| {
+                !l.trim().is_empty() && !l.starts_with("floe ") && !l.contains("Conversion failed!")
+            })
             .unwrap_or("")
             .chars()
             .take(220)
@@ -336,6 +362,7 @@ fn record(
             reports.clone(),
             attempt,
             &on_first_frame,
+            capture_command::command(&input, &options),
         )? {
             Attempt::Saved(rate) => return Ok((dir, rate)),
             Attempt::Fallback(reason) => {
@@ -344,15 +371,20 @@ fn record(
                     let _ = writeln!(f, "floe fallback: {reason}");
                 }
                 let failed = dir.join("source.mkv");
-                if failed.exists() {
-                    fs::rename(failed, dir.join("source-attempt-1.mkv"))?;
-                }
+                retain_first_attempt(&failed)?;
                 options.duplicate = false;
                 options.encoder = capabilities::Encoder::Cpu;
             }
         }
     }
     Err(err("Capture fallback exhausted"))
+}
+
+fn retain_first_attempt(source: &Path) -> io::Result<()> {
+    if source.try_exists()? {
+        fs::rename(source, source.with_file_name("source-attempt-1.mkv"))?;
+    }
+    Ok(())
 }
 
 enum Attempt {
@@ -369,8 +401,8 @@ fn record_attempt(
     reports: mpsc::Sender<CaptureEvent>,
     attempt: u8,
     on_first_frame: &impl Fn(Instant),
+    mut c: Command,
 ) -> io::Result<Attempt> {
-    let mut c = capture_command::command(input, options);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -407,7 +439,7 @@ fn record_attempt(
         std::thread::available_parallelism().map_or(1, usize::from)
     )?;
     let start = Instant::now();
-    let mut child = Process(
+    let mut child = CaptureChild(
         c.arg(dir.join("source.mkv"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -571,9 +603,17 @@ fn record_attempt(
         let first_ms = totals
             .first
             .map(|r| r.at.duration_since(start).as_millis() as u64);
+        let start_pts = probe
+            .video_start
+            .map_or_else(|| "na".into(), |s| format!("{s:.6}"));
+        let speed = totals.speed.as_deref().unwrap_or("na");
+        let first_mux = totals
+            .first
+            .map(|r| r.media.as_micros().to_string())
+            .unwrap_or_else(|| "na".into());
         let _ = writeln!(
             f,
-            "floe capture: capture={method} encoder={encoder} cursor_origin_estimate_s={offset:.6} resolution={} fps={} microphone={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
+            "floe capture: speed={speed} first_mux_us={first_mux} video_start_pts_s={start_pts} capture={method} encoder={encoder} cursor_origin_estimate_s={offset:.6} resolution={} fps={} microphone={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
             options.resolution.label(),
             options.fps,
             options.microphone.is_some(),
@@ -621,6 +661,54 @@ fn trim_pointer(pointer: &mut CursorTrack, offset: f64, duration: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn early_failure_preserves_source_retries_only_once_and_honors_stop() {
+        let root = fresh_dir(&std::env::temp_dir()).unwrap();
+        let log = root.join("capture.log");
+        let mut o = capture_command::Options::from_settings(&Settings::default(), false);
+        o.duplicate = true;
+        let input = capture_command::Input::Gdi;
+        let scene = Scene::default();
+        let run = |attempt: u8, stop: bool| {
+            let (tx, rx) = mpsc::channel();
+            if stop {
+                tx.send(CaptureEvent::Stop(Instant::now())).unwrap();
+            }
+            let mut cmd = Command::new("sh");
+            cmd.args([
+                "-c",
+                r#"printf partial > "$1"; echo 'device unavailable' >&2; exit 3"#,
+                "floe-test",
+            ]);
+            record_attempt(
+                &root,
+                &log,
+                &scene,
+                &input,
+                &o,
+                &rx,
+                tx,
+                attempt,
+                &|_| {},
+                cmd,
+            )
+        };
+        assert!(
+            matches!(run(0,false),Ok(Attempt::Fallback(s)) if s.contains("device unavailable"))
+        );
+        let src = root.join("source.mkv");
+        retain_first_attempt(&src).unwrap();
+        assert!(!src.exists());
+        assert!(run(1, false).is_err());
+        assert!(src.exists());
+        assert_eq!(
+            fs::read(root.join("source-attempt-1.mkv")).unwrap(),
+            b"partial"
+        );
+        assert!(run(0, true).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn output_fps_uses_media_duration_and_strict_threshold() {
         let rate = super::CaptureRate::new(Some(360), 13.033, 60);
