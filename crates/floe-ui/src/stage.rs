@@ -1,23 +1,6 @@
 //! The monitor contains either one decoded frame or a plainly labelled empty state.
 use super::*;
 
-fn registration_marks() -> Div {
-    let mut marks = div().absolute().inset_0();
-    for (top, left) in [(true, true), (true, false), (false, true), (false, false)] {
-        let tick = div().absolute().size(px(11.)).border_color(rgb(LINE));
-        let tick = if top {
-            tick.top(px(14.)).border_t_1()
-        } else {
-            tick.bottom(px(14.)).border_b_1()
-        };
-        marks = marks.child(if left {
-            tick.left(px(14.)).border_l_1()
-        } else {
-            tick.right(px(14.)).border_r_1()
-        });
-    }
-    marks
-}
 impl Studio {
     pub(super) fn monitor(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
         let mut well = col()
@@ -54,7 +37,7 @@ impl Studio {
                     "Record a take to see your desktop here.",
                 )
             };
-            well = well.child(registration_marks()).child(
+            well = well.child(
                 col()
                     .items_center()
                     .gap(px(12.))
@@ -98,15 +81,10 @@ impl Studio {
             )
     }
     pub(super) fn library_view(&self, cx: &Context<Self>) -> Div {
-        let heading = row()
-            .gap(px(8.))
-            .child(text("Take library", 19., TEXT, FontWeight::SEMIBOLD))
-            .child(
-                mono(self.takes.len().to_string(), 11., MUTED)
-                    .px(px(6.))
-                    .rounded(px(4.))
-                    .bg(rgb(RAISED)),
-            );
+        let heading =
+            row()
+                .gap(px(8.))
+                .child(text("Take library", 19., TEXT, FontWeight::SEMIBOLD));
         let section = col().gap(px(11.)).child(heading);
         if self.takes.is_empty() {
             return section.child(
@@ -143,14 +121,7 @@ impl Studio {
                         .flex_1()
                         .truncate(),
                 )
-                .when(selected, |e| {
-                    e.child(icon(Icon::Check, 14., ACCENT)).child(text(
-                        "Selected",
-                        11.,
-                        ACCENT,
-                        FontWeight::MEDIUM,
-                    ))
-                });
+                .when(selected, |e| e.child(icon(Icon::Check, 14., ACCENT)));
             if self.busy() {
                 list = list.child(line)
             } else {
