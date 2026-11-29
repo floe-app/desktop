@@ -149,6 +149,7 @@ jobs:
           }
           $devices = @(& (Join-Path $dir 'ffmpeg.exe') -hide_banner -devices)
           if (-not ($devices -match 'gdigrab')) { throw 'installed ffmpeg.exe lacks gdigrab' }
+          if (-not ($devices -match 'dshow')) { throw 'installed ffmpeg.exe lacks dshow (microphone)' }
           $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Floe.lnk'
           if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut is missing' }
           $remove = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
@@ -158,7 +159,7 @@ jobs:
       - name: Install the .deb and .rpm in clean containers, check the AppImage (Linux)
         if: runner.os == 'Linux'
         run: |
-          check='floe --version && ldd /usr/bin/floe /usr/lib/floe/ffmpeg /usr/lib/floe/ffprobe | { ! grep "not found"; } && /usr/lib/floe/ffmpeg -hide_banner -devices | grep -q x11grab'
+          check='floe --version && ldd /usr/bin/floe /usr/lib/floe/ffmpeg /usr/lib/floe/ffprobe | { ! grep "not found"; } && /usr/lib/floe/ffmpeg -hide_banner -devices | grep -q x11grab && /usr/lib/floe/ffmpeg -hide_banner -devices | grep -q alsa'
           for image in ubuntu:22.04 debian:13; do
             docker run --rm -v "$PWD/dist:/dist:ro" "$image" bash -euo pipefail -c \
               "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /dist/*.deb >/dev/null && $check"

@@ -11,7 +11,7 @@
 #   * x11rb / xcb                                 -> X11 transport; xkbcommon-x11 needs libxcb headers
 # Vulkan/GL are loaded at runtime by wgpu; tests never open a window, so no GPU stack is installed.
 # The last group builds the FFmpeg that Floe bundles (scripts/ffmpeg.sh): NASM for x264/FFmpeg
-# assembly, XCB for the x11grab capture device, and zlib.
+# assembly, XCB for the x11grab capture device, ALSA for the microphone input, and zlib.
 set -euo pipefail
 
 sudo_cmd=()
@@ -32,4 +32,5 @@ if [[ $EUID -ne 0 ]]; then sudo_cmd=(sudo); fi
   libxcb-shm0-dev \
   libxcb-xfixes0-dev \
   libxcb-shape0-dev \
+  libasound2-dev \
   zlib1g-dev

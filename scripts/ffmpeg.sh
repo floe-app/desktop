@@ -3,7 +3,8 @@
 # install FFmpeg themselves. CI tests use the same binaries.
 #
 #   Linux, macOS: build pinned FFmpeg + x264 from source. x264 is linked statically and only
-#                 system libraries stay dynamic (Linux: libc, libxcb for x11grab, zlib).
+#                 system libraries stay dynamic (Linux: libc, libxcb for x11grab, libasound
+#                 for the ALSA microphone input, zlib).
 #   Windows:      download the pinned gyan.dev "essentials" build and check its SHA-256.
 #
 # Usage: scripts/ffmpeg.sh <output dir> [--github-path]
@@ -23,7 +24,7 @@ export MACOSX_DEPLOYMENT_TARGET=12.0
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$1"
 out="$(cd "$1" && pwd)"
-recipe="ffmpeg $FFMPEG_VERSION x264 $X264_COMMIT windows $WINDOWS_SHA256 rev 2"
+recipe="ffmpeg $FFMPEG_VERSION x264 $X264_COMMIT windows $WINDOWS_SHA256 rev 3"
 
 sha256_of() {
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -80,10 +81,11 @@ PY
     platform=(--enable-pthreads --enable-zlib)
     if [[ $os == linux ]]; then
       platform+=(--enable-libxcb --enable-libxcb-shm --enable-libxcb-xfixes --enable-libxcb-shape --enable-indev=xcbgrab)
-      indev=XCBGRAB # FFmpeg's configure name for the x11grab device
+      platform+=(--enable-alsa --enable-indev=alsa)
+      indevs=(XCBGRAB ALSA) # FFmpeg's configure names for the x11grab and microphone devices
     else
       platform+=(--enable-avfoundation --enable-indev=avfoundation)
-      indev=AVFOUNDATION
+      indevs=(AVFOUNDATION) # screen and microphone
     fi
     (
       cd "$work/ffmpeg-$FFMPEG_VERSION"
@@ -95,11 +97,13 @@ PY
         --disable-outdevs --disable-indevs --enable-indev=lavfi \
         "${platform[@]}" || { tail -n 80 ffbuild/config.log >&2; exit 1; }
       # configure quietly drops a device whose libraries it cannot find; stop before compiling.
-      grep -q "^#define CONFIG_${indev}_INDEV 1" config_components.h || {
-        grep -n -i -E -A8 'xcb|avfoundation' ffbuild/config.log | tail -n 80 >&2
-        echo "::error::FFmpeg configure disabled the screen capture device (CONFIG_${indev}_INDEV)" >&2
-        exit 1
-      }
+      for indev in "${indevs[@]}"; do
+        grep -q "^#define CONFIG_${indev}_INDEV 1" config_components.h || {
+          grep -n -i -E -A8 'xcb|alsa|avfoundation' ffbuild/config.log | tail -n 80 >&2
+          echo "::error::FFmpeg configure disabled a capture device (CONFIG_${indev}_INDEV)" >&2
+          exit 1
+        }
+      done
       make -j"$(ncpu)"
       cp ffmpeg ffprobe "$out/"
       cp COPYING.GPLv3 "$out/LICENSE-FFmpeg.txt"
@@ -118,12 +122,14 @@ PY
 fi
 
 case $os in
-  windows) device=gdigrab ;;
-  macos) device=avfoundation ;;
-  linux) device=x11grab ;;
+  windows) wanted=(gdigrab dshow) ;;
+  macos) wanted=(avfoundation) ;;
+  linux) wanted=(x11grab alsa) ;;
 esac
 devices="$("$out/ffmpeg$exe" -hide_banner -devices 2>/dev/null | tr -d '\r')"
-grep -Eq "^ D. +$device " <<<"$devices" || { echo "::error::bundled ffmpeg lacks the $device capture device" >&2; exit 1; }
+for device in "${wanted[@]}"; do
+  grep -Eq "^ D. +$device " <<<"$devices" || { echo "::error::bundled ffmpeg lacks the $device capture device" >&2; exit 1; }
+done
 PATH="$out:$PATH" "$root/scripts/ci/verify-ffmpeg.sh"
 ls -l "$out"
 

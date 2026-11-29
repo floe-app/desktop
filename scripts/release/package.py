@@ -403,6 +403,7 @@ def macos(args: argparse.Namespace) -> list[Path]:
             "CFBundleInfoDictionaryVersion": "6.0", "LSMinimumSystemVersion": "12.0",
             "LSApplicationCategoryType": "public.app-category.video", "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "Floe lists capture devices to record your screen. It does not use the camera.",
+            "NSMicrophoneUsageDescription": "Floe records your microphone with the screen when you turn it on in Settings.",
         }
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         app = root / "Floe.app"
