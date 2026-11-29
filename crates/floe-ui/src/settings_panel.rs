@@ -22,6 +22,7 @@ pub(super) struct SettingsPanel {
     resolution: Choice,
     fps: Choice,
     quality: Choice,
+    encoder: Choice,
     error: Option<String>,
 }
 
@@ -73,6 +74,19 @@ impl SettingsPanel {
             w,
             cx,
         );
+        let encoder = choice(
+            &["Auto", "CPU"],
+            Some(IndexPath::new(usize::from(settings.cpu_encoder))),
+            w,
+            cx,
+        );
+        cx.subscribe_in(&encoder, w, |this, _, e: &SelectEvent<_>, _, cx| {
+            let SelectEvent::Confirm(Some(label)) = e else {
+                return;
+            };
+            this.change(cx, |s| s.cpu_encoder = *label == "CPU");
+        })
+        .detach();
         let pick = |labels: &'static [&'static str], value: &Option<&'static str>| {
             value.and_then(|v| labels.iter().position(|l| *l == v))
         };
@@ -104,6 +118,7 @@ impl SettingsPanel {
             resolution,
             fps,
             quality,
+            encoder,
             error: None,
         }
     }
@@ -246,6 +261,14 @@ impl Render for SettingsPanel {
             .child(rule())
             .when(cfg!(windows), |el| {
                 el.child(setting(
+                    "Encoder",
+                    "Auto tests available hardware; CPU uses x264.",
+                    Select::new(&self.encoder)
+                        .id("encoder")
+                        .accessibility_label("Capture encoder"),
+                ))
+                .child(rule())
+                .child(setting(
                     "Monitor",
                     "Capture this display only.",
                     Select::new(&self.monitor)

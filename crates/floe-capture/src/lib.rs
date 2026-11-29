@@ -1,4 +1,5 @@
 //! Explicit, local-only full-desktop capture. Each take has an exclusive directory.
+mod capabilities;
 mod capture_command;
 mod capture_progress;
 mod monitor;
@@ -309,6 +310,19 @@ fn record(
     }
     let dir = fresh_dir(root)?;
     let log = dir.join("capture.log");
+    if matches!(input, capture_command::Input::Gdi) {
+        let info = capabilities::discover(options.cpu_only);
+        options.encoder = info.encoder;
+        options.duplicate &= info.ddagrab;
+        let mut f = fs::File::create(&log)?;
+        writeln!(
+            f,
+            "floe ffmpeg: {} ddagrab={} video_encoders={}",
+            info.version,
+            info.ddagrab,
+            info.encoders.join(",")
+        )?;
+    }
     for attempt in 0..=1 {
         match record_attempt(
             &dir,
@@ -332,6 +346,7 @@ fn record(
                     fs::rename(failed, dir.join("source-attempt-1.mkv"))?;
                 }
                 options.duplicate = false;
+                options.encoder = capabilities::Encoder::Cpu;
             }
         }
     }
@@ -355,6 +370,7 @@ fn record_attempt(
 ) -> io::Result<Attempt> {
     let mut c = capture_command::command(input, options);
     let mut stderr = fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let encoder = options.encoder.name();
     let method = if options.duplicate {
         "ddagrab"
     } else {
@@ -377,7 +393,7 @@ fn record_attempt(
         .collect();
     writeln!(
         stderr,
-        "floe start: attempt={} capture={method} encoder=libx264 logical_cpus={} args={args:?} output=source.mkv",
+        "floe start: attempt={} capture={method} encoder={encoder} logical_cpus={} args={args:?} output=source.mkv",
         attempt + 1,
         std::thread::available_parallelism().map_or(1, usize::from)
     )?;
@@ -425,7 +441,7 @@ fn record_attempt(
             if !status.success()
                 && stopping.is_none()
                 && attempt == 0
-                && options.duplicate
+                && (options.duplicate || options.encoder != capabilities::Encoder::Cpu)
                 && start.elapsed() <= Duration::from_secs(5)
             {
                 let _ = progress.join();
@@ -440,7 +456,7 @@ fn record_attempt(
                     )));
                 }
                 return Ok(Attempt::Fallback(format!(
-                    "{method} failed ({status}): {}. Using GDI / libx264.",
+                    "{method}/{encoder} failed ({status}): {}. Using GDI / libx264.",
                     log_tail(log)
                 )));
             }
@@ -525,7 +541,7 @@ fn record_attempt(
             .map(|r| r.at.duration_since(start).as_millis() as u64);
         let _ = writeln!(
             f,
-            "floe capture: capture={method} encoder=libx264 cursor_origin_estimate_s={offset:.6} resolution={} fps={} microphone={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
+            "floe capture: capture={method} encoder={encoder} cursor_origin_estimate_s={offset:.6} resolution={} fps={} microphone={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
             options.resolution.label(),
             options.fps,
             options.microphone.is_some(),

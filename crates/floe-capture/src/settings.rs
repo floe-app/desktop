@@ -87,6 +87,7 @@ pub const FRAME_RATES: [u32; 4] = [15, 24, 30, 60];
 pub struct Settings {
     pub monitor: Option<String>,
     pub force_gdi: bool,
+    pub cpu_encoder: bool,
     pub resolution: Resolution,
     /// Frames per second, one of [`FRAME_RATES`].
     pub fps: u32,
@@ -101,6 +102,7 @@ impl Default for Settings {
         Self {
             monitor: None,
             force_gdi: false,
+            cpu_encoder: false,
             resolution: Resolution::P1080,
             fps: 30,
             quality: Quality::High,
@@ -216,6 +218,19 @@ mod tests {
         assert!(!s.microphone);
     }
 
+    #[test]
+    fn loads_040_file_without_new_fields() {
+        let dir = Scratch::new("legacy-040");
+        fs::create_dir_all(&dir.0).unwrap();
+        let p = dir.0.join("settings.json");
+        fs::write(&p, r#"{"resolution":"1440p","fps":60,"quality":"maximum","microphone":true,"library":null}"#).unwrap();
+        let s = Settings::load_from(&p).unwrap();
+        assert_eq!(
+            (s.resolution, s.fps, s.quality),
+            (Resolution::P1440, 60, Quality::Maximum)
+        );
+        assert!(s.microphone && !s.cpu_encoder && !s.force_gdi && s.monitor.is_none());
+    }
     #[test]
     fn round_trips_through_disk() {
         let dir = Scratch::new("round-trip");

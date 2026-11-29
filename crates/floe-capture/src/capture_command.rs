@@ -1,5 +1,5 @@
 //! Live-only options. In particular, never apply small probe limits to existing takes.
-use super::{err, program};
+use super::{capabilities::Encoder, err, program};
 use crate::settings::{Quality, Resolution, Settings};
 use std::{ffi::OsString, io, process::Command};
 
@@ -81,6 +81,8 @@ pub(super) fn first_dshow_audio(listing: &str) -> Option<String> {
 
 /// Everything the user can change about a capture.
 pub(super) struct Options {
+    pub encoder: Encoder,
+    pub cpu_only: bool,
     pub monitor: Option<crate::Monitor>,
     pub duplicate: bool,
     pub fps: u32,
@@ -93,6 +95,8 @@ impl Options {
     /// `FLOE_CAPTURE_NATIVE=1` still forces the full desktop size, as in 0.3.
     pub(super) fn from_settings(settings: &Settings, native: bool) -> Self {
         Self {
+            encoder: Encoder::Cpu,
+            cpu_only: settings.cpu_encoder,
             monitor: None,
             duplicate: false,
             fps: settings.fps,
@@ -140,7 +144,11 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
     cmd.args([
         "-hide_banner",
         "-loglevel",
-        "error",
+        if matches!(input, Input::Gdi) {
+            "warning"
+        } else {
+            "error"
+        },
         "-n",
         "-nostats",
         "-stats_period",
@@ -224,20 +232,24 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
     if matches!(input, Input::Gdi) {
         cmd.args(["-fps_mode:v", "vfr"]);
     }
-    cmd.args([
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-tune",
-        "zerolatency",
-        "-crf",
-        &options.quality.capture_crf().to_string(),
-        "-pix_fmt",
-        "yuv420p",
-        "-threads",
-        "2",
-    ]);
+    if options.encoder != Encoder::Cpu {
+        options.encoder.hardware_args(&mut cmd, options.quality);
+    } else {
+        cmd.args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+            "-crf",
+            &options.quality.capture_crf().to_string(),
+            "-pix_fmt",
+            "yuv420p",
+            "-threads",
+            "2",
+        ]);
+    }
     cmd.get_args().map(OsString::from).collect()
 }
 
@@ -255,6 +267,8 @@ mod tests {
     }
     fn options(resolution: Resolution) -> Options {
         Options {
+            encoder: Encoder::Cpu,
+            cpu_only: false,
             monitor: None,
             duplicate: false,
             fps: 30,
@@ -321,6 +335,44 @@ mod tests {
                             has(&a, ["-video_size", "1920x1080"])
                                 && has(&a, ["-framerate", &fps.to_string()])
                         );
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn encoder_and_quality_do_not_change_microphone_input_scoping() {
+        for encoder in [Encoder::Cpu, Encoder::Amf, Encoder::Nvenc, Encoder::Qsv] {
+            for fps in [30, 60] {
+                for quality in Quality::ALL {
+                    for mic in [false, true] {
+                        for duplicate in [false, true] {
+                            let mut o = options(Resolution::P1080);
+                            o.monitor = Some(side_monitor());
+                            o.duplicate = duplicate;
+                            o.encoder = encoder;
+                            o.fps = fps;
+                            o.quality = quality;
+                            o.microphone = mic.then(|| Microphone::DirectShow("Test mic".into()));
+                            let a = args_of(&o);
+                            assert!(has(&a, ["-c:v", encoder.name()]));
+                            assert_eq!(has(&a, ["-f", "dshow"]), mic);
+                            assert!(!a.iter().any(|s| s == "-thread_queue_size"));
+                            let key = match encoder {
+                                Encoder::Cpu => "-crf",
+                                Encoder::Amf => "-qp_p",
+                                Encoder::Nvenc => "-qp",
+                                Encoder::Qsv => "-global_quality",
+                            };
+                            assert!(has(&a, [key, &quality.capture_crf().to_string()]));
+                            if mic {
+                                let pos = a.iter().position(|s| s == "audio=Test mic").unwrap();
+                                assert!(!a[..pos].iter().any(|s| s == "-fps_mode:v"
+                                    || s == "-c:v"
+                                    || s == "-c:a"
+                                    || s == "-map"));
+                            }
+                        }
                     }
                 }
             }
