@@ -85,10 +85,22 @@ fn real_cpu_desktop_ten_seconds() {
     );
     let count: u64 = v["nb_read_frames"].as_str().unwrap().parse().unwrap();
     assert_eq!(count, val("frames=").parse::<u64>().unwrap());
-    assert!(
-        count >= 570 && rate.fps.is_some_and(|f| f >= 57.0),
-        "{summary}"
-    );
+    assert!(count > 0, "{summary}");
+    // 57 fps (95% of 60) is the release gate on a real desktop. GitHub-hosted
+    // Windows runners have 4 vCPUs and no GPU, and GDI capture reached about
+    // 32 fps there, so hosted CI sets FLOE_CI_MIN_FPS=0 and keeps only the
+    // functional checks. Leave it unset on an interactive self-hosted runner.
+    let min_fps: f64 = match std::env::var("FLOE_CI_MIN_FPS") {
+        Ok(s) => s.parse().unwrap(),
+        Err(_) => 57.0,
+    };
+    if min_fps > 0.0 {
+        let min_frames = (min_fps * 10.0).ceil() as u64;
+        assert!(
+            count >= min_frames && rate.fps.is_some_and(|f| f >= min_fps),
+            "{summary}"
+        );
+    }
     drop(rec);
     fs::remove_dir_all(dir).unwrap();
 }
