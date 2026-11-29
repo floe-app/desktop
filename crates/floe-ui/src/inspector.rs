@@ -1,7 +1,8 @@
-//! Read-only source facts, Windows pointer treatment and one explicit export action.
+//! Source facts from the saved settings, Windows pointer treatment and one explicit export.
 use super::*;
+use gpui::component::switch::Switch;
 
-fn property(key: &'static str, value: &'static str) -> Div {
+fn property(key: &'static str, value: impl Into<SharedString>) -> Div {
     row().justify_between().gap_2().child(body(key)).child(text(
         value,
         13.,
@@ -15,68 +16,38 @@ fn section_tag(icon_id: Icon, caption: &'static str) -> Div {
         .child(icon(icon_id, 16., ACCENT))
         .child(mono(caption, 11., ACCENT))
 }
+fn size_label(r: floe_capture::Resolution) -> String {
+    match r.bounds() {
+        Some((w, h)) => format!("Up to {w}×{h}"),
+        None => "Native size".into(),
+    }
+}
 impl Studio {
-    fn motion_option(&self, zoom: bool, cx: &Context<Self>) -> AnyElement {
+    fn motion_option(&self, zoom: bool, cx: &Context<Self>) -> Switch {
         let (id, name, on) = if zoom {
             ("zoom", "Click to zoom", self.zoom)
         } else {
             ("smooth", "Smooth cursor", self.smooth)
         };
-        let switch = row()
-            .w(px(29.))
-            .h(px(17.))
-            .px(px(3.))
-            .rounded_full()
-            .bg(rgb(if on { BRAND } else { LINE }))
-            .when(on, |e| e.justify_end())
-            .child(dot(TEXT, 11.));
-        let line = row()
-            .min_h(px(30.))
-            .justify_between()
-            .px(px(3.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(transparent_black())
-            .child(body(name))
-            .child(
-                row()
-                    .gap(px(6.))
-                    .child(text(
-                        if on { "On" } else { "Off" },
-                        11.,
-                        MUTED,
-                        FontWeight::NORMAL,
-                    ))
-                    .child(switch),
-            );
-        if self.busy() {
-            return line.into_any_element();
-        }
-        self.desk_control(
-            line.id(id)
-                .focusable()
-                .tab_stop(true)
-                .role(Role::Switch)
-                .aria_label(name)
-                .aria_toggled(on.into())
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(RAISED)))
-                .focus_visible(|s| s.border_color(rgb(TEXT)))
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    if !s.busy() {
-                        s.clear_review(w, cx);
-                        if zoom {
-                            s.zoom = !s.zoom
-                        } else {
-                            s.smooth = !s.smooth
-                        }
-                        cx.notify()
+        Switch::new(id)
+            .label(name)
+            .accessibility_label(name)
+            .checked(on)
+            .disabled(self.busy())
+            .on_click(cx.listener(move |s, checked: &bool, w, cx| {
+                if !s.busy() {
+                    s.clear_review(w, cx);
+                    if zoom {
+                        s.zoom = *checked
+                    } else {
+                        s.smooth = *checked
                     }
-                })),
-        )
-        .into_any_element()
+                    cx.notify()
+                }
+            }))
     }
     pub(super) fn inspector(&self, cx: &Context<Self>) -> Div {
+        let settings = &self.settings;
         let src = col()
             .gap(px(14.))
             .p(px(16.))
@@ -95,8 +66,13 @@ impl Studio {
             src.child(
                 col()
                     .gap(px(8.))
-                    .child(property("Capture rate", "30 fps"))
-                    .child(property("Audio", "Not recorded"))
+                    .child(property("Size", size_label(settings.resolution)))
+                    .child(property("Frame rate", format!("{} fps", settings.fps)))
+                    .child(property("Quality", settings.quality.label()))
+                    .child(property(
+                        "Microphone",
+                        if settings.microphone { "On" } else { "Off" },
+                    ))
                     .when(!cfg!(windows), |el| {
                         el.child(property("Pointer", "System cursor"))
                     }),
@@ -104,30 +80,13 @@ impl Studio {
             .when(cfg!(windows), |el| {
                 el.child(rule()).child(
                     col()
-                        .gap(px(2.))
+                        .gap(px(10.))
                         .child(self.motion_option(true, cx))
                         .child(self.motion_option(false, cx)),
                 )
             })
         } else {
             src.child(body("You can still review and export saved takes."))
-        };
-        let export_cmd = if self.take.is_some() && !self.busy() {
-            self.desk_control(
-                button("export", "Export MP4")
-                    .aria_keyshortcuts("E")
-                    .w_full()
-                    .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
-            )
-            .into_any_element()
-        } else {
-            inactive(if self.exporting {
-                "Exporting…"
-            } else {
-                "Export MP4"
-            })
-            .w_full()
-            .into_any_element()
         };
         let delivery = col()
             .p(px(16.))
@@ -136,10 +95,24 @@ impl Studio {
             .child(
                 col()
                     .gap(px(8.))
-                    .child(property("Format", "H.264 / MP4"))
+                    .child(property("Format", "H.264 MP4"))
+                    .child(property("Size", size_label(settings.resolution)))
                     .child(property("Framing", "Edge to edge")),
             )
-            .child(export_cmd)
+            .child(
+                Button::new("export")
+                    .primary()
+                    .w_full()
+                    .label(if self.exporting {
+                        "Exporting…"
+                    } else {
+                        "Export MP4"
+                    })
+                    .tooltip("Export MP4 (E)")
+                    .loading(self.exporting)
+                    .disabled(self.take.is_none() || self.busy())
+                    .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
+            )
             .child(body(if self.take.is_some() {
                 "Exports a new file. The source stays unchanged."
             } else {

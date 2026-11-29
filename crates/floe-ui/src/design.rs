@@ -1,5 +1,10 @@
-//! Shared type scale, inks and controls. The only artwork in the shell is the supplied mark.
-use gpui::{prelude::*, *};
+//! Shared type scale and inks, and the teal theme that GPUI Kit components draw with.
+//! The only artwork in the shell is the supplied mark.
+use gpui::{
+    component::{Theme, ThemeMode},
+    prelude::*,
+    *,
+};
 use std::sync::Arc;
 
 pub const SHELL: u32 = 0x141519;
@@ -14,6 +19,112 @@ pub const BRAND: u32 = 0x0b6f7d;
 pub const ACCENT: u32 = 0x7fd4e0;
 pub const TINT: u32 = 0x162b30;
 pub const HOT: u32 = 0xffa398;
+const BRAND_HOVER: u32 = 0x0e8495;
+const BRAND_ACTIVE: u32 = 0x095d69;
+const RAISED_HOVER: u32 = 0x343844;
+const HOT_HOVER: u32 = 0xffbbb2;
+const HOT_ACTIVE: u32 = 0xff8b7d;
+
+/// Dark GPUI Kit theme in the Floe palette. Call once after `gpui::init`.
+pub fn install_theme(font: &'static str, cx: &mut App) {
+    Theme::change(ThemeMode::Dark, None, cx);
+    // A second update: switching mode reloads the stock colours.
+    Theme::update(cx, |t| {
+        let c = |v: u32| -> Hsla { rgb(v).into() };
+        t.font_family = font.into();
+        t.radius = px(6.);
+        t.radius_lg = px(8.);
+        let k = &mut t.colors;
+        k.background = c(SHELL);
+        k.foreground = c(TEXT);
+        k.border = c(LINE);
+        k.input = c(LINE);
+        k.ring = c(ACCENT);
+        k.caret = c(ACCENT);
+        k.selection = c(TINT);
+        k.link = c(ACCENT);
+        k.link_hover = c(TEXT);
+        k.link_active = c(ACCENT);
+        k.muted = c(PANEL);
+        k.muted_foreground = c(QUIET);
+        k.accent = c(RAISED);
+        k.accent_foreground = c(TEXT);
+        k.popover = c(PANEL);
+        k.popover_foreground = c(TEXT);
+        k.overlay = hsla(0., 0., 0., 0.55);
+        k.title_bar = c(PANEL);
+        k.title_bar_border = c(LINE);
+        k.status_bar = c(PANEL);
+        k.status_bar_border = c(LINE);
+        k.list = c(PANEL);
+        k.list_hover = c(RAISED);
+        k.list_active = c(TINT);
+        k.list_active_border = c(ACCENT);
+        k.list_highlight_foreground = c(ACCENT);
+        k.switch = c(LINE);
+        k.switch_thumb = c(TEXT);
+        k.slider_bar = c(BRAND);
+        k.slider_thumb = c(TEXT);
+        k.progress_bar = c(ACCENT);
+        k.scrollbar = c(SHELL);
+        k.scrollbar_thumb = c(LINE);
+        k.scrollbar_thumb_hover = c(QUIET);
+        for (fill, hover, active, ink) in [
+            (
+                &mut k.primary,
+                &mut k.primary_hover,
+                &mut k.primary_active,
+                &mut k.primary_foreground,
+            ),
+            (
+                &mut k.button_primary,
+                &mut k.button_primary_hover,
+                &mut k.button_primary_active,
+                &mut k.button_primary_foreground,
+            ),
+        ] {
+            (*fill, *hover, *active, *ink) = (c(BRAND), c(BRAND_HOVER), c(BRAND_ACTIVE), c(TEXT));
+        }
+        for (fill, hover, active, ink) in [
+            (
+                &mut k.secondary,
+                &mut k.secondary_hover,
+                &mut k.secondary_active,
+                &mut k.secondary_foreground,
+            ),
+            (
+                &mut k.button,
+                &mut k.button_hover,
+                &mut k.button_active,
+                &mut k.button_foreground,
+            ),
+            (
+                &mut k.button_secondary,
+                &mut k.button_secondary_hover,
+                &mut k.button_secondary_active,
+                &mut k.button_secondary_foreground,
+            ),
+        ] {
+            (*fill, *hover, *active, *ink) = (c(RAISED), c(RAISED_HOVER), c(WELL), c(TEXT));
+        }
+        for (fill, hover, active, ink) in [
+            (
+                &mut k.danger,
+                &mut k.danger_hover,
+                &mut k.danger_active,
+                &mut k.danger_foreground,
+            ),
+            (
+                &mut k.button_danger,
+                &mut k.button_danger_hover,
+                &mut k.button_danger_active,
+                &mut k.button_danger_foreground,
+            ),
+        ] {
+            (*fill, *hover, *active, *ink) = (c(HOT), c(HOT_HOVER), c(HOT_ACTIVE), c(WELL));
+        }
+    });
+}
 
 pub fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -57,43 +168,6 @@ pub fn panel() -> Div {
         .border_color(rgb(LINE))
         .rounded(px(8.))
         .overflow_hidden()
-}
-pub fn interactive(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id)
-        .focusable()
-        .tab_stop(true)
-        .role(Role::Button)
-        .aria_label(label)
-        .cursor_pointer()
-        .border_1()
-        .border_color(transparent_black())
-        .focus_visible(|s| s.border_color(rgb(TEXT)))
-}
-pub fn button(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
-    let name = name.into();
-    interactive(id, name.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(32.))
-        .px(px(12.))
-        .rounded(px(5.))
-        .bg(rgb(RAISED))
-        .border_color(rgb(LINE))
-        .hover(|s| s.bg(rgb(0x343844)))
-        .active(|s| s.bg(rgb(WELL)))
-        .child(text(name, 13., TEXT, FontWeight::MEDIUM))
-}
-pub fn inactive(name: impl Into<SharedString>) -> Div {
-    row()
-        .justify_center()
-        .h(px(32.))
-        .px(px(12.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(rgb(LINE))
-        .child(text(name, 13., QUIET, FontWeight::MEDIUM))
 }
 /// RenderImage expects BGRA bytes in an RgbaImage container.
 pub fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {

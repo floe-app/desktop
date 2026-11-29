@@ -12,28 +12,20 @@ impl Studio {
             cx.drop_image(old.image, Some(w))
         }
     }
-    pub(super) fn review_button(&self, cx: &Context<Self>) -> AnyElement {
-        if self.busy() || self.take.is_none() {
-            return inactive(if self.reading {
+    pub(super) fn review_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        Button::new("review")
+            .outline()
+            .label(if self.reading {
                 "Reading…"
+            } else if self.review.is_some() {
+                "Reset preview"
             } else {
                 "Preview frame"
             })
-            .into_any_element();
-        }
-        self.desk_control(
-            button(
-                "review",
-                if self.review.is_some() {
-                    "Reset preview"
-                } else {
-                    "Preview frame"
-                },
-            )
-            .aria_keyshortcuts("P")
-            .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx))),
-        )
-        .into_any_element()
+            .tooltip("Preview a frame (P)")
+            .loading(self.reading)
+            .disabled(self.busy() || self.take.is_none())
+            .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx)))
     }
     pub(super) fn request_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {

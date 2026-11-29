@@ -28,35 +28,40 @@ fn main() {
         println!("floe {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    gpui::platform::application().run(|cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit()
-            }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1050.), px(710.)), cx);
-        #[cfg_attr(not(windows), allow(unused_variables))]
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(550.), px(430.))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Floe | Capture studio".into()),
-                        ..Default::default()
-                    }),
-                    app_id: Some(APP_ID.into()),
-                    icon: x11_icon(),
+    gpui::application()
+        .with_assets(gpui::assets::Assets)
+        .run(|cx: &mut App| {
+            gpui::init(cx);
+            floe_ui::init(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1050.), px(710.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(550.), px(430.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Floe | Capture studio".into()),
                     ..Default::default()
-                },
-                |window, cx| cx.new(|cx| floe_ui::Studio::new(window, cx)),
-            )
+                }),
+                app_id: Some(APP_ID.into()),
+                icon: x11_icon(),
+                ..Default::default()
+            };
+            // The Kit wraps the studio in a Base Root, which hosts dialogs, tooltips and
+            // notifications for GPUI Kit components.
+            #[cfg_attr(not(windows), allow(unused_variables))]
+            let (window, _studio) = gpui::open_window(options, cx, |window, cx| {
+                cx.new(|cx| floe_ui::Studio::new(window, cx))
+            })
             .expect("open the native Floe window");
-        #[cfg(windows)]
-        window
-            .update(cx, |_, window, _| window_icon::apply(&*window))
-            .ok();
-        cx.activate(true);
-    });
+            #[cfg(windows)]
+            window
+                .update(cx, |_, window, _| window_icon::apply(&*window))
+                .ok();
+            cx.activate(true);
+        });
 }

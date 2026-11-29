@@ -5,11 +5,19 @@ mod inspector;
 mod layout;
 mod review;
 mod session;
+mod settings_panel;
 mod stage;
 use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::{Scene, Smoothing};
-use gpui::{prelude::*, *};
+use gpui::{
+    component::{
+        Disableable, Sizable, WindowExt,
+        button::{Button, ButtonVariants},
+    },
+    prelude::*,
+    *,
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -80,6 +88,27 @@ impl Render for Desk {
             .unwrap_or_else(|_| div().id("closed"))
     }
 }
+/// Interface font: the platform face, or Inter on Linux when it is installed.
+fn ui_font(cx: &App) -> &'static str {
+    if cfg!(windows) {
+        "Segoe UI"
+    } else if cfg!(target_os = "macos") {
+        ".SystemUIFont"
+    } else if cx
+        .text_system()
+        .all_font_names()
+        .iter()
+        .any(|f| f == "Inter")
+    {
+        "Inter"
+    } else {
+        ".SystemUIFont"
+    }
+}
+/// Install the Floe theme. Call after `gpui::init` and before opening the studio.
+pub fn init(cx: &mut App) {
+    install_theme(ui_font(cx), cx);
+}
 fn takes(settings: &Settings) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(settings.library()?) {
         Ok(it) => it,
@@ -110,20 +139,7 @@ impl Studio {
         // and leaves the focus tree. Keep Tab traversal alive in the desk.
         cx.on_focus_lost(w, |s, w, cx| w.focus(&s.focus, cx))
             .detach();
-        let font = if cfg!(windows) {
-            "Segoe UI"
-        } else if cfg!(target_os = "macos") {
-            ".SystemUIFont"
-        } else if cx
-            .text_system()
-            .all_font_names()
-            .iter()
-            .any(|f| f == "Inter")
-        {
-            "Inter"
-        } else {
-            ".SystemUIFont"
-        };
+        let font = ui_font(cx);
         let weak = cx.weak_entity();
         let desk = cx.new(|_| Desk(weak.clone()));
         w.on_window_should_close(cx, move |_, cx| {
@@ -175,6 +191,39 @@ impl Studio {
             Err(e) => self.message = Notice::error(format!("Cannot read take library: {e}")),
         }
     }
+    /// Adopt settings saved by the settings screen.
+    fn apply_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        let library_changed = settings.library().ok() != self.settings.library().ok();
+        self.settings = settings;
+        if library_changed {
+            self.take = None;
+            self.output = None;
+            self.refresh_takes();
+        }
+        cx.notify();
+    }
+    fn open_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let studio = cx.weak_entity();
+        let settings = self.settings.clone();
+        let panel = cx.new(|cx| settings_panel::SettingsPanel::new(studio, settings, w, cx));
+        w.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title("Settings")
+                .w(px(540.))
+                .child(panel.clone())
+                .footer(
+                    row().w_full().justify_end().child(
+                        Button::new("settings-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(|_, w, cx| w.close_dialog(cx)),
+                    ),
+                )
+        });
+    }
     fn scene(&self) -> Scene {
         let mut s = Scene::default();
         s.zoom.enabled = self.zoom;
@@ -199,47 +248,29 @@ impl Studio {
             None if !self.supported => ("Review only", "Record", false),
             None => ("Ready", "Record", true),
         };
-        let primary = if enabled {
-            interactive(
-                "record",
-                if recording {
-                    if self.phase == Some(Phase::Starting) {
-                        "Cancel recording start"
-                    } else {
-                        "Stop recording"
-                    }
-                } else {
-                    "Start recording"
-                },
-            )
-            .aria_keyshortcuts("R")
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(9.))
-            .w(px(102.))
-            .h(px(36.))
-            .flex_none()
-            .rounded(px(6.))
-            .bg(rgb(if recording { HOT } else { BRAND }))
-            .hover(move |s| s.bg(rgb(if recording { 0xffbbb2 } else { 0x0e8495 })))
-            .child(
-                div()
-                    .size(px(9.))
-                    .rounded(px(if recording { 1.5 } else { 5. }))
-                    .bg(rgb(if recording { WELL } else { TEXT })),
-            )
-            .child(text(
-                cmd,
-                14.,
-                if recording { WELL } else { TEXT },
-                FontWeight::SEMIBOLD,
-            ))
-            .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)))
-            .into_any_element()
+        let label = if recording {
+            if self.phase == Some(Phase::Starting) {
+                "Cancel recording start"
+            } else {
+                "Stop recording"
+            }
         } else {
-            inactive(cmd).w(px(102.)).h(px(36.)).into_any_element()
+            "Start recording"
         };
+        let record = Button::new("record")
+            .label(cmd)
+            .accessibility_label(label)
+            .tooltip(format!("{label} (R)"))
+            .map(|b| if recording { b.danger() } else { b.primary() })
+            .disabled(!enabled)
+            .w(px(108.))
+            .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
+        let settings = Button::new("settings")
+            .outline()
+            .label("Settings")
+            .tooltip("Resolution, frame rate, quality, microphone and output folder")
+            .disabled(self.busy())
+            .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx)));
         row()
             .w_full()
             .h(px(64.))
@@ -273,7 +304,8 @@ impl Studio {
                                 el.child(self.elapsed.clone())
                             }),
                     )
-                    .child(primary),
+                    .child(settings)
+                    .child(record),
             )
     }
     fn workspace(&self, l: layout::Layout, cx: &Context<Self>) -> Stateful<Div> {
@@ -342,16 +374,15 @@ impl Studio {
             )
             .when(self.take.is_some() && !self.busy(), |e| {
                 e.child(
-                    button(
-                        "reveal",
-                        if self.output.is_some() {
+                    Button::new("reveal")
+                        .ghost()
+                        .small()
+                        .label(if self.output.is_some() {
                             "Show export"
                         } else {
                             "Show source"
-                        },
-                    )
-                    .h(px(28.))
-                    .on_click(cx.listener(|s, _, _, cx| s.reveal(cx))),
+                        })
+                        .on_click(cx.listener(|s, _, _, cx| s.reveal(cx))),
                 )
             })
     }
@@ -395,7 +426,7 @@ impl Render for Studio {
                     cx.stop_propagation();
                     return;
                 }
-                if e.is_held || k.modifiers.modified() {
+                if e.is_held || k.modifiers.modified() || w.has_active_dialog(cx) {
                     return;
                 }
                 match k.key.as_str() {
