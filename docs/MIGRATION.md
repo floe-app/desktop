@@ -9,8 +9,8 @@ The Tauri prototype had one command, `record_screen`. It recorded 5 seconds of t
 720p and 60 fps with the `scap` crate and piped raw BGRA frames into an `ffmpeg` process (libx264,
 yuv420p), writing an MP4 into the temp directory. The React UI was a single "Record" button.
 
-The native studio covers the same capture-to-MP4 path and adds scenes, dithered backgrounds,
-auto-zoom, cursor smoothing and non-destructive exports. See `docs/DESIGN.md` and `docs/ROADMAP.md`.
+The first native alpha added scenes, auto-zoom, cursor smoothing and non-destructive exports.
+Version 0.2.0 removes the backdrop controls and uses a clean, edge-to-edge frame. See `docs/DESIGN.md` and `docs/ROADMAP.md`.
 
 ## How this branch is organised
 
