@@ -8,7 +8,7 @@ use std::{
 #[derive(Clone, Copy)]
 pub(super) struct FirstReport {
     pub at: Instant,
-    media: Duration,
+    pub media: Duration,
 }
 impl FirstReport {
     pub fn origin(self, start: Instant) -> Instant {
@@ -22,6 +22,7 @@ pub(super) struct Totals {
     pub frames: Option<u64>,
     pub dup: Option<u64>,
     pub drop: Option<u64>,
+    pub speed: Option<String>,
 }
 
 pub(super) fn read(
@@ -47,6 +48,7 @@ pub(super) fn read(
             }
             "dup_frames" => totals.dup = value.parse().ok(),
             "drop_frames" => totals.drop = value.parse().ok(),
+            "speed" => totals.speed = Some(value.trim().chars().take(24).collect()),
             "out_time_us" => media = value.parse().ok().map(Duration::from_micros),
             "progress" => {
                 // PTS zero is a real first frame; N/A, negative timestamps and

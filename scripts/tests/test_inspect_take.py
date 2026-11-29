@@ -23,3 +23,17 @@ class PacketTiming(unittest.TestCase):
         r = module.packet_timing(['0', '120'], 30)
         self.assertEqual(r['max_interval_ms'], 120_000)
         self.assertEqual(r['p95_interval_ms_capped_at_60000'], 60_000)
+
+
+class PresentationSkew(unittest.TestCase):
+    def test_twelve_minutes_distinguish_constant_offset_from_drift(self):
+        # Endpoints in presentation order need not arrive in that order (B frames).
+        video = module.packet_span(['pts_time=719.98|duration_time=0.02', 'pts_time=0|duration_time=0.02'])
+        def audio(last):
+            return module.packet_span(['pts_time=0.05|duration_time=0.02', f'pts_time={last}|duration_time=0.02'])
+        self.assertEqual(module.av_skew(video, audio(720.03)),
+                         dict(start_skew_ms=50, end_skew_ms=50, span_difference_ms=0))
+        self.assertEqual(module.av_skew(video, audio(720.13)),
+                         dict(start_skew_ms=50, end_skew_ms=150, span_difference_ms=100))
+        self.assertIsNone(module.av_skew(video, module.packet_span([])))
+        self.assertIsNone(module.packet_span(['pts_time=0|duration_time=0.02', 'pts_time=1|duration_time=N/A']))

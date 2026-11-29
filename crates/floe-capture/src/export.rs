@@ -18,6 +18,7 @@ struct Stream {
     width: Option<u32>,
     height: Option<u32>,
     duration: Option<String>,
+    start_time: Option<String>,
     #[serde(default)]
     tags: std::collections::BTreeMap<String, String>,
 }
@@ -57,6 +58,7 @@ pub(super) struct Source {
     h: u32,
     /// Length of the video stream. A microphone track may run a little longer or shorter.
     pub duration: f64,
+    pub video_start: Option<f64>,
     /// The take has a recorded audio track (microphone).
     audio: bool,
 }
@@ -77,7 +79,7 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,width,height,duration:stream_tags=DURATION:format=duration",
+            "stream=codec_type,width,height,duration,start_time:stream_tags=DURATION:format=duration",
             "-of",
             "json",
         ])
@@ -111,6 +113,11 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
         w,
         h,
         duration: d,
+        video_start: s
+            .start_time
+            .as_ref()
+            .and_then(|t| t.parse::<f64>().ok())
+            .filter(|v| v.is_finite()),
         audio: r.streams.iter().any(|s| s.codec_type == "audio"),
     })
 }

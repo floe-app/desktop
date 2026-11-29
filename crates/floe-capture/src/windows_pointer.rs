@@ -10,7 +10,11 @@ struct Desktop {
 
 impl Desktop {
     fn normalize(self, x: i32, y: i32) -> Option<(f32, f32)> {
-        if self.width < 2 || self.height < 2 {
+        if self.width < 2
+            || self.height < 2
+            || !(0..self.width).contains(&x.saturating_sub(self.left))
+            || !(0..self.height).contains(&y.saturating_sub(self.top))
+        {
             return None;
         }
         let axis = |pixel: i32, origin, length: i32| {
@@ -24,7 +28,7 @@ impl Desktop {
 }
 
 #[cfg(windows)]
-pub(super) use platform::PointerSampler;
+pub(super) use platform::{PhysicalCoordinates, PointerSampler};
 
 #[cfg(windows)]
 mod platform {
@@ -37,28 +41,32 @@ mod platform {
     }
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn GetCursorPos(point: *mut Point) -> i32;
-        fn GetSystemMetrics(index: i32) -> i32;
+        fn GetPhysicalCursorPos(point: *mut Point) -> i32;
         fn GetAsyncKeyState(button: i32) -> i16;
         fn SetThreadDpiAwarenessContext(value: *mut c_void) -> *mut c_void;
     }
+    pub(crate) struct PhysicalCoordinates(*mut c_void);
+    impl PhysicalCoordinates {
+        pub fn enter() -> Self {
+            // SAFETY: -4 is PER_MONITOR_AWARE_V2. The guard restores the calling thread.
+            Self(unsafe { SetThreadDpiAwarenessContext(-4isize as *mut c_void) })
+        }
+    }
     pub(crate) struct PointerSampler {
-        previous: *mut c_void,
         left: bool,
         bounds: Desktop,
     }
     impl PointerSampler {
-        pub fn new() -> Self {
-            // SAFETY: -4 is PER_MONITOR_AWARE_V2. Restore on this same thread.
+        pub fn new(monitor: &crate::Monitor) -> Self {
+            // SAFETY: GetAsyncKeyState takes the VK_LBUTTON constant.
             unsafe {
                 Self {
-                    previous: SetThreadDpiAwarenessContext(-4isize as *mut c_void),
                     left: GetAsyncKeyState(1) < 0,
                     bounds: Desktop {
-                        left: GetSystemMetrics(76), // SM_XVIRTUALSCREEN
-                        top: GetSystemMetrics(77),  // SM_YVIRTUALSCREEN
-                        width: GetSystemMetrics(78),
-                        height: GetSystemMetrics(79),
+                        left: monitor.left,
+                        top: monitor.top,
+                        width: monitor.width as i32,
+                        height: monitor.height as i32,
                     },
                 }
             }
@@ -66,7 +74,8 @@ mod platform {
         pub fn sample(&mut self) -> Option<(f32, f32, bool)> {
             let mut pos = Point { x: 0, y: 0 };
             // SAFETY: valid stack output pointer; only the high bit of VK_LBUTTON is read.
-            let (ok, down) = unsafe { (GetCursorPos(&mut pos) != 0, GetAsyncKeyState(1) < 0) };
+            let (ok, down) =
+                unsafe { (GetPhysicalCursorPos(&mut pos) != 0, GetAsyncKeyState(1) < 0) };
             let edge = down && !self.left;
             self.left = down;
             if !ok {
@@ -76,12 +85,12 @@ mod platform {
             Some((x, y, edge))
         }
     }
-    impl Drop for PointerSampler {
+    impl Drop for PhysicalCoordinates {
         fn drop(&mut self) {
-            if !self.previous.is_null() {
+            if !self.0.is_null() {
                 // SAFETY: previous is the context returned for this thread by new().
                 unsafe {
-                    SetThreadDpiAwarenessContext(self.previous);
+                    SetThreadDpiAwarenessContext(self.0);
                 }
             }
         }
@@ -105,7 +114,7 @@ mod tests {
             desktop.normalize(0, 0),
             Some((1920. / 3839., 1080. / 2159.))
         );
-        assert_eq!(desktop.normalize(i32::MAX, i32::MIN), Some((1., 0.)));
+        assert_eq!(desktop.normalize(i32::MAX, i32::MIN), None);
         assert!(
             Desktop {
                 width: 0,

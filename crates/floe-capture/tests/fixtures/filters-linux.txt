@@ -1,0 +1,7 @@
+Filters:
+ ... fps               V->V       Force constant framerate.
+ ... hwdownload        V->V       Download a hardware frame to a normal frame
+ TSC overlay           VV->V      Overlay a video source on top of the input.
+ ..C scale             V->V       Scale the input video size and/or convert the image format.
+ ... scale_qsv         V->V       Quick Sync Video "scaling and format conversion"
+ ... nullsrc           |->V       Null video source, return unprocessed video frames.
