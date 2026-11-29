@@ -1,5 +1,5 @@
 use super::*;
-use crate::fresh_dir;
+use crate::{fresh_dir, settings::Settings};
 use std::time::{Duration, Instant};
 
 struct JobLog {
@@ -22,11 +22,11 @@ impl JobLog {
         let mut render = open("render.log")?;
         writeln!(
             decode,
-            "floe decode: source=source.mkv stream=v:0 format=rgba fps=30"
+            "floe decode: source=source.mkv stream=v:0 format=rgba"
         )?;
         writeln!(
             render,
-            "floe render: output=Floe.mp4 codec=libx264 format=yuv420p fps=30 preset=veryfast crf=18"
+            "floe render: output=Floe.mp4 codec=libx264 format=yuv420p"
         )?;
         Ok(Self {
             decode,
@@ -61,7 +61,12 @@ impl JobLog {
 
 /// Render a new MP4. A new exclusive directory and rename mean a failed or
 /// concurrent render never truncates an existing export. The raw source is never changed.
-pub fn export(dir: &Path, override_scene: Option<Scene>) -> io::Result<PathBuf> {
+/// Size and quality come from `settings`; the frame rate is the one the take was recorded at.
+pub fn export(
+    dir: &Path,
+    override_scene: Option<Scene>,
+    settings: &Settings,
+) -> io::Result<PathBuf> {
     // Do not let fresh_dir create an absent take just to log the error.
     if !fs::metadata(dir)?.is_dir() {
         return Err(err("Take must be a directory"));
@@ -69,7 +74,7 @@ pub fn export(dir: &Path, override_scene: Option<Scene>) -> io::Result<PathBuf> 
     let start = Instant::now();
     let job = fresh_dir(&dir.join("renders"))?;
     let mut log = JobLog::open(&job)?;
-    let result = render(dir, &job, override_scene, &mut log);
+    let result = render(dir, &job, override_scene, settings, &mut log);
     let logged = log.finish(&result, start);
     let output = result.map_err(|e| err(format!("{e}. Inspect {}", job.display())))?;
     logged.map_err(|e| {
@@ -84,6 +89,7 @@ fn render(
     dir: &Path,
     job: &Path,
     override_scene: Option<Scene>,
+    settings: &Settings,
     log: &mut JobLog,
 ) -> io::Result<PathBuf> {
     let file = fs::File::open(dir.join("take.json"))
@@ -98,6 +104,7 @@ fn render(
     if take.version != 1 {
         return Err(err("Unsupported take format"));
     }
+    let rate = take.frame_rate();
     let scene = override_scene.unwrap_or(take.scene);
     let input = dir.join("source.mkv");
     log.stage = "probe";
@@ -109,11 +116,10 @@ fn render(
         start.elapsed().as_millis()
     )?;
     let src = probed?;
-    let ratio = (1280. / src.w as f32).min(720. / src.h as f32).min(1.);
-    let even = |n: u32| (((n as f32 * ratio).floor() as u32 / 2) * 2).max(2);
-    let (w, h) = (even(src.w), even(src.h));
+    let (w, h) = output_size(src.w, src.h, settings.resolution.bounds());
     let dims = format!("{w}x{h}");
-    let fps = 30.;
+    let fps = rate as f32;
+    let (crf, preset) = settings.quality.export_crf();
     let expected = (src.duration * fps as f64).round() as u64;
     writeln!(
         log.decode,
@@ -122,7 +128,8 @@ fn render(
     )?;
     writeln!(
         log.render,
-        "floe render: size={dims} expected_frames_approx={expected}"
+        "floe render: size={dims} fps={rate} preset={preset} crf={crf} audio={} expected_frames_approx={expected}",
+        src.audio
     )?;
     let cursor = take
         .pointer
@@ -143,7 +150,7 @@ fn render(
                 "0:v:0",
                 "-an",
                 "-vf",
-                &format!("fps=30,scale={w}:{h}"),
+                &format!("setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}"),
                 "-pix_fmt",
                 "rgba",
                 "-threads",
@@ -157,36 +164,24 @@ fn render(
             .spawn()?,
     );
     log.stage = "start_encoder";
+    let mut encoder = program("ffmpeg");
+    encoder
+        .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "rgba"])
+        .args(["-video_size", &dims, "-framerate", &rate.to_string()])
+        .args(["-i", "pipe:0"]);
+    if src.audio {
+        // The microphone track is re-encoded from the untouched source next to the take.
+        encoder
+            .args(["-i", "../../source.mkv", "-map", "0:v:0", "-map", "1:a:0"])
+            .args(["-c:a", "aac", "-b:a", "160k"]);
+    } else {
+        encoder.arg("-an");
+    }
     let mut encode = Process(
-        program("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-n",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "-video_size",
-                &dims,
-                "-framerate",
-                "30",
-                "-i",
-                "pipe:0",
-                "-an",
-                "-c:v",
-                "libx264",
-                "-threads",
-                "4",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "18",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-            ])
+        encoder
+            .args(["-c:v", "libx264", "-threads", "4", "-preset", preset])
+            .args(["-crf", &crf.to_string(), "-pix_fmt", "yuv420p"])
+            .args(["-movflags", "+faststart"])
             .current_dir(job)
             .arg("render.partial.mp4")
             .stdin(Stdio::piped())
@@ -227,9 +222,9 @@ fn render(
         return Err(err(format!("Decoder {decoded}; encoder {encoded}")));
     }
     log.stage = "validate_frames";
-    // The Matroska demuxer can report premature EOF yet return success. Our
-    // silent capture has one video stream; the 30 fps conversion should span
-    // its probed duration (one frame of tolerance for timestamp rounding).
+    // The Matroska demuxer can report premature EOF yet return success. The
+    // constant-rate conversion should span the probed video duration (one frame
+    // of tolerance for timestamp rounding), whether or not there is audio.
     let count = log.decoded;
     if count == 0 || count.abs_diff(expected) > 1 {
         return Err(err(format!(
@@ -240,4 +235,13 @@ fn render(
     let result = job.join("Floe.mp4");
     fs::rename(partial, &result)?;
     Ok(result)
+}
+
+/// Fit the source inside `bounds` (never upscale) with even dimensions for yuv420p.
+pub(super) fn output_size(w: u32, h: u32, bounds: Option<(u32, u32)>) -> (u32, u32) {
+    let ratio = bounds.map_or(1., |(bw, bh)| {
+        (bw as f32 / w as f32).min(bh as f32 / h as f32).min(1.)
+    });
+    let even = |n: u32| (((n as f32 * ratio).floor() as u32 / 2) * 2).max(2);
+    (even(w), even(h))
 }

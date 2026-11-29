@@ -1,5 +1,6 @@
-//! User preferences for capture and export, saved as JSON in the platform config folder.
-//! Every field has a default, so files written by older or newer versions still load.
+//! User preferences, saved as JSON in the platform config folder. One small screen:
+//! resolution, frame rate, quality, microphone and output folder. Every field has a
+//! default, so files written by older or newer versions still load.
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -7,7 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Largest output size. Sources are never upscaled, only fitted inside the box.
+/// Largest video size for recordings and exports. Sources are fitted inside the box
+/// and never upscaled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Resolution {
     #[serde(rename = "720p")]
@@ -31,16 +33,13 @@ impl Resolution {
             Self::Native => None,
         }
     }
-    pub fn key(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::P720 => "720p",
             Self::P1080 => "1080p",
             Self::P1440 => "1440p",
-            Self::Native => "native",
+            Self::Native => "Native",
         }
-    }
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|r| r.key() == key)
     }
 }
 
@@ -71,91 +70,37 @@ impl Quality {
             Self::Maximum => (14, "medium"),
         }
     }
-    pub fn key(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Standard => "standard",
-            Self::High => "high",
-            Self::Maximum => "maximum",
+            Self::Standard => "Standard",
+            Self::High => "High",
+            Self::Maximum => "Maximum",
         }
-    }
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|q| q.key() == key)
     }
 }
 
+/// Capture frame rates offered in the UI. Exports keep the rate of the take.
 pub const FRAME_RATES: [u32; 4] = [15, 24, 30, 60];
-pub const COUNTDOWNS: [u32; 3] = [0, 3, 5];
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CaptureSettings {
-    pub fps: u32,
-    pub resolution: Resolution,
-    pub quality: Quality,
-    /// Show the mouse pointer in recordings.
-    pub cursor: bool,
-}
-impl Default for CaptureSettings {
-    fn default() -> Self {
-        Self {
-            fps: 30,
-            resolution: Resolution::P1080,
-            quality: Quality::High,
-            cursor: true,
-        }
-    }
-}
-impl CaptureSettings {
-    /// Clamp values edited by hand to something the encoder accepts.
-    pub fn sanitized(mut self) -> Self {
-        if !FRAME_RATES.contains(&self.fps) {
-            self.fps = 30
-        }
-        self
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ExportSettings {
-    /// `Native` keeps the recorded size.
-    pub resolution: Resolution,
-    pub quality: Quality,
-    /// Zoom towards clicks (needs a recorded pointer track, currently Windows only).
-    pub zoom: bool,
-    /// Smooth the pointer path (needs a recorded pointer track).
-    pub smooth_cursor: bool,
-}
-impl Default for ExportSettings {
-    fn default() -> Self {
-        Self {
-            resolution: Resolution::P1080,
-            quality: Quality::High,
-            zoom: true,
-            smooth_cursor: true,
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub capture: CaptureSettings,
-    pub export: ExportSettings,
-    /// Seconds to count down before capture starts (0 = start at once).
-    pub countdown: u32,
-    /// Minimize the Floe window while recording so it is not in the video.
-    pub minimize_while_recording: bool,
-    /// Where takes are saved. `None` uses `Videos/Floe`.
+    pub resolution: Resolution,
+    /// Frames per second, one of [`FRAME_RATES`].
+    pub fps: u32,
+    pub quality: Quality,
+    /// Record the default microphone with the screen. Off by default.
+    pub microphone: bool,
+    /// Output folder for takes. `None` uses `Videos/Floe`.
     pub library: Option<PathBuf>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            capture: CaptureSettings::default(),
-            export: ExportSettings::default(),
-            countdown: 3,
-            minimize_while_recording: false,
+            resolution: Resolution::P1080,
+            fps: 30,
+            quality: Quality::High,
+            microphone: false,
             library: None,
         }
     }
@@ -176,12 +121,22 @@ impl Settings {
             .unwrap_or_default()
     }
     pub fn load_from(path: &Path) -> io::Result<Self> {
-        let mut s: Self = serde_json::from_slice(&fs::read(path)?)?;
-        s.capture = s.capture.sanitized();
-        if !COUNTDOWNS.contains(&s.countdown) {
-            s.countdown = 3
+        let s: Self = serde_json::from_slice(&fs::read(path)?)?;
+        Ok(s.sanitized())
+    }
+    /// Replace values edited by hand that the encoder would reject.
+    pub fn sanitized(mut self) -> Self {
+        if !FRAME_RATES.contains(&self.fps) {
+            self.fps = Self::default().fps;
         }
-        Ok(s)
+        if self
+            .library
+            .as_ref()
+            .is_some_and(|p| p.as_os_str().is_empty())
+        {
+            self.library = None;
+        }
+        self
     }
     pub fn save(&self) -> io::Result<()> {
         let path = Self::path().ok_or_else(|| io::Error::other("No config directory"))?;
@@ -217,43 +172,118 @@ impl Settings {
 mod tests {
     use super::*;
 
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            let n = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            Self(
+                std::env::temp_dir()
+                    .join(format!("floe-settings-{label}-{}-{n}", std::process::id())),
+            )
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn defaults_are_small_and_private() {
+        let s = Settings::default();
+        assert_eq!(s.resolution, Resolution::P1080);
+        assert_eq!(s.fps, 30);
+        assert_eq!(s.quality, Quality::High);
+        assert!(!s.microphone, "the microphone is opt-in");
+        assert_eq!(s.library, None);
+        // An empty file and an empty object both mean "all defaults".
+        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap(), s);
+    }
+
     #[test]
     fn partial_and_unknown_fields_keep_defaults() {
-        let s: Settings =
-            serde_json::from_str(r#"{"capture":{"fps":60},"future_option":1}"#).unwrap();
-        assert_eq!(s.capture.fps, 60);
-        assert_eq!(s.capture.resolution, Resolution::P1080);
-        assert_eq!(s.export, ExportSettings::default());
-        assert_eq!(s.countdown, 3);
+        let s: Settings = serde_json::from_str(r#"{"fps":60,"future_option":1}"#).unwrap();
+        assert_eq!(s.fps, 60);
+        assert_eq!(s.resolution, Resolution::P1080);
+        assert_eq!(s.quality, Quality::High);
+        assert!(!s.microphone);
     }
 
     #[test]
-    fn round_trips_through_disk_and_sanitizes() {
-        let dir = std::env::temp_dir().join(format!("floe-settings-{}", std::process::id()));
-        let path = dir.join("settings.json");
-        let mut s = Settings::default();
-        s.capture.fps = 24;
-        s.capture.resolution = Resolution::Native;
-        s.export.quality = Quality::Maximum;
+    fn round_trips_through_disk() {
+        let dir = Scratch::new("round-trip");
+        let path = dir.0.join("nested").join("settings.json");
+        let s = Settings {
+            resolution: Resolution::Native,
+            fps: 24,
+            quality: Quality::Maximum,
+            microphone: true,
+            library: Some(dir.0.join("takes")),
+        };
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);
-        fs::write(&path, r#"{"capture":{"fps":7},"countdown":9}"#).unwrap();
-        let fixed = Settings::load_from(&path).unwrap();
-        assert_eq!((fixed.capture.fps, fixed.countdown), (30, 3));
-        fs::remove_dir_all(dir).unwrap();
+        assert!(!path.with_extension("json.partial").exists());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(r#""resolution": "native""#), "{text}");
+        assert!(text.contains(r#""quality": "maximum""#), "{text}");
+        // Saving again replaces the file instead of appending to it.
+        let smaller = Settings::default();
+        smaller.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path).unwrap(), smaller);
     }
 
     #[test]
-    fn keys_round_trip() {
-        for r in Resolution::ALL {
-            assert_eq!(Resolution::from_key(r.key()), Some(r));
-        }
-        for q in Quality::ALL {
-            assert_eq!(Quality::from_key(q.key()), Some(q));
-        }
+    fn hand_edited_values_are_sanitized() {
+        let dir = Scratch::new("sanitize");
+        let path = dir.0.join("settings.json");
+        fs::create_dir_all(&dir.0).unwrap();
+        fs::write(&path, r#"{"fps":7,"library":"","quality":"high"}"#).unwrap();
+        let fixed = Settings::load_from(&path).unwrap();
+        assert_eq!((fixed.fps, fixed.library), (30, None));
+    }
+
+    #[test]
+    fn broken_files_fail_to_load_without_panicking() {
+        let dir = Scratch::new("broken");
+        let path = dir.0.join("settings.json");
+        assert!(Settings::load_from(&path).is_err(), "missing file");
+        fs::create_dir_all(&dir.0).unwrap();
+        fs::write(&path, "{not json").unwrap();
+        assert!(Settings::load_from(&path).is_err());
+        fs::write(&path, r#"{"resolution":"8k"}"#).unwrap();
+        assert!(Settings::load_from(&path).is_err());
+    }
+
+    #[test]
+    fn serialized_names_are_stable() {
+        let names: Vec<_> = Resolution::ALL
+            .iter()
+            .map(|r| serde_json::to_string(r).unwrap())
+            .collect();
         assert_eq!(
-            serde_json::to_string(&Resolution::P1080).unwrap(),
-            "\"1080p\""
+            names,
+            [r#""720p""#, r#""1080p""#, r#""1440p""#, r#""native""#]
         );
+        let names: Vec<_> = Quality::ALL
+            .iter()
+            .map(|q| serde_json::to_string(q).unwrap())
+            .collect();
+        assert_eq!(names, [r#""standard""#, r#""high""#, r#""maximum""#]);
+    }
+
+    #[test]
+    fn quality_and_resolution_map_to_encoder_values() {
+        assert_eq!(Resolution::P1080.bounds(), Some((1920, 1080)));
+        assert_eq!(Resolution::Native.bounds(), None);
+        let crf: Vec<_> = Quality::ALL.iter().map(|q| q.capture_crf()).collect();
+        assert!(
+            crf.windows(2).all(|w| w[0] > w[1]),
+            "higher quality, lower CRF"
+        );
+        let crf: Vec<_> = Quality::ALL.iter().map(|q| q.export_crf().0).collect();
+        assert!(crf.windows(2).all(|w| w[0] > w[1]));
     }
 }

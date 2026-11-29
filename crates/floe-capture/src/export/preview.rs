@@ -20,7 +20,8 @@ pub fn preview(dir: &Path, scene: &Scene) -> io::Result<PreviewFrame> {
     let (width, height) = (dimension(source.w), dimension(source.h));
     // Use a bounded, frame-aligned point early in the take (including one-frame takes).
     // Unlike a thumbnail of the raw source, this shows the exported crop and pointer.
-    let time = ((source.duration / 2.).min(1.) * 30.).floor() / 30.;
+    let fps = take.frame_rate() as f64;
+    let time = ((source.duration / 2.).min(1.) * fps).floor() / fps;
     let result = program("ffmpeg")
         .args([
             "-v",
@@ -55,10 +56,16 @@ pub fn preview(dir: &Path, scene: &Scene) -> io::Result<PreviewFrame> {
     let cursor = take.pointer.smoothed(
         scene.cursor.smoothing,
         (time + 1.).min(source.duration),
-        30.,
+        fps as f32,
     );
     let segments = auto_zoom_segments(&take.pointer, &scene.zoom, source.duration, 1);
-    let camera = CameraPath::build(time, &segments, &cursor, &default_camera_spring(), 30.);
+    let camera = CameraPath::build(
+        time,
+        &segments,
+        &cursor,
+        &default_camera_spring(),
+        fps as f32,
+    );
     let mut rgba = vec![0; bytes];
     FrameLayout::new(width as usize, height as usize, scene).compose(
         &result.stdout,

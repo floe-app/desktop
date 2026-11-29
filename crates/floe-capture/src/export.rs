@@ -14,8 +14,34 @@ use std::{
 };
 #[derive(Deserialize)]
 struct Stream {
-    width: u32,
-    height: u32,
+    codec_type: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration: Option<String>,
+    #[serde(default)]
+    tags: std::collections::BTreeMap<String, String>,
+}
+impl Stream {
+    /// Matroska keeps per-track durations in a `DURATION` tag (`HH:MM:SS.nnnnnnnnn`).
+    fn duration(&self) -> Option<f64> {
+        let clock = |text: &str| {
+            let mut seconds = 0.;
+            for part in text.trim().split(':') {
+                seconds = seconds * 60. + part.parse::<f64>().ok()?;
+            }
+            Some(seconds)
+        };
+        self.duration
+            .as_deref()
+            .and_then(|d| d.parse().ok())
+            .or_else(|| {
+                self.tags
+                    .iter()
+                    .find(|(k, _)| k.to_ascii_uppercase().starts_with("DURATION"))
+                    .and_then(|(_, v)| clock(v))
+            })
+            .filter(|d: &f64| d.is_finite() && *d > 0.)
+    }
 }
 #[derive(Deserialize)]
 struct Format {
@@ -29,7 +55,10 @@ struct Report {
 pub(super) struct Source {
     w: u32,
     h: u32,
+    /// Length of the video stream. A microphone track may run a little longer or shorter.
     pub duration: f64,
+    /// The take has a recorded audio track (microphone).
+    audio: bool,
 }
 pub(super) fn probe(path: &Path) -> io::Result<Source> {
     probe_with_log(path, None)
@@ -47,10 +76,8 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
         .args([
             "-v",
             "error",
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=width,height:format=duration",
+            "stream=codec_type,width,height,duration:stream_tags=DURATION:format=duration",
             "-of",
             "json",
         ])
@@ -67,17 +94,24 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
         )));
     }
     let r: Report = serde_json::from_slice(&p.stdout)?;
-    let s = r.streams.first().ok_or_else(|| err("No video stream"))?;
-    let d: f64 = r.format.duration.parse().map_err(err)?;
-    if s.width == 0 || s.height == 0 || !d.is_finite() || d <= 0. || d > 86400. {
+    let s = r
+        .streams
+        .iter()
+        .find(|s| s.codec_type == "video")
+        .ok_or_else(|| err("No video stream"))?;
+    let format: f64 = r.format.duration.parse().map_err(err)?;
+    let d = s.duration().unwrap_or(format);
+    let (w, h) = (s.width.unwrap_or(0), s.height.unwrap_or(0));
+    if w == 0 || h == 0 || !d.is_finite() || d <= 0. || d > 86400. {
         return Err(err(
             "Invalid dimensions or duration; export supports takes up to 24 hours",
         ));
     }
     Ok(Source {
-        w: s.width,
-        h: s.height,
+        w,
+        h,
         duration: d,
+        audio: r.streams.iter().any(|s| s.codec_type == "audio"),
     })
 }
 

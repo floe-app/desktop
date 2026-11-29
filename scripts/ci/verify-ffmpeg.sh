@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify that ffmpeg and ffprobe on PATH can do what Floe asks of them:
 #   * libx264 encoder present (capture: crates/floe-capture/src/lib.rs, export: export.rs)
+#   * native AAC encoder present (microphone track in captures and exports)
 #   * capture-style libx264 encode to Matroska
 #   * ffprobe JSON probe with the exact entries Floe parses
 #   * export-style pipeline: decode to raw RGBA -> libx264 mp4 (+faststart)
@@ -18,6 +19,10 @@ done
 encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)"  # not piped to grep -q: SIGPIPE + pipefail
 if ! grep -Eq '^ V[.A-Z]+ +libx264 ' <<<"$encoders"; then
   echo "::error::this ffmpeg build has no libx264 encoder" >&2
+  exit 1
+fi
+if ! grep -Eq '^ A[.A-Z]+ +aac ' <<<"$encoders"; then
+  echo "::error::this ffmpeg build has no aac encoder" >&2
   exit 1
 fi
 
@@ -41,7 +46,8 @@ ffmpeg -hide_banner -loglevel error -n \
   "$work/source.mkv"
 
 # Same invocation Floe uses (JSON with width/height/duration) must succeed and be parseable.
-ffprobe -v error -select_streams v:0 -show_entries 'stream=width,height:format=duration' -of json "$work/source.mkv" | tee "$work/probe.json"
+ffprobe -v error -show_entries 'stream=codec_type,width,height,duration:stream_tags=DURATION:format=duration' \
+  -of json "$work/source.mkv" | tee "$work/probe.json"
 
 fields="$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,pix_fmt,width,height \
   -of default=noprint_wrappers=1 "$work/source.mkv" | tr -d '\r' | sort | tr '\n' ' ')"
@@ -51,7 +57,7 @@ if [[ "$fields" != "$expected" ]]; then
   exit 1
 fi
 
-ffmpeg -v error -nostdin -i "$work/source.mkv" -an -vf 'fps=30,scale=322:182' \
+ffmpeg -v error -nostdin -i "$work/source.mkv" -an -vf 'setpts=PTS-STARTPTS,fps=30,scale=322:182' \
     -pix_fmt rgba -threads 2 -f rawvideo pipe:1 \
   | ffmpeg -v error -n -f rawvideo -pix_fmt rgba -video_size 322x182 -framerate 30 -i pipe:0 \
     -an -c:v libx264 -threads 4 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart \
@@ -64,4 +70,16 @@ if [[ "$frames" != 30 ]]; then
   echo "::error::export produced $frames frames (expected: 30)" >&2
   exit 1
 fi
-echo "ffmpeg/ffprobe/libx264 OK"
+# A microphone take: the export re-encodes its audio track next to the rendered video.
+ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'testsrc=size=160x90:rate=30:duration=1' \
+  -f lavfi -i 'sine=frequency=440:duration=1' -c:v libx264 -preset ultrafast -c:a aac -b:a 160k \
+  "$work/voice.mkv"
+ffmpeg -v error -n -f lavfi -i 'testsrc=size=160x90:rate=30:duration=1' -i "$work/voice.mkv" \
+  -map 0:v:0 -map 1:a:0 -c:a aac -b:a 160k -c:v libx264 -preset veryfast -movflags +faststart \
+  "$work/voice.mp4"
+types="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$work/voice.mp4" | tr -d '\r' | sort | tr '\n' ' ')"
+if [[ "$types" != 'audio video ' ]]; then
+  echo "::error::audio export produced streams: $types (expected: audio video)" >&2
+  exit 1
+fi
+echo "ffmpeg/ffprobe/libx264/aac OK"

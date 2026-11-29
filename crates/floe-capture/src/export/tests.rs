@@ -1,4 +1,5 @@
 use super::*;
+use crate::Settings;
 
 #[test]
 fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
@@ -61,6 +62,7 @@ impl TestTake {
                 scene: Scene::default(),
                 pointer: Default::default(),
                 duration: 1.0,
+                fps: 30,
             })
             .unwrap(),
         )
@@ -118,7 +120,7 @@ fn real_export_then_truncated_decode_keeps_source_and_last_export() {
             .success()
     );
     let original = fs::read(&src).unwrap();
-    let good = export(&take.0, None).unwrap();
+    let good = export(&take.0, None, &Settings::default()).unwrap();
     assert_eq!(fs::read(&src).unwrap(), original);
     let published = fs::read(&good).unwrap();
     let verified = program("ffprobe")
@@ -151,7 +153,7 @@ fn real_export_then_truncated_decode_keeps_source_and_last_export() {
 
     let truncated = &original[..original.len() / 2];
     fs::write(&src, truncated).unwrap();
-    export(&take.0, None).unwrap_err();
+    export(&take.0, None, &Settings::default()).unwrap_err();
     let bad_job = take.jobs().into_iter().find(|p| p != good_job).unwrap();
     let (decode, render) = take.logs(&bad_job, "export_status=failed");
     assert!(
@@ -177,7 +179,7 @@ fn failed_probes_log_stderr_for_invalid_and_missing_media() {
         if let Some(bytes) = data {
             fs::write(&src, bytes).unwrap();
         }
-        export(&take.0, None).unwrap_err();
+        export(&take.0, None, &Settings::default()).unwrap_err();
         let job = &take.jobs()[0];
         let (decode, render) = take.logs(job, "export_status=failed stage=probe");
         assert!(
@@ -198,7 +200,7 @@ fn unreadable_metadata_logs_without_echoing_metadata_or_touching_source() {
     let metadata = br#"{"version":"sensitive metadata"}"#;
     fs::write(take.0.join("take.json"), metadata).unwrap();
     fs::write(take.0.join("source.mkv"), b"leave untouched").unwrap();
-    export(&take.0, None).unwrap_err();
+    export(&take.0, None, &Settings::default()).unwrap_err();
     let job = &take.jobs()[0];
     let (decode, render) = take.logs(job, "export_status=failed stage=metadata");
     assert!(render.contains("Invalid take.json") && !render.contains("sensitive metadata"));
@@ -209,4 +211,59 @@ fn unreadable_metadata_logs_without_echoing_metadata_or_touching_source() {
         b"leave untouched"
     );
     assert!(!job.join("Floe.mp4").exists());
+}
+
+#[test]
+fn output_size_fits_the_chosen_resolution_without_upscaling() {
+    use render::output_size;
+    assert_eq!(output_size(3840, 2160, Some((1920, 1080))), (1920, 1080));
+    assert_eq!(output_size(3840, 2160, Some((1280, 720))), (1280, 720));
+    assert_eq!(output_size(1280, 720, Some((2560, 1440))), (1280, 720));
+    assert_eq!(output_size(5120, 1440, Some((1920, 1080))), (1920, 540));
+    assert_eq!(output_size(3841, 2161, None), (3840, 2160));
+}
+
+#[test]
+fn export_keeps_take_rate_settings_and_a_longer_microphone_track() {
+    let take = TestTake::new("audio");
+    let mut meta: Take =
+        serde_json::from_slice(&fs::read(take.0.join("take.json")).unwrap()).unwrap();
+    meta.fps = 60;
+    fs::write(take.0.join("take.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    // The microphone track runs 0.25 s past the video; validation must use the video length.
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x180:rate=60:duration=1")
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=1.25"])
+            .args(["-c:v", "ffv1", "-c:a", "aac", "-threads", "1", "source.mkv"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let settings = Settings {
+        resolution: crate::Resolution::P720,
+        quality: crate::Quality::Standard,
+        ..Settings::default()
+    };
+    let output = export(&take.0, None, &settings).unwrap();
+    let streams = program("ffprobe")
+        .args(["-v", "error", "-count_frames", "-show_entries"])
+        .args([
+            "stream=codec_type,width,height,nb_read_frames",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(streams.stdout).unwrap();
+    assert!(text.lines().any(|l| l == "video,320,180,60"), "{text}");
+    assert!(text.lines().any(|l| l.starts_with("audio")), "{text}");
+    let (_, render) = take.logs(output.parent().unwrap(), "export_status=success");
+    assert!(
+        render.contains("fps=60 ") && render.contains("crf=24 ") && render.contains("audio=true"),
+        "{render}"
+    );
 }

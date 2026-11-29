@@ -17,7 +17,7 @@ impl Studio {
         if self.busy() || !self.supported {
             return;
         }
-        match Recording::start(self.scene()) {
+        match Recording::start(self.scene(), &self.settings) {
             Err(e) => self.message = Notice::error(e.to_string()),
             Ok(r) => {
                 self.clear_review(w, cx);
@@ -82,12 +82,13 @@ impl Studio {
             return;
         };
         let scene = self.scene();
+        let settings = self.settings.clone();
         self.exporting = true;
         self.output = None;
         self.message = Notice::info("Exporting MP4. Your source is unchanged.");
         let job = cx
             .background_executor()
-            .spawn(async move { floe_capture::export(&path, Some(scene)) });
+            .spawn(async move { floe_capture::export(&path, Some(scene), &settings) });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {

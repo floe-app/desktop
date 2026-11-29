@@ -1,5 +1,5 @@
 //! An on-disk version-1 take stays readable and export never migrates it in place.
-use floe_capture::{Take, export, preview};
+use floe_capture::{Settings, Take, export, preview};
 use floe_core::Scene;
 use std::{env, fs, path::PathBuf, process::Command, time::SystemTime};
 
@@ -57,8 +57,14 @@ fn alpha_take_opens_and_exports_without_rewriting_the_original() {
         new_frame.rgba.as_chunks::<4>().0.iter().any(|v| v[0] < 40),
         "the captured pointer is still rendered"
     );
-    let output = export(&dir.0, Some(clean)).unwrap();
+    let output = export(&dir.0, Some(clean), &Settings::default()).unwrap();
     assert!(output.starts_with(dir.0.join("renders")) && output.is_file());
     assert_eq!(fs::read(src).unwrap(), original);
     assert_eq!(fs::read(json).unwrap(), metadata);
+}
+
+#[test]
+fn takes_without_a_frame_rate_were_recorded_at_30_fps() {
+    let old: Take = serde_json::from_slice(include_bytes!("fixtures/alpha-pack-ice.json")).unwrap();
+    assert_eq!((old.fps, old.frame_rate()), (30, 30));
 }

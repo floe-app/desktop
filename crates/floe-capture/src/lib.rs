@@ -2,7 +2,9 @@
 mod capture_command;
 mod capture_progress;
 mod export;
+pub mod settings;
 pub use export::{PreviewFrame, backdrop, export, preview};
+pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 #[cfg(any(windows, test))]
 mod windows_pointer;
 use floe_core::{CursorSample, CursorTrack, Scene};
@@ -24,6 +26,22 @@ pub struct Take {
     pub scene: Scene,
     pub pointer: CursorTrack,
     pub duration: f64,
+    /// Recorded frames per second. Takes from 0.3 and earlier were always 30.
+    #[serde(default = "Take::legacy_fps")]
+    pub fps: u32,
+}
+impl Take {
+    fn legacy_fps() -> u32 {
+        30
+    }
+    /// The recorded rate, guarding against hand-edited metadata.
+    pub fn frame_rate(&self) -> u32 {
+        if (1..=240).contains(&self.fps) {
+            self.fps
+        } else {
+            Self::legacy_fps()
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub enum State {
@@ -65,7 +83,8 @@ pub fn supported() -> bool {
             && std::env::var_os("WAYLAND_DISPLAY").is_none()
             && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland"))
 }
-pub fn library() -> io::Result<PathBuf> {
+/// `FLOE_LIBRARY`, otherwise `Videos/Floe`. [`Settings::library`] adds the chosen folder.
+pub fn default_library() -> io::Result<PathBuf> {
     if let Some(p) = std::env::var_os("FLOE_LIBRARY") {
         return Ok(p.into());
     }
@@ -170,13 +189,17 @@ pub struct Recording {
     worker: Option<thread::JoinHandle<()>>,
 }
 impl Recording {
-    pub fn start(scene: Scene) -> io::Result<Self> {
+    pub fn start(scene: Scene, settings: &Settings) -> io::Result<Self> {
         if !supported() {
             return Err(err(
                 "Capture is unavailable in this session. Use native Windows, macOS or X11. Saved takes can still be reviewed here.",
             ));
         }
-        let root = library()?;
+        let root = settings.library()?;
+        let native =
+            std::env::var_os("FLOE_CAPTURE_NATIVE").as_deref() == Some(std::ffi::OsStr::new("1"));
+        let options = capture_command::Options::from_settings(settings, native);
+        let microphone = settings.microphone;
         let (stop, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::Starting));
         let shared = state.clone();
@@ -184,7 +207,7 @@ impl Recording {
         let worker = thread::Builder::new()
             .name("floe-capture".into())
             .spawn(move || {
-                let result = record(&root, scene, rx, reports, |origin| {
+                let result = record(&root, scene, options, microphone, rx, reports, |origin| {
                     shared.lock().unwrap().on_first_frame(origin)
                 });
                 *shared.lock().unwrap() = match result {
@@ -220,15 +243,20 @@ impl Drop for Recording {
 fn record(
     root: &Path,
     scene: Scene,
+    mut options: capture_command::Options,
+    microphone: bool,
     events: mpsc::Receiver<CaptureEvent>,
     reports: mpsc::Sender<CaptureEvent>,
     on_first_frame: impl Fn(Instant),
 ) -> io::Result<PathBuf> {
+    let input = capture_command::Input::current()?;
+    // Look for the microphone before reserving a take, so a missing device leaves no folder.
+    if microphone {
+        options.microphone = Some(capture_command::Microphone::find(&input)?);
+    }
     let dir = fresh_dir(root)?;
     let log = dir.join("capture.log");
-    let native =
-        std::env::var_os("FLOE_CAPTURE_NATIVE").as_deref() == Some(std::ffi::OsStr::new("1"));
-    let mut c = capture_command::command(&capture_command::Input::current()?, native);
+    let mut c = capture_command::command(&input, &options);
     let stderr = fs::File::create(&log)?;
     let start = Instant::now();
     let mut child = Process(
@@ -332,6 +360,7 @@ fn record(
         scene,
         pointer,
         duration: probe.duration,
+        fps: options.fps,
     };
     let temp = dir.join("take.partial.json");
     {
@@ -349,8 +378,10 @@ fn record(
             .map(|r| r.at.duration_since(start).as_millis() as u64);
         let _ = writeln!(
             f,
-            "floe capture: size_policy={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
-            if native { "native" } else { "fit-1920x1080" },
+            "floe capture: resolution={} fps={} microphone={} first_progress_ms={} stop_to_exit_ms={} probe_ms={probe_ms} wall_ms={} media_s={:.3} frames={} dup_frames={} drop_frames={} cursor_samples={}",
+            options.resolution.label(),
+            options.fps,
+            options.microphone.is_some(),
             number(first_ms),
             number(stopping.map(|t| exited.saturating_duration_since(t).as_millis() as u64)),
             start.elapsed().as_millis(),

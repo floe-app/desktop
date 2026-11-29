@@ -1,5 +1,6 @@
 //! Live-only options. In particular, never apply small probe limits to existing takes.
 use super::{err, program};
+use crate::settings::{Quality, Resolution, Settings};
 use std::{ffi::OsString, io, process::Command};
 
 pub(super) enum Input {
@@ -20,13 +21,104 @@ impl Input {
     }
 }
 
+/// Microphone input. Each desktop device has its own audio companion.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Microphone {
+    /// DirectShow device name (Windows has no "default" alias).
+    DirectShow(String),
+    /// The AVFoundation default audio device, opened with the screen.
+    AvFoundation,
+    /// The ALSA `default` PCM, which PipeWire and PulseAudio route to the default source.
+    Alsa,
+}
+
+impl Microphone {
+    /// The system microphone for `input`, or a message explaining why there is none.
+    pub(super) fn find(input: &Input) -> io::Result<Self> {
+        match input {
+            Input::Gdi => {
+                let out = program("ffmpeg")
+                    .args(["-hide_banner", "-list_devices", "true", "-f", "dshow"])
+                    .args(["-i", "dummy"])
+                    .output()
+                    .map_err(|e| err(format!("Could not list microphones ({e})")))?;
+                first_dshow_audio(&String::from_utf8_lossy(&out.stderr))
+                    .map(Self::DirectShow)
+                    .ok_or_else(|| {
+                        err("No microphone found. Connect one or turn off the microphone in Settings.")
+                    })
+            }
+            Input::AvFoundation => Ok(Self::AvFoundation),
+            Input::X11(_) => Ok(Self::Alsa),
+        }
+    }
+}
+
+/// First audio device in `ffmpeg -list_devices true -f dshow -i dummy` output. FFmpeg 5+
+/// prints `"Name" (audio)`; older builds print names under a "DirectShow audio devices" heading.
+pub(super) fn first_dshow_audio(listing: &str) -> Option<String> {
+    let quoted = |line: &str| {
+        let start = line.find('"')? + 1;
+        let len = line[start..].find('"')?;
+        Some(line[start..start + len].to_owned())
+    };
+    let mut in_audio_section = false;
+    for line in listing.lines() {
+        if line.contains("DirectShow audio devices") {
+            in_audio_section = true;
+        } else if line.contains("DirectShow video devices") {
+            in_audio_section = false;
+        } else if line.contains("Alternative name") {
+            continue;
+        } else if (line.trim_end().ends_with("(audio)") || in_audio_section)
+            && let Some(name) = quoted(line).filter(|n| !n.is_empty())
+        {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Everything the user can change about a capture.
+pub(super) struct Options {
+    pub fps: u32,
+    pub resolution: Resolution,
+    pub quality: Quality,
+    pub microphone: Option<Microphone>,
+}
+
+impl Options {
+    /// `FLOE_CAPTURE_NATIVE=1` still forces the full desktop size, as in 0.3.
+    pub(super) fn from_settings(settings: &Settings, native: bool) -> Self {
+        Self {
+            fps: settings.fps,
+            resolution: if native {
+                Resolution::Native
+            } else {
+                settings.resolution
+            },
+            quality: settings.quality,
+            microphone: None,
+        }
+    }
+}
+
 // Pad odd edges first; neither path ever crops. Fit the entire virtual desktop in
 // the box, including portrait/ultrawide layouts. Normalized pointer coordinates
 // continue to refer to the whole frame, not just the top-left monitor.
 const PAD: &str = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
-const FIT: &str = "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bilinear,setsar=1";
 
-pub(super) fn command(input: &Input, native: bool) -> Command {
+pub(super) fn video_filter(resolution: Resolution) -> String {
+    match resolution.bounds() {
+        None => PAD.to_owned(),
+        Some((w, h)) => format!(
+            "{PAD},scale=w='min(iw,{w})':h='min(ih,{h})':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bilinear,setsar=1"
+        ),
+    }
+}
+
+pub(super) fn command(input: &Input, options: &Options) -> Command {
+    let fps = options.fps.to_string();
     let mut cmd = program("ffmpeg");
     cmd.args([
         "-hide_banner",
@@ -58,42 +150,42 @@ pub(super) fn command(input: &Input, native: bool) -> Command {
     match input {
         // Setting -video_size here would select a REGION. Let gdigrab open its
         // default virtual rectangle (possibly a negative X/Y); resize downstream.
-        Input::Gdi => cmd.args([
-            "-f",
-            "gdigrab",
-            "-framerate",
-            "30",
+        Input::Gdi => cmd.args(["-f", "gdigrab", "-framerate", &fps]).args([
             "-draw_mouse",
             "0",
             "-i",
             "desktop",
         ]),
         Input::X11(display) => cmd
-            .args([
-                "-f",
-                "x11grab",
-                "-framerate",
-                "30",
-                "-draw_mouse",
-                "1",
-                "-i",
-            ])
+            .args(["-f", "x11grab", "-framerate", &fps])
+            .args(["-draw_mouse", "1", "-i"])
             .arg(display),
-        Input::AvFoundation => cmd.args([
-            "-f",
-            "avfoundation",
-            "-capture_cursor",
-            "1",
-            "-framerate",
-            "30",
-            "-i",
-            "Capture screen 0:none",
-        ]),
+        Input::AvFoundation => cmd
+            .args(["-f", "avfoundation", "-capture_cursor", "1"])
+            .args(["-framerate", &fps, "-i"])
+            .arg(match options.microphone {
+                Some(Microphone::AvFoundation) => "Capture screen 0:default",
+                _ => "Capture screen 0:none",
+            }),
     };
+    // A second device needs its own queue so neither input blocks the other.
+    match &options.microphone {
+        Some(Microphone::DirectShow(name)) => {
+            cmd.args(["-thread_queue_size", "1024", "-f", "dshow", "-i"])
+                .arg(format!("audio={name}"));
+        }
+        Some(Microphone::Alsa) => {
+            cmd.args(["-thread_queue_size", "1024", "-f", "alsa", "-i", "default"]);
+        }
+        Some(Microphone::AvFoundation) | None => (),
+    }
+    if options.microphone.is_some() {
+        cmd.args(["-c:a", "aac", "-b:a", "160k"]);
+    } else {
+        cmd.arg("-an");
+    }
+    cmd.arg("-vf").arg(video_filter(options.resolution));
     cmd.args([
-        "-an",
-        "-vf",
-        if native { PAD } else { FIT },
         "-c:v",
         "libx264",
         "-preset",
@@ -101,7 +193,7 @@ pub(super) fn command(input: &Input, native: bool) -> Command {
         "-tune",
         "zerolatency",
         "-crf",
-        "17",
+        &options.quality.capture_crf().to_string(),
         "-pix_fmt",
         "yuv420p",
         "-threads",
@@ -113,48 +205,141 @@ pub(super) fn command(input: &Input, native: bool) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn args(cmd: &Command) -> Vec<String> {
+        cmd.get_args()
+            .map(|s| s.to_str().unwrap().to_owned())
+            .collect()
+    }
+    fn has(args: &[String], pair: [&str; 2]) -> bool {
+        args.windows(2).any(|a| a[0] == pair[0] && a[1] == pair[1])
+    }
+    fn options(resolution: Resolution) -> Options {
+        Options {
+            fps: 30,
+            resolution,
+            quality: Quality::High,
+            microphone: None,
+        }
+    }
+
     #[test]
     fn resize_only_after_opening_the_full_device() {
         for (input, device, cursor) in [
             (Input::Gdi, "desktop", "0"),
             (Input::X11(":97".into()), ":97", "1"),
         ] {
-            for native in [false, true] {
-                let cmd = command(&input, native);
-                let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
-                let index = args.iter().position(|&s| s == "-i").unwrap();
+            for resolution in Resolution::ALL {
+                let args = args(&command(&input, &options(resolution)));
+                let index = args.iter().position(|s| s == "-i").unwrap();
                 let (before, after) = args.split_at(index);
                 assert_eq!(after[1], device);
-                assert!(before.windows(2).any(|a| a == ["-draw_mouse", cursor]));
-                assert!(before.windows(2).any(|a| a == ["-fpsprobesize", "0"]));
-                assert!(
-                    !before
-                        .iter()
-                        .any(|s| ["-video_size", "-offset_x", "-offset_y", "-vf"].contains(s))
-                );
-                assert!(
-                    after
-                        .windows(2)
-                        .any(|a| a == ["-vf", if native { PAD } else { FIT }])
-                );
+                assert!(has(before, ["-draw_mouse", cursor]));
+                assert!(has(before, ["-fpsprobesize", "0"]));
+                assert!(!before.iter().any(|s| {
+                    ["-video_size", "-offset_x", "-offset_y", "-vf"].contains(&s.as_str())
+                }));
+                assert!(has(after, ["-vf", &video_filter(resolution)]));
+                assert!(after.contains(&"-an".to_owned()));
             }
         }
+    }
+
+    #[test]
+    fn settings_reach_the_encoder() {
+        let settings = Settings {
+            resolution: Resolution::P1440,
+            fps: 60,
+            quality: Quality::Maximum,
+            ..Settings::default()
+        };
+        let args = args(&command(
+            &Input::X11(":0".into()),
+            &Options::from_settings(&settings, false),
+        ));
+        assert!(has(&args, ["-framerate", "60"]));
+        assert!(has(&args, ["-crf", "12"]));
+        assert!(
+            args.iter()
+                .any(|a| a.contains("min(iw,2560)") && a.contains("min(ih,1440)"))
+        );
+        // The environment override keeps the full desktop size.
+        let native = args_of(&Options::from_settings(&settings, true));
+        assert!(has(&native, ["-vf", PAD]));
+    }
+
+    fn args_of(options: &Options) -> Vec<String> {
+        args(&command(&Input::Gdi, options))
+    }
+
+    #[test]
+    fn microphone_adds_an_audio_input_per_platform() {
+        let mut o = options(Resolution::P1080);
+        o.microphone = Some(Microphone::DirectShow("Mic (USB)".into()));
+        let win = args_of(&o);
+        assert!(has(&win, ["-f", "dshow"]) && has(&win, ["-i", "audio=Mic (USB)"]));
+        assert!(has(&win, ["-c:a", "aac"]) && !win.contains(&"-an".to_owned()));
+        // The video device stays the first input, so pointer timing is unchanged.
+        let first = win.iter().position(|a| a == "-i").unwrap();
+        assert_eq!(win[first + 1], "desktop");
+
+        o.microphone = Some(Microphone::Alsa);
+        let linux = args(&command(&Input::X11(":0".into()), &o));
+        assert!(has(&linux, ["-f", "alsa"]) && has(&linux, ["-i", "default"]));
+
+        o.microphone = Some(Microphone::AvFoundation);
+        let mac = args(&command(&Input::AvFoundation, &o));
+        assert!(has(&mac, ["-i", "Capture screen 0:default"]));
+        assert_eq!(mac.iter().filter(|a| *a == "-i").count(), 1);
+        o.microphone = None;
+        let silent = args(&command(&Input::AvFoundation, &o));
+        assert!(
+            has(&silent, ["-i", "Capture screen 0:none"]) && silent.contains(&"-an".to_owned())
+        );
+    }
+
+    #[test]
+    fn finds_the_first_directshow_microphone() {
+        let modern = r#"[dshow @ 0000020] "Integrated Camera" (video)
+[dshow @ 0000020]   Alternative name "@device_pnp_\\?\usb#vid"
+[dshow @ 0000020] "Microphone Array (Realtek(R) Audio)" (audio)
+[dshow @ 0000020]   Alternative name "@device_cm_{33D9A762}\wave_{1}"
+[dshow @ 0000020] "Headset (USB)" (audio)
+dummy: Immediate exit requested"#;
+        assert_eq!(
+            first_dshow_audio(modern).as_deref(),
+            Some("Microphone Array (Realtek(R) Audio)")
+        );
+        let legacy = r#"[dshow @ 01] DirectShow video devices
+[dshow @ 01]  "Integrated Camera"
+[dshow @ 01] DirectShow audio devices
+[dshow @ 01]  "Microphone (USB)"
+[dshow @ 01]     Alternative name "@device_cm_{1}""#;
+        assert_eq!(
+            first_dshow_audio(legacy).as_deref(),
+            Some("Microphone (USB)")
+        );
+        let none = r#"[dshow @ 01] "Integrated Camera" (video)
+[in#0 @ 01] Error opening input: Immediate exit requested"#;
+        assert_eq!(first_dshow_audio(none), None);
     }
 
     #[test]
     fn ffmpeg_fits_the_far_corner_instead_of_selecting_a_capture_region() {
         // Use a packed RGB fixture so odd source dimensions aren't truncated
         // before our filter sees them. No display or personal content involved.
-        for (src, filter, w, h) in [
-            ("3840x1080", FIT, 1920, 540),
-            ("1200x2400", FIT, 540, 1080),
-            ("321x181", FIT, 322, 182),
-            ("2560x720", PAD, 2560, 720),
+        for (src, resolution, w, h) in [
+            ("3840x1080", Resolution::P1080, 1920, 540),
+            ("1200x2400", Resolution::P1080, 540, 1080),
+            ("321x181", Resolution::P1080, 322, 182),
+            ("2560x720", Resolution::Native, 2560, 720),
+            ("3840x2160", Resolution::P720, 1280, 720),
         ] {
+            let filter = video_filter(resolution);
             let image = program("ffmpeg").args([
                 "-nostdin", "-v", "error", "-filter_threads", "2", "-f", "lavfi", "-i",
                 &format!("testsrc=s={src},drawbox=c=black:t=fill,drawbox=x=iw-32:y=ih-32:w=32:h=32:c=white:t=fill"),
-                "-vf", filter, "-frames:v", "1", "-c:v", "pgm", "-threads", "1", "-f", "image2pipe", "pipe:1",
+                "-vf", &filter, "-frames:v", "1", "-c:v", "pgm", "-threads", "1", "-f", "image2pipe", "pipe:1",
             ]).output().expect("CI requires FFmpeg");
             assert!(
                 image.status.success(),

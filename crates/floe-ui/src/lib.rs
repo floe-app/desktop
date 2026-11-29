@@ -7,7 +7,7 @@ mod review;
 mod session;
 mod stage;
 use design::*;
-use floe_capture::{Recording, State};
+use floe_capture::{Recording, Settings, State};
 use floe_core::{Scene, Smoothing};
 use gpui::{prelude::*, *};
 use std::{
@@ -53,6 +53,7 @@ pub struct Studio {
     font: &'static str,
     mark: Arc<RenderImage>,
     supported: bool,
+    settings: Settings,
     zoom: bool,
     smooth: bool,
     rec: Option<Recording>,
@@ -79,8 +80,8 @@ impl Render for Desk {
             .unwrap_or_else(|_| div().id("closed"))
     }
 }
-fn takes() -> io::Result<Vec<PathBuf>> {
-    let entries = match fs::read_dir(floe_capture::library()?) {
+fn takes(settings: &Settings) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(settings.library()?) {
         Ok(it) => it,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(e),
@@ -143,6 +144,7 @@ impl Studio {
             font,
             mark: mark(),
             supported: floe_capture::supported(),
+            settings: Settings::load(),
             zoom: true,
             smooth: true,
             rec: None,
@@ -162,7 +164,7 @@ impl Studio {
         studio
     }
     fn refresh_takes(&mut self) {
-        match takes() {
+        match takes(&self.settings) {
             Ok(paths) => {
                 if !self.take.as_ref().is_some_and(|p| paths.contains(p)) {
                     self.take = paths.first().cloned();
