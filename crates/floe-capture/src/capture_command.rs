@@ -83,6 +83,7 @@ pub(super) fn first_dshow_audio(listing: &str) -> Option<String> {
 pub(super) struct Options {
     pub encoder: Encoder,
     pub cpu_only: bool,
+    pub threads: usize,
     pub monitor: Option<crate::Monitor>,
     pub duplicate: bool,
     pub fps: u32,
@@ -97,6 +98,7 @@ impl Options {
         Self {
             encoder: Encoder::Cpu,
             cpu_only: settings.cpu_encoder,
+            threads: std::thread::available_parallelism().map_or(1, usize::from),
             monitor: None,
             duplicate: false,
             fps: settings.fps,
@@ -235,19 +237,20 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
     if options.encoder != Encoder::Cpu {
         options.encoder.hardware_args(&mut cmd, options.quality);
     } else {
+        cmd.args(["-c:v", "libx264", "-preset", "ultrafast"]);
+        let threads = if matches!(input, Input::Gdi) {
+            options.threads.to_string()
+        } else {
+            cmd.args(["-tune", "zerolatency"]);
+            "2".into()
+        };
         cmd.args([
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-tune",
-            "zerolatency",
             "-crf",
             &options.quality.capture_crf().to_string(),
             "-pix_fmt",
             "yuv420p",
             "-threads",
-            "2",
+            &threads,
         ]);
     }
     cmd.get_args().map(OsString::from).collect()
@@ -269,6 +272,7 @@ mod tests {
         Options {
             encoder: Encoder::Cpu,
             cpu_only: false,
+            threads: 16,
             monitor: None,
             duplicate: false,
             fps: 30,
@@ -377,6 +381,15 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn cpu_file_encoder_uses_available_threads_on_windows_only() {
+        let o = options(Resolution::P1080);
+        let a = args_of(&o);
+        assert!(has(&a, ["-threads", "16"]));
+        assert!(!a.iter().any(|s| s == "zerolatency"));
+        let linux = args(&command(&Input::X11(":0".into()), &o));
+        assert!(has(&linux, ["-tune", "zerolatency"]) && has(&linux, ["-threads", "2"]));
     }
     #[test]
     fn settings_reach_the_encoder() {
