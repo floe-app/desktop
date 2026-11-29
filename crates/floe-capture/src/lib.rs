@@ -43,12 +43,30 @@ impl Take {
         }
     }
 }
+/// Output frames per media second, not the rate of unique desktop updates.
+#[derive(Clone, Debug)]
+pub struct CaptureRate {
+    pub fps: Option<f64>,
+    pub target: u32,
+}
+impl CaptureRate {
+    fn new(frames: Option<u64>, media: f64, target: u32) -> Self {
+        let fps = frames.filter(|_| media.is_finite() && media > 0.0)
+            .map(|n| n as f64 / media);
+        Self { fps, target }
+    }
+
+    pub fn below_target(&self) -> bool {
+        self.fps.is_some_and(|fps| fps < f64::from(self.target) * 0.95)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum State {
     Starting,
     Recording(Instant),
     Finalizing,
-    Saved(PathBuf),
+    Saved(PathBuf, CaptureRate),
     Error(String),
 }
 impl State {
@@ -211,7 +229,7 @@ impl Recording {
                     shared.lock().unwrap().on_first_frame(origin)
                 });
                 *shared.lock().unwrap() = match result {
-                    Ok(dir) => State::Saved(dir),
+                    Ok((dir, rate)) => State::Saved(dir, rate),
                     Err(e) => State::Error(e.to_string()),
                 };
             })?;
@@ -248,7 +266,7 @@ fn record(
     events: mpsc::Receiver<CaptureEvent>,
     reports: mpsc::Sender<CaptureEvent>,
     on_first_frame: impl Fn(Instant),
-) -> io::Result<PathBuf> {
+) -> io::Result<(PathBuf, CaptureRate)> {
     let input = capture_command::Input::current()?;
     // Look for the microphone before reserving a take, so a missing device leaves no folder.
     if microphone {
@@ -392,7 +410,7 @@ fn record(
             take.pointer.samples.len()
         );
     }
-    Ok(dir)
+    Ok((dir, CaptureRate::new(totals.frames, probe.duration, options.fps)))
 }
 
 /// Crop the wall-clock samples to the actual media interval. Merely clamping
@@ -422,6 +440,17 @@ fn trim_pointer(pointer: &mut CursorTrack, offset: f64, duration: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn output_fps_uses_media_duration_and_strict_threshold() {
+        let rate = super::CaptureRate::new(Some(360), 13.033, 60);
+        assert!((rate.fps.unwrap() - 27.622).abs() < 0.001);
+        assert!(rate.below_target());
+        assert!(!super::CaptureRate::new(Some(570), 10.0, 60).below_target());
+        assert!(super::CaptureRate::new(Some(569), 10.0, 60).below_target());
+        assert_eq!(super::CaptureRate::new(None, 1.0, 60).fps, None);
+        assert_eq!(super::CaptureRate::new(Some(0), 0.0, 60).fps, None);
+    }
+
     use super::*;
     use floe_core::{MouseButton, Vec2};
 

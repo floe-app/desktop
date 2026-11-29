@@ -55,9 +55,17 @@ impl Studio {
                 }
                 Some(Phase::Recording)
             }
-            State::Saved(dir) => {
+            State::Saved(dir, rate) => {
                 self.take = Some(dir);
-                self.message = Notice::info("Take saved. Preview a frame or export an MP4.");
+                let message = rate.fps.map_or_else(
+                    || "Take saved. Measured FPS unavailable.".to_owned(),
+                    |fps| format!("Take saved. {fps:.2} fps (target {}).", rate.target),
+                );
+                self.message = if rate.below_target() {
+                    Notice::error(format!("{message} Below 95% of target."))
+                } else {
+                    Notice::info(message)
+                };
                 self.refresh_takes();
                 self.rec = None;
                 None
