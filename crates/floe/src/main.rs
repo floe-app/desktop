@@ -1,5 +1,26 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+#[cfg(windows)]
+mod window_icon;
+
+/// Desktop entry name (`packaging/linux/app.floe.desktop.desktop`). GPUI sends it as the
+/// Wayland `app_id` and as both X11 `WM_CLASS` strings, which `StartupWMClass` matches.
+const APP_ID: &str = "app.floe.desktop";
+
+/// X11 window managers read `_NET_WM_ICON` when no installed desktop entry matches,
+/// e.g. for the portable tar.gz. Wayland and the other platforms ignore it.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn x11_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    let png = include_bytes!("../../../packaging/icons/floe-128.png");
+    image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()
+        .map(|icon| std::sync::Arc::new(icon.into_rgba8()))
+}
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn x11_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    None
+}
+
 fn main() {
     // Lets packages and scripts check an install without opening a window.
     let mut args = std::env::args().skip(1);
@@ -15,20 +36,27 @@ fn main() {
         })
         .detach();
         let bounds = Bounds::centered(None, size(px(1050.), px(710.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(550.), px(430.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Floe | Capture studio".into()),
+        #[cfg_attr(not(windows), allow(unused_variables))]
+        let window = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(550.), px(430.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Floe | Capture studio".into()),
+                        ..Default::default()
+                    }),
+                    app_id: Some(APP_ID.into()),
+                    icon: x11_icon(),
                     ..Default::default()
-                }),
-                app_id: Some("app.floe.desktop".into()),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| floe_ui::Studio::new(window, cx)),
-        )
-        .expect("open the native Floe window");
+                },
+                |window, cx| cx.new(|cx| floe_ui::Studio::new(window, cx)),
+            )
+            .expect("open the native Floe window");
+        #[cfg(windows)]
+        window
+            .update(cx, |_, window, _| window_icon::apply(&*window))
+            .ok();
         cx.activate(true);
     });
 }
