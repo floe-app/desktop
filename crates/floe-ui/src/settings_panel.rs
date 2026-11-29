@@ -181,8 +181,8 @@ fn setting(name: &'static str, note: &'static str, control: impl IntoElement) ->
                 .min_w(px(0.))
                 .flex_1()
                 .gap(px(2.))
-                .child(text(name, 14., TEXT, FontWeight::MEDIUM))
-                .child(text(note, 12., QUIET, FontWeight::NORMAL)),
+                .child(text(name, 14., Tone::Text, FontWeight::MEDIUM))
+                .child(text(note, 12., Tone::TextTertiary, FontWeight::NORMAL)),
         )
         .child(div().w(px(170.)).flex_none().child(control))
 }
@@ -194,23 +194,23 @@ impl Render for SettingsPanel {
             .w_full()
             .gap(px(8.))
             .py(px(10.))
-            .child(text("Output folder", 14., TEXT, FontWeight::MEDIUM))
+            .child(text("Output folder", 14., Tone::Text, FontWeight::MEDIUM))
             .child(
-                mono(self.folder_label(), 12., MUTED)
+                mono(self.folder_label(), 12., Tone::TextSecondary)
                     .w_full()
                     .px(px(10.))
                     .py(px(7.))
-                    .rounded(px(RADIUS))
-                    .bg(rgb(WELL))
+                    .rounded(px(radius::CONTROL))
+                    .bg(Tone::App)
                     .border_1()
-                    .border_color(rgb(LINE))
+                    .border_color(Tone::BorderSubtle)
                     .truncate(),
             )
             .child(if env_library {
                 row().child(text(
                     "Set by the FLOE_LIBRARY environment variable.",
                     12.,
-                    QUIET,
+                    Tone::TextTertiary,
                     FontWeight::NORMAL,
                 ))
             } else {
@@ -234,7 +234,7 @@ impl Render for SettingsPanel {
             });
         col()
             .w_full()
-            .text_color(rgb(TEXT))
+            .text_color(Tone::Text)
             .child(setting(
                 "Resolution",
                 "Largest size for recordings and exports. Never upscaled.",
@@ -306,11 +306,11 @@ impl Render for SettingsPanel {
             .child(rule())
             .child(folder)
             .child(match &self.error {
-                Some(e) => text(e.clone(), 12., HOT, FontWeight::NORMAL),
+                Some(e) => text(e.clone(), 12., Tone::Danger, FontWeight::NORMAL),
                 None => text(
                     "Changes are saved at once and apply to the next recording or export.",
                     12.,
-                    QUIET,
+                    Tone::TextTertiary,
                     FontWeight::NORMAL,
                 ),
             })
