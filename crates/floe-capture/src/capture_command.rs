@@ -168,14 +168,14 @@ pub(super) fn command(input: &Input, options: &Options) -> Command {
                 _ => "Capture screen 0:none",
             }),
     };
-    // A second device needs its own queue so neither input blocks the other.
+    // FFmpeg reads every input on its own thread. The bundled FFmpeg 9.1 treats
+    // `-thread_queue_size` as output-only and refuses to open an input after it.
     match &options.microphone {
         Some(Microphone::DirectShow(name)) => {
-            cmd.args(["-thread_queue_size", "1024", "-f", "dshow", "-i"])
-                .arg(format!("audio={name}"));
+            cmd.args(["-f", "dshow", "-i"]).arg(format!("audio={name}"));
         }
         Some(Microphone::Alsa) => {
-            cmd.args(["-thread_queue_size", "1024", "-f", "alsa", "-i", "default"]);
+            cmd.args(["-f", "alsa", "-i", "default"]);
         }
         Some(Microphone::AvFoundation) | None => (),
     }
@@ -286,6 +286,10 @@ mod tests {
         o.microphone = Some(Microphone::Alsa);
         let linux = args(&command(&Input::X11(":0".into()), &o));
         assert!(has(&linux, ["-f", "alsa"]) && has(&linux, ["-i", "default"]));
+        // FFmpeg 9 rejects this input option outright.
+        for args in [&win, &linux] {
+            assert!(!args.contains(&"-thread_queue_size".to_owned()));
+        }
 
         o.microphone = Some(Microphone::AvFoundation);
         let mac = args(&command(&Input::AvFoundation, &o));
