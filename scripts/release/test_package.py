@@ -39,7 +39,7 @@ class PackageTest(unittest.TestCase):
             archive = out / f"{base}.zip"
             with zipfile.ZipFile(archive) as z:
                 names = ["floe.exe", "ffmpeg.exe", "ffprobe.exe", "README.txt", "THIRD-PARTY-NOTICES.txt",
-                         "LICENSE-FFmpeg.txt", "BUILD-FFmpeg.txt"]
+                         "LICENSE.txt", "LICENSE-FFmpeg.txt", "BUILD-FFmpeg.txt"]
                 self.assertCountEqual(z.namelist(), [f"{base}/{n}" for n in names])
                 self.assertEqual(z.read(f"{base}/ffmpeg.exe"), b"fixture ffmpeg.exe")
                 self.assertIn(b"\r\n", z.read(f"{base}/README.txt"))
@@ -62,7 +62,8 @@ class PackageTest(unittest.TestCase):
             for name, mode in [("bin/floe", 0o755), ("lib/floe/ffmpeg", 0o755), ("lib/floe/ffprobe", 0o755),
                                (f"share/applications/{package.APP_ID}.desktop", 0o644),
                                ("share/icons/hicolor/512x512/apps/floe.png", 0o644),
-                               ("share/doc/floe/LICENSE-FFmpeg.txt", 0o644), ("README.txt", 0o644)]:
+                               ("share/doc/floe/LICENSE-FFmpeg.txt", 0o644), ("share/doc/floe/LICENSE.txt", 0o644),
+                               ("README.txt", 0o644)]:
                 self.assertEqual(members[f"{base}/{name}"].mode, mode, name)
             self.assertTrue(all(m.mtime == 0 for m in members.values()))
             first = archive.read_bytes()

@@ -8,6 +8,7 @@ version = "0.3.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Floe contributors"]
+license = "MIT"
 repository = "https://github.com/floe-app/desktop"
 publish = false
 

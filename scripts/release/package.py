@@ -264,6 +264,7 @@ def windows(args: argparse.Namespace) -> list[Path]:
         "floe.exe": (args.exe, 0o755),
         "README.txt": (crlf(WINDOWS_README.format(version=args.version)), 0o644),
         "THIRD-PARTY-NOTICES.txt": (crlf(notice_text()), 0o644),
+        "LICENSE.txt": (crlf((ROOT / "LICENSE").read_text(encoding="utf-8")), 0o644),
     }
     for name, path in ffmpeg_files(args.ffmpeg, ".exe").items():
         tree[name] = (path, 0o755 if name.endswith(".exe") else 0o644)
@@ -297,6 +298,7 @@ def linux_tree(args: argparse.Namespace) -> Tree:
         f"share/applications/{APP_ID}.desktop": (PACKAGING / f"linux/{APP_ID}.desktop", 0o644),
         "share/icons/hicolor/scalable/apps/floe.svg": (PACKAGING / "icons/floe.svg", 0o644),
         "share/doc/floe/THIRD-PARTY-NOTICES.txt": (PACKAGING / "THIRD-PARTY-NOTICES.txt", 0o644),
+        "share/doc/floe/LICENSE.txt": (ROOT / "LICENSE", 0o644),
     }
     for size in (64, 128, 256, 512):
         tree[f"share/icons/hicolor/{size}x{size}/apps/floe.png"] = (PACKAGING / f"icons/floe-{size}.png", 0o644)
@@ -392,6 +394,7 @@ def macos(args: argparse.Namespace) -> list[Path]:
             "MacOS/floe": (args.exe, 0o755),
             "Resources/floe.icns": (PACKAGING / "icons/floe.icns", 0o644),
             "Resources/THIRD-PARTY-NOTICES.txt": (PACKAGING / "THIRD-PARTY-NOTICES.txt", 0o644),
+            "Resources/LICENSE.txt": (ROOT / "LICENSE", 0o644),
         }
         for name, path in ffmpeg_files(args.ffmpeg, "").items():
             tree[f"Resources/{name}" if name in NOTICES else f"MacOS/{name}"] = (path, 0o644 if name in NOTICES else 0o755)

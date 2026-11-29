@@ -2,7 +2,7 @@
 
 # Floe
 
-A screen recorder with a native Rust/GPUI studio for Linux, Windows and macOS. Record the desktop, choose how the pointer moves, and export a silent MP4. The source stays on disk. FFmpeg ships inside every package, so there is nothing else to install.
+A screen recorder with a native Rust/GPUI studio for Linux, Windows and macOS. Record the desktop, optionally with your microphone, choose how the pointer moves, and export an MP4. The source stays on disk. FFmpeg ships inside every package, so there is nothing else to install.
 
 ![Floe studio on a private X11 test desktop](docs/assets/studio.png)
 
@@ -42,19 +42,29 @@ sha256sum --check --ignore-missing SHA256SUMS
 2. Select a take. **P** shows a real still from it; **E** exports a new MP4.
 3. On Linux/X11 the pointer is part of the recorded video. On Windows, Floe records pointer position and left clicks separately, so you can change smoothing and click-to-zoom at export. The arrow in a Windows export is reconstructed, not a copy of every system cursor shape.
 
-## Recording quality and load
+## Settings
 
-Capture targets 30 fps. By default, larger desktops fit inside **1920 × 1080** before encoding. This reduces encoder work without cropping away monitors; on large displays it trades source detail for less load. To keep the native size, start Floe with `FLOE_CAPTURE_NATIVE=1`:
+**Settings** in the studio header holds everything there is to choose. Changes are saved at once and apply to the next recording or export.
+
+| Setting | Choices | Default |
+| --- | --- | --- |
+| Resolution | 720p, 1080p, 1440p, native size | 1080p |
+| Frame rate | 15, 24, 30, 60 fps | 30 fps |
+| Quality | Standard, High, Maximum | High |
+| Microphone | on, off | off |
+| Output folder | any folder | `Floe` in your videos folder |
+
+The resolution is a box the desktop is fitted into before encoding, so larger desktops cost less encoder work without cropping away monitors; nothing is upscaled. Higher quality keeps more detail and makes larger files. With the microphone on, Floe records the default input device (DirectShow on Windows, ALSA on Linux, AVFoundation on macOS) into the take and copies it into the export.
+
+Settings are stored as `settings.json` in `floe` under your config folder (`FLOE_CONFIG_DIR` overrides it). `FLOE_CAPTURE_NATIVE=1` still forces the native desktop size, and `FLOE_LIBRARY` still overrides the output folder:
 
 ```bash
 FLOE_CAPTURE_NATIVE=1 floe
 ```
 
-On Windows, set `$env:FLOE_CAPTURE_NATIVE = '1'` in PowerShell and start `floe.exe` from the same window. The MP4 export size limit does not depend on this setting.
-
 ## Recordings and diagnostics
 
-The library defaults to `Floe` in your videos folder (fallback `~/Videos/Floe`). Set `FLOE_LIBRARY` before launch to use another folder. A take appears in the library only after `take.json` has been written. Source video and pointer tracks stay local. Exports are silent H.264 at 30 fps and fit within 1280 × 720. Each recording gets a new folder, and exports never overwrite source media.
+The library is the output folder from Settings, by default `Floe` in your videos folder (fallback `~/Videos/Floe`). Set `FLOE_LIBRARY` before launch to override it. A take appears in the library only after `take.json` has been written. Source video and pointer tracks stay local. Exports are H.264 MP4 files at the frame rate of the take, fitted inside the chosen resolution, with AAC audio when the take has a microphone track. Each recording gets a new folder, and exports never overwrite source media.
 
 ```
 Take-…/
@@ -89,3 +99,7 @@ Release packages are built and tested by the [Package workflow](.github/workflow
 **Platform notes.** Linux capture uses X11; **Wayland** sessions and **WSLg** work for the studio and engine tests, not for capture. The **macOS** AVFoundation backend is experimental: permissions, display selection and Retina capture still need more real-device testing. There is no microphone, system audio, global shortcut, timeline editor or window picker in this release.
 
 [What's changed in 0.3.0](docs/releases/0.3.0.md) · [Design](docs/DESIGN.md) · [Release and packaging](docs/RELEASE.md) · [Roadmap](docs/ROADMAP.md)
+
+## License
+
+Floe is licensed under the [MIT License](LICENSE). The packages also include FFmpeg and x264 as separate programs under the GNU GPL version 3 or later; see [THIRD-PARTY-NOTICES.txt](packaging/THIRD-PARTY-NOTICES.txt).

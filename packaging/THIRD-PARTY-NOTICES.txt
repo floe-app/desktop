@@ -1,6 +1,8 @@
 Floe third-party software notice
 ================================
 
+Floe itself is licensed under the MIT License; see LICENSE.txt.
+
 Floe includes the ffmpeg and ffprobe programs from the FFmpeg project
 (https://ffmpeg.org), built with the x264 H.264 encoder
 (https://www.videolan.org/developers/x264.html). Floe starts them as separate
