@@ -258,7 +258,7 @@ impl Recording {
                 .ok_or_else(|| {
                     err("Selected monitor not connected. Choose an available monitor in Settings.")
                 })?;
-            options.duplicate = !settings.force_gdi && monitor.duplication.is_some();
+            options.use_ddagrab = !settings.force_gdi && monitor.duplication.is_some();
             options.monitor = Some(monitor);
         }
         let microphone = settings.microphone;
@@ -341,7 +341,7 @@ fn record(
     if matches!(input, capture_command::Input::Gdi) {
         let info = capabilities::discover(options.cpu_only);
         options.encoder = info.encoder;
-        options.duplicate &= info.ddagrab;
+        options.use_ddagrab &= info.ddagrab;
         let mut f = fs::File::create(&log)?;
         writeln!(
             f,
@@ -352,6 +352,15 @@ fn record(
         )?;
     }
     for attempt in 0..=1 {
+        if events
+            .try_iter()
+            .any(|e| matches!(e, CaptureEvent::Stop(_)))
+        {
+            return Err(err(format!(
+                "Recording cancelled before starting FFmpeg. Files: {}",
+                dir.display()
+            )));
+        }
         match record_attempt(
             &dir,
             &log,
@@ -372,7 +381,7 @@ fn record(
                 }
                 let failed = dir.join("source.mkv");
                 retain_first_attempt(&failed)?;
-                options.duplicate = false;
+                options.use_ddagrab = false;
                 options.encoder = capabilities::Encoder::Cpu;
             }
         }
@@ -412,7 +421,7 @@ fn record_attempt(
 
     let mut stderr = fs::OpenOptions::new().create(true).append(true).open(log)?;
     let encoder = options.encoder.name();
-    let method = if options.duplicate {
+    let method = if options.use_ddagrab {
         "ddagrab"
     } else {
         match input {
@@ -490,7 +499,7 @@ fn record_attempt(
             if !status.success()
                 && stopping.is_none()
                 && attempt == 0
-                && (options.duplicate || options.encoder != capabilities::Encoder::Cpu)
+                && (options.use_ddagrab || options.encoder != capabilities::Encoder::Cpu)
                 && start.elapsed() <= Duration::from_secs(5)
             {
                 let _ = progress.join();
@@ -667,7 +676,7 @@ mod tests {
         let root = fresh_dir(&std::env::temp_dir()).unwrap();
         let log = root.join("capture.log");
         let mut o = capture_command::Options::from_settings(&Settings::default(), false);
-        o.duplicate = true;
+        o.use_ddagrab = true;
         let input = capture_command::Input::Gdi;
         let scene = Scene::default();
         let run = |attempt: u8, stop: bool| {

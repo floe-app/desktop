@@ -85,7 +85,7 @@ pub(super) struct Options {
     pub cpu_only: bool,
     pub threads: usize,
     pub monitor: Option<crate::Monitor>,
-    pub duplicate: bool,
+    pub use_ddagrab: bool,
     pub fps: u32,
     pub resolution: Resolution,
     pub quality: Quality,
@@ -100,7 +100,7 @@ impl Options {
             cpu_only: settings.cpu_encoder,
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             monitor: None,
-            duplicate: false,
+            use_ddagrab: false,
             fps: settings.fps,
             resolution: if native {
                 Resolution::Native
@@ -142,7 +142,7 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
         .monitor
         .as_ref()
         .and_then(|m| m.duplication)
-        .filter(|_| options.duplicate && matches!(input, Input::Gdi));
+        .filter(|_| options.use_ddagrab && matches!(input, Input::Gdi));
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -274,7 +274,7 @@ mod tests {
             cpu_only: false,
             threads: 16,
             monitor: None,
-            duplicate: false,
+            use_ddagrab: false,
             fps: 30,
             resolution,
             quality: Quality::High,
@@ -321,7 +321,7 @@ mod tests {
                 for duplicate in [false, true] {
                     let mut o = options(Resolution::P1080);
                     o.monitor = Some(side_monitor());
-                    o.duplicate = duplicate;
+                    o.use_ddagrab = duplicate;
                     o.fps = fps;
                     o.microphone = mic.then(|| Microphone::DirectShow("Desk mic".into()));
                     let a = args_of(&o);
@@ -353,7 +353,7 @@ mod tests {
                         for duplicate in [false, true] {
                             let mut o = options(Resolution::P1080);
                             o.monitor = Some(side_monitor());
-                            o.duplicate = duplicate;
+                            o.use_ddagrab = duplicate;
                             o.encoder = encoder;
                             o.fps = fps;
                             o.quality = quality;

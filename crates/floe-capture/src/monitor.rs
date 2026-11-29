@@ -14,6 +14,7 @@ pub fn monitors() -> Vec<Monitor> {
         Dxgi::{Common::DXGI_MODE_ROTATION_IDENTITY, CreateDXGIFactory1, IDXGIFactory1},
         Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW},
     };
+    let _dpi = crate::windows_pointer::PhysicalCoordinates::enter();
     let mut list = Vec::new();
     // SAFETY: COM wrappers own interface lifetimes. Only attached DXGI output descriptors
     // are used; enumeration indices are not Win32 display numbers.
