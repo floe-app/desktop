@@ -54,7 +54,7 @@ fn alpha_take_opens_and_exports_without_rewriting_the_original() {
         "clean framing has no visible matte"
     );
     assert!(
-        new_frame.rgba.chunks_exact(4).any(|v| v[0] < 40),
+        new_frame.rgba.as_chunks::<4>().0.iter().any(|v| v[0] < 40),
         "the captured pointer is still rendered"
     );
     let output = export(&dir.0, Some(clean)).unwrap();

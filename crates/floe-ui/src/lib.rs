@@ -210,6 +210,7 @@ impl Studio {
                     "Start recording"
                 },
             )
+            .aria_keyshortcuts("R")
             .flex()
             .items_center()
             .justify_center()
@@ -375,8 +376,8 @@ impl Render for Studio {
             .bg(rgb(SHELL))
             .text_color(rgb(TEXT))
             .font_family(self.font)
-            // Navigation only. Enter/Space activation belongs to each focused GPUI control.
-            .on_key_down(cx.listener(|_, e: &KeyDownEvent, w, cx| {
+            // Local transport keys; held keys must never start/stop multiple takes.
+            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;
                 if k.key == "tab"
                     && !k.modifiers.control
@@ -389,8 +390,19 @@ impl Render for Studio {
                     } else {
                         w.focus_next(cx)
                     }
-                    cx.stop_propagation()
+                    cx.stop_propagation();
+                    return;
                 }
+                if e.is_held || k.modifiers.modified() {
+                    return;
+                }
+                match k.key.as_str() {
+                    "r" if s.supported => s.toggle(w, cx),
+                    "p" => s.request_review(w, cx),
+                    "e" => s.render_take(cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
             }))
             .child(self.header(l, cx))
             .child(div().flex_1().min_h(px(0.)).w_full().child(desk))

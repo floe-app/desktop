@@ -39,8 +39,8 @@ done
 # Retired commands must not capture or create files. Tab and Return activate the
 # actual Record button. A distinctive private root color identifies the REAL desktop
 # in the source, MP4 corners and decoded frame. It is not part of the application.
-xdotool key r Right Left p e; sleep .3
-[[ ! -e $FLOE_LIBRARY ]] || { echo 'Unexpected take from a retired shortcut' >&2; exit 1; }
+xdotool key Right Left p e; sleep .3
+[[ ! -e $FLOE_LIBRARY ]] || { echo 'Unexpected take without a record command' >&2; exit 1; }
 display -window root -size 1280x800 'xc:#479b76' || : # ImageMagick 7 can exit 1 after setting the root pixmap.
 xdotool windowsize --sync "$id" 550 430 windowmove --sync "$id" 365 185
 sleep .3; shot "$out/narrow.png"

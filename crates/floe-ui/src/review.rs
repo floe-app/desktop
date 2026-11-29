@@ -30,11 +30,12 @@ impl Studio {
                     "Preview frame"
                 },
             )
+            .aria_keyshortcuts("P")
             .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx))),
         )
         .into_any_element()
     }
-    fn request_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn request_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }

@@ -115,6 +115,7 @@ impl Studio {
         let export_cmd = if self.take.is_some() && !self.busy() {
             self.desk_control(
                 button("export", "Export MP4")
+                    .aria_keyshortcuts("E")
                     .w_full()
                     .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
             )
