@@ -183,17 +183,6 @@ pub fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
         image::RgbaImage::from_raw(w, h, pixels).expect("complete image"),
     )]))
 }
-pub fn mark() -> Arc<RenderImage> {
-    let image = image::load_from_memory_with_format(
-        include_bytes!("../assets/floe-mark.png"),
-        image::ImageFormat::Png,
-    )
-    .expect("bundled Floe mark")
-    .thumbnail(96, 96)
-    .into_rgba8();
-    let (w, h) = image.dimensions();
-    from_rgba(image.into_raw(), w, h)
-}
 #[derive(Clone, Copy)]
 pub enum Icon {
     Monitor,

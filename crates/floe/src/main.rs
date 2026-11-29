@@ -44,7 +44,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(550.), px(430.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Floe | Capture studio".into()),
+                    title: Some("Floe".into()),
                     ..Default::default()
                 }),
                 app_id: Some(APP_ID.into()),
