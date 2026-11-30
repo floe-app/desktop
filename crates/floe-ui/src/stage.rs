@@ -1,23 +1,6 @@
 //! The monitor contains either one decoded frame or a plainly labelled empty state.
 use super::*;
 
-fn registration_marks() -> Div {
-    let mut marks = div().absolute().inset_0();
-    for (top, left) in [(true, true), (true, false), (false, true), (false, false)] {
-        let tick = div().absolute().size(px(11.)).border_color(rgb(LINE));
-        let tick = if top {
-            tick.top(px(14.)).border_t_1()
-        } else {
-            tick.bottom(px(14.)).border_b_1()
-        };
-        marks = marks.child(if left {
-            tick.left(px(14.)).border_l_1()
-        } else {
-            tick.right(px(14.)).border_r_1()
-        });
-    }
-    marks
-}
 impl Studio {
     pub(super) fn monitor(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
         let mut well = col()
@@ -26,7 +9,7 @@ impl Studio {
             .h(px(l.stage_h))
             .items_center()
             .justify_center()
-            .bg(rgb(WELL))
+            .bg(Tone::App)
             .overflow_hidden();
         let datum = if let Some(frame) = &self.review {
             well = well.child(
@@ -54,7 +37,7 @@ impl Studio {
                     "Record a take to see your desktop here.",
                 )
             };
-            well = well.child(registration_marks()).child(
+            well = well.child(
                 col()
                     .items_center()
                     .gap(px(12.))
@@ -62,25 +45,29 @@ impl Studio {
                         row()
                             .size(px(44.))
                             .justify_center()
-                            .rounded(px(RADIUS_LG))
+                            .rounded(px(radius::PANEL))
                             .border_1()
-                            .border_color(rgb(LINE))
-                            .bg(rgb(PANEL))
-                            .child(icon(Icon::Frame, 23., MUTED)),
+                            .border_color(Tone::BorderSubtle)
+                            .bg(Tone::Elevated)
+                            .child(icon(IconName::Scan, 23., Tone::TextSecondary)),
                     )
                     .child(
                         col()
                             .items_center()
                             .gap(px(4.))
-                            .child(text(head, 18., TEXT, FontWeight::MEDIUM))
-                            .child(body(note)),
+                            .child(text(head, 18., Tone::Text, FontWeight::MEDIUM))
+                            .child(label(note)),
                     ),
             );
             "Still preview".into()
         };
         col()
             .gap(px(13.))
-            .child(row().justify_between().child(title("Take monitor")))
+            .child(
+                row()
+                    .justify_between()
+                    .child(heading("Take monitor", font::XL)),
+            )
             .child(
                 panel().child(well).child(rule()).child(
                     row()
@@ -90,23 +77,18 @@ impl Studio {
                         .child(
                             row()
                                 .gap(px(8.))
-                                .child(icon(Icon::Frame, 14., QUIET))
-                                .child(mono(datum, 11., MUTED)),
+                                .child(icon(IconName::Scan, 14., Tone::TextTertiary))
+                                .child(mono(datum, 11., Tone::TextSecondary)),
                         )
                         .child(self.review_button(cx)),
                 ),
             )
     }
     pub(super) fn library_view(&self, cx: &Context<Self>) -> Div {
-        let heading = row()
-            .gap(px(8.))
-            .child(text("Take library", 19., TEXT, FontWeight::SEMIBOLD))
-            .child(
-                mono(self.takes.len().to_string(), 11., MUTED)
-                    .px(px(6.))
-                    .rounded(px(4.))
-                    .bg(rgb(RAISED)),
-            );
+        let heading =
+            row()
+                .gap(px(8.))
+                .child(text("Take library", 19., Tone::Text, FontWeight::SEMIBOLD));
         let section = col().gap(px(11.)).child(heading);
         if self.takes.is_empty() {
             return section.child(
@@ -116,12 +98,12 @@ impl Studio {
                     .gap(px(10.))
                     .border_t_1()
                     .border_b_1()
-                    .border_color(rgb(LINE))
-                    .child(icon(Icon::Folder, 19., QUIET))
-                    .child(body("No saved takes yet.")),
+                    .border_color(Tone::BorderSubtle)
+                    .child(icon(IconName::Folder, 19., Tone::TextTertiary))
+                    .child(label("No saved takes yet.")),
             );
         }
-        let mut list = col().w_full().border_t_1().border_color(rgb(LINE));
+        let mut list = col().w_full().border_t_1().border_color(Tone::BorderSubtle);
         for (i, path) in self.takes.iter().enumerate() {
             let selected = self.take.as_ref() == Some(path);
             let line = row()
@@ -131,25 +113,28 @@ impl Studio {
                 .px(px(10.))
                 .border_1()
                 .border_color(transparent_black())
-                .bg(rgb(if selected { TINT } else { SHELL }))
+                .bg(if selected {
+                    Tone::AccentSubtle
+                } else {
+                    Tone::Surface
+                })
                 .child(icon(
-                    Icon::Folder,
+                    IconName::Folder,
                     16.,
-                    if selected { ACCENT } else { QUIET },
+                    if selected {
+                        Tone::Accent
+                    } else {
+                        Tone::TextTertiary
+                    },
                 ))
                 .child(
-                    mono(name(path), 12., TEXT)
+                    mono(name(path), 12., Tone::Text)
                         .min_w(px(0.))
                         .flex_1()
                         .truncate(),
                 )
                 .when(selected, |e| {
-                    e.child(icon(Icon::Check, 14., ACCENT)).child(text(
-                        "Selected",
-                        11.,
-                        ACCENT,
-                        FontWeight::MEDIUM,
-                    ))
+                    e.child(icon(IconName::Check, 14., Tone::Accent))
                 });
             if self.busy() {
                 list = list.child(line)
@@ -164,8 +149,8 @@ impl Studio {
                             .focusable()
                             .tab_stop(true)
                             .cursor_pointer()
-                            .hover(|s| s.border_color(rgb(QUIET)))
-                            .focus_visible(|s| s.border_color(rgb(TEXT)))
+                            .hover(|s| s.border_color(Tone::TextTertiary))
+                            .focus_visible(|s| s.border_color(Tone::Text))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 if !s.busy() && s.take.as_ref() != Some(&p) {
                                     s.clear_review(w, cx);
