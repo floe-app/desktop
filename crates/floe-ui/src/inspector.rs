@@ -3,18 +3,17 @@ use super::*;
 use gpui::component::switch::Switch;
 
 fn property(key: &'static str, value: impl Into<SharedString>) -> Div {
-    row().justify_between().gap_2().child(body(key)).child(text(
-        value,
-        13.,
-        TEXT,
-        FontWeight::MEDIUM,
-    ))
+    row()
+        .justify_between()
+        .gap_2()
+        .child(label(key))
+        .child(text(value, 13., Tone::Text, FontWeight::MEDIUM))
 }
-fn section_tag(icon_id: Icon, caption: &'static str) -> Div {
+fn section_tag(icon_id: IconName, caption: &'static str) -> Div {
     row()
         .gap(px(8.))
-        .child(icon(icon_id, 16., ACCENT))
-        .child(mono(caption, 11., ACCENT))
+        .child(icon(icon_id, 16., Tone::TextTertiary))
+        .child(text(caption, 12., Tone::TextSecondary, FontWeight::MEDIUM))
 }
 fn size_label(r: floe_capture::Resolution) -> String {
     match r.bounds() {
@@ -51,7 +50,7 @@ impl Studio {
         let src = col()
             .gap(px(14.))
             .p(px(16.))
-            .child(section_tag(Icon::Monitor, "SOURCE"))
+            .child(section_tag(IconName::Monitor, "Source"))
             .child(text(
                 if self.supported {
                     floe_capture::source_label()
@@ -59,7 +58,7 @@ impl Studio {
                     "Unavailable"
                 },
                 18.,
-                TEXT,
+                Tone::Text,
                 FontWeight::MEDIUM,
             ));
         let src = if self.supported {
@@ -86,12 +85,12 @@ impl Studio {
                 )
             })
         } else {
-            src.child(body("You can still review and export saved takes."))
+            src.child(label("You can still review and export saved takes."))
         };
         let delivery = col()
             .p(px(16.))
             .gap(px(14.))
-            .child(section_tag(Icon::Export, "OUTPUT"))
+            .child(section_tag(IconName::Download, "Output"))
             .child(
                 col()
                     .gap(px(8.))
@@ -108,19 +107,19 @@ impl Studio {
                     } else {
                         "Export MP4"
                     })
-                    .tooltip("Export MP4 (E)")
+                    .tooltip("E")
                     .loading(self.exporting)
                     .disabled(self.take.is_none() || self.busy())
                     .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
             )
-            .child(body(if self.take.is_some() {
+            .child(label(if self.take.is_some() {
                 "Exports a new file. The source stays unchanged."
             } else {
                 "Record or select a take to export."
             }));
         col()
             .gap(px(13.))
-            .child(row().child(title("Session")))
+            .child(row().child(heading("Session", font::XL)))
             .child(panel().child(src).child(rule()).child(delivery))
     }
 }

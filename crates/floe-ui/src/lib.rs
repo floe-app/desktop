@@ -53,13 +53,16 @@ enum Phase {
 struct Elapsed(u64);
 impl Render for Elapsed {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        mono(format!("{:02}:{:02}", self.0 / 60, self.0 % 60), 13., HOT)
+        mono(
+            format!("{:02}:{:02}", self.0 / 60, self.0 % 60),
+            font::MD,
+            Tone::Record,
+        )
     }
 }
 pub struct Studio {
     focus: FocusHandle,
     font: &'static str,
-    mark: Arc<RenderImage>,
     supported: bool,
     settings: Settings,
     zoom: bool,
@@ -158,7 +161,6 @@ impl Studio {
         let mut studio = Self {
             focus,
             font,
-            mark: mark(),
             supported: floe_capture::supported(),
             settings: Settings::load(),
             zoom: true,
@@ -239,14 +241,11 @@ impl Studio {
     }
     fn header(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
         let recording = self.phase.is_some();
-        let (state, cmd, enabled) = match self.phase {
-            Some(Phase::Starting) => ("Starting", "Cancel", true),
-            Some(Phase::Recording) => ("Recording", "Stop", true),
-            Some(Phase::Saving) => ("Finishing", "Saving…", false),
-            None if self.exporting => ("Exporting", "Record", false),
-            None if self.reading => ("Reading frame", "Record", false),
-            None if !self.supported => ("Review only", "Record", false),
-            None => ("Ready", "Record", true),
+        let (cmd, enabled) = match self.phase {
+            Some(Phase::Starting) => ("Cancel", true),
+            Some(Phase::Recording) => ("Stop", true),
+            Some(Phase::Saving) => ("Saving…", false),
+            None => ("Record", self.supported && !self.exporting && !self.reading),
         };
         let label = if recording {
             if self.phase == Some(Phase::Starting) {
@@ -260,53 +259,38 @@ impl Studio {
         let record = Button::new("record")
             .label(cmd)
             .accessibility_label(label)
-            .tooltip(format!("{label} (R)"))
+            .tooltip("R")
             .map(|b| if recording { b.danger() } else { b.primary() })
+            .loading(self.phase == Some(Phase::Saving))
             .disabled(!enabled)
             .w(px(108.))
             .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
         let settings = Button::new("settings")
             .outline()
             .label("Settings")
-            .tooltip("Resolution, frame rate, quality, microphone and output folder")
             .disabled(self.busy())
             .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx)));
+        // The only state worth a label is a live recording: a red mark and the elapsed time.
         row()
             .w_full()
-            .h(px(64.))
+            .h(px(56.))
             .flex_none()
             .px(px(l.pad))
-            .justify_between()
-            .bg(rgb(SHELL))
+            .justify_end()
+            .gap(px(if l.compact { 10. } else { 16. }))
+            .bg(Tone::Surface)
             .border_b_1()
-            .border_color(rgb(LINE))
-            .child(
-                row()
-                    .gap(px(10.))
-                    .child(img(self.mark.clone()).size(px(32.)))
-                    .child(text("Floe", 24., TEXT, FontWeight::SEMIBOLD))
-                    .when(!l.compact, |e| {
-                        e.child(div().mx(px(5.)).w(px(1.)).h(px(18.)).bg(rgb(LINE)))
-                            .child(text("Capture studio", 14., MUTED, FontWeight::MEDIUM))
-                    }),
-            )
-            .child(
-                row()
-                    .gap(px(if l.compact { 10. } else { 18. }))
-                    .child(
-                        row()
-                            .gap(px(7.))
-                            .child(dot(if recording { HOT } else { QUIET }, 6.))
-                            .when(self.phase != Some(Phase::Recording) || !l.compact, |el| {
-                                el.child(text(state, 12., MUTED, FontWeight::MEDIUM))
-                            })
-                            .when(self.phase == Some(Phase::Recording), |el| {
-                                el.child(self.elapsed.clone())
-                            }),
-                    )
-                    .child(settings)
-                    .child(record),
-            )
+            .border_color(Tone::BorderSubtle)
+            .when(self.phase == Some(Phase::Recording), |el| {
+                el.child(
+                    row()
+                        .gap(px(8.))
+                        .child(dot(Tone::Record, 8.))
+                        .child(self.elapsed.clone()),
+                )
+            })
+            .child(settings)
+            .child(record)
     }
     fn workspace(&self, l: layout::Layout, cx: &Context<Self>) -> Stateful<Div> {
         let main = col()
@@ -345,7 +329,7 @@ impl Studio {
         } else if !self.supported {
             "Capture unavailable in this session. Saved takes can still be reviewed."
         } else {
-            "Takes stay on this device."
+            ""
         };
         row()
             .w_full()
@@ -354,19 +338,27 @@ impl Studio {
             .flex_none()
             .px(px(l.pad))
             .gap(px(10.))
-            .bg(rgb(SHELL))
+            .bg(Tone::Surface)
             .border_t_1()
-            .border_color(rgb(LINE))
+            .border_color(Tone::BorderSubtle)
             .child(icon(
-                Icon::Folder,
+                IconName::Folder,
                 15.,
-                if self.message.error { HOT } else { QUIET },
+                if self.message.error {
+                    Tone::Danger
+                } else {
+                    Tone::TextTertiary
+                },
             ))
             .child(
                 text(
                     msg.to_string(),
                     12.,
-                    if self.message.error { HOT } else { MUTED },
+                    if self.message.error {
+                        Tone::Danger
+                    } else {
+                        Tone::TextSecondary
+                    },
                     FontWeight::NORMAL,
                 )
                 .min_w(px(0.))
@@ -402,12 +394,12 @@ impl Render for Studio {
         col()
             .id("studio")
             .role(Role::Application)
-            .aria_label("Floe capture studio")
+            .aria_label("Floe")
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
-            .bg(rgb(SHELL))
-            .text_color(rgb(TEXT))
+            .bg(Tone::Surface)
+            .text_color(Tone::Text)
             .font_family(self.font)
             // Local transport keys; held keys must never start/stop multiple takes.
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
