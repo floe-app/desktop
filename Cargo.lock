@@ -1582,15 +1582,6 @@ dependencies = [
 name = "floe-core"
 version = "0.4.1"
 dependencies = [
- "floe-dither",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "floe-dither"
-version = "0.4.1"
-dependencies = [
  "serde",
  "serde_json",
 ]

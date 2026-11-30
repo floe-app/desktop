@@ -6,7 +6,7 @@ mod monitor;
 pub use monitor::{Monitor, monitors};
 mod export;
 pub mod settings;
-pub use export::{PreviewFrame, backdrop, export, preview, source_size};
+pub use export::{PreviewFrame, export, preview, source_size};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 #[cfg(any(windows, test))]
 mod windows_pointer;
@@ -129,17 +129,6 @@ impl State {
     }
 }
 
-pub fn source_label() -> &'static str {
-    if cfg!(windows) {
-        "Windows desktop"
-    } else if cfg!(target_os = "macos") {
-        "Mac display 1 (experimental)"
-    } else if cfg!(target_os = "linux") {
-        "X11 desktop"
-    } else {
-        "Preview only"
-    }
-}
 pub fn supported() -> bool {
     cfg!(windows)
         || cfg!(target_os = "macos")

@@ -15,7 +15,6 @@ publish = false
 [workspace.dependencies]
 # --- internal crates ---------------------------------------------------------
 floe-core = { path = "crates/floe-core" }
-floe-dither = { path = "crates/floe-dither" }
 floe-capture = { path = "crates/floe-capture" }
 floe-ui = { path = "crates/floe-ui" }
 
@@ -42,8 +41,7 @@ todo = "deny"
 too_many_arguments = "allow"
 type_complexity = "allow"
 
-# Optimise dependencies even in debug builds: GPUI's text shaping, layout and
-# our dither rasteriser are painfully slow at opt-level 0.
+# GPUI's text shaping and layout are too slow at opt-level 0.
 [profile.dev.package."*"]
 opt-level = 2
 

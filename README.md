@@ -8,27 +8,27 @@ A screen recorder with a native Rust/GPUI studio for Linux, Windows and macOS. R
 
 ## Install
 
-Download a package from the [latest release](https://github.com/floe-app/desktop/releases/latest). `0.4.0` below stands for the version you downloaded.
+Download a package from the [latest release](https://github.com/floe-app/desktop/releases/latest). `0.4.1` below stands for the version you downloaded.
 
 **Linux (x86_64).** Recording needs an X11 session; on a Wayland desktop, pick an X11/Xorg session at login.
 
 ```bash
 # Debian, Ubuntu, Mint, Pop!_OS
-sudo apt install ./floe-0.4.0-linux-x86_64.deb
+sudo apt install ./floe-0.4.1-linux-x86_64.deb
 
 # Fedora, openSUSE, RHEL
-sudo dnf install ./floe-0.4.0-linux-x86_64.rpm
+sudo dnf install ./floe-0.4.1-linux-x86_64.rpm
 
 # Any distribution, no root needed
-chmod +x floe-0.4.0-linux-x86_64.AppImage
-./floe-0.4.0-linux-x86_64.AppImage
+chmod +x floe-0.4.1-linux-x86_64.AppImage
+./floe-0.4.1-linux-x86_64.AppImage
 ```
 
-The `.deb` and `.rpm` add Floe to the application menu and pull in the usual desktop libraries. A portable `floe-0.4.0-linux-x86_64.tar.gz` is also available: extract it and run `bin/floe`.
+The `.deb` and `.rpm` add Floe to the application menu and pull in the usual desktop libraries. A portable `floe-0.4.1-linux-x86_64.tar.gz` is also available: extract it and run `bin/floe`.
 
-**Windows 10/11 (x64).** Run `floe-0.4.0-windows-x86_64.msi` for a Start menu entry and a clean uninstall, or extract `floe-0.4.0-windows-x86_64.zip` anywhere and run `floe.exe`. The builds are not code-signed yet, so SmartScreen may warn: choose **More info**, then **Run anyway**.
+**Windows 10/11 (x64).** Run `floe-0.4.1-windows-x86_64.msi` for a Start menu entry and a clean uninstall, or extract `floe-0.4.1-windows-x86_64.zip` anywhere and run `floe.exe`. The builds are not code-signed yet, so SmartScreen may warn: choose **More info**, then **Run anyway**.
 
-**macOS 12+ (Apple silicon, experimental).** Open `floe-0.4.0-macos-arm64.dmg` and drag Floe to Applications. The app is not notarized: open it once, then allow it in **System Settings → Privacy & Security**, and grant **Screen Recording** when asked.
+**macOS 12+ (Apple silicon, experimental).** Open `floe-0.4.1-macos-arm64.dmg` and drag Floe to Applications. The app is not notarized: open it once, then allow it in **System Settings → Privacy & Security**, and grant **Screen Recording** when asked.
 
 Check a download against `SHA256SUMS` from the same release:
 
@@ -96,9 +96,9 @@ cargo run --locked -p floe
 
 Release packages are built and tested by the [Package workflow](.github/workflows/package.yml); see [Release and packaging](docs/RELEASE.md) for running it yourself. Windows source builds need the MSVC build tools and the Windows SDK (release builds use its shader compiler). macOS builds need Xcode with the Metal toolchain.
 
-**Platform notes.** Linux capture uses X11; **Wayland** sessions and **WSLg** work for the studio and engine tests, not for capture. The **macOS** AVFoundation backend is experimental: permissions, display selection and Retina capture still need more real-device testing. There is no microphone, system audio, global shortcut, timeline editor or window picker in this release.
+**Platform notes.** Linux capture uses X11; **Wayland** sessions and **WSLg** work for the studio and engine tests, not for capture. The **macOS** AVFoundation backend is experimental: permissions, display selection and Retina capture still need more real-device testing. There is no system audio capture, global shortcut, timeline editor or window picker yet.
 
-[What's changed in 0.4.0](docs/releases/0.4.0.md) · [Design](docs/DESIGN.md) · [Release and packaging](docs/RELEASE.md) · [Roadmap](docs/ROADMAP.md)
+[Releases](https://github.com/floe-app/desktop/releases) · [Design](docs/DESIGN.md) · [Release and packaging](docs/RELEASE.md) · [Roadmap](docs/ROADMAP.md)
 
 ## License
 

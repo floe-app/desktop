@@ -1,30 +1,52 @@
-//! Version-1 framing metadata. New takes are full bleed; the old scene
-//! definitions remain available for reading and reproducing earlier projects.
+//! Framing of a take. New takes are full bleed; padding, corners, shadows and
+//! backgrounds come only from version-1 takes, which still export as recorded.
 
-use floe_dither::{DitherSpec, Field, Matrix, Palette, Rgba8};
 use serde::{Deserialize, Serialize};
 
-use crate::{cursor::Smoothing, zoom::ZoomConfig};
+use crate::{
+    cursor::Smoothing,
+    dither::{DitherSpec, Field, Rgba8},
+    zoom::ZoomConfig,
+};
 
 /// What is drawn behind the recording.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Background {
-    /// A single flat colour.
-    Solid { color: Rgba8 },
-    /// A smooth two-colour gradient; `angle` in degrees, `0` = left→right.
-    Gradient { from: Rgba8, to: Rgba8, angle: f32 },
-    /// A dithered procedural texture.
+    Solid {
+        color: Rgba8,
+    },
+    /// `angle` in degrees, 0 = left to right.
+    Gradient {
+        from: Rgba8,
+        to: Rgba8,
+        angle: f32,
+    },
     Dither(DitherSpec),
 }
 
 impl Background {
-    /// A representative colour, used for small swatches and letterboxing.
-    pub fn base_color(&self) -> Rgba8 {
+    /// Opaque RGBA pixels, `width * height * 4` bytes. Static, so it can be drawn
+    /// once per export.
+    pub fn render(&self, width: u32, height: u32) -> Vec<u8> {
         match self {
-            Background::Solid { color } => *color,
-            Background::Gradient { from, .. } => *from,
-            Background::Dither(spec) => spec.palette.paper(),
+            Background::Dither(spec) => spec.render(width, height),
+            Background::Solid { color } => {
+                [color.r, color.g, color.b, 255].repeat((width * height) as usize)
+            }
+            Background::Gradient { from, to, angle } => {
+                let ramp = Field::Linear { angle: *angle };
+                let (w, h) = (width as f32, height as f32);
+                let mut out = Vec::with_capacity((width * height * 4) as usize);
+                for y in 0..height {
+                    for x in 0..width {
+                        let t = ramp.tone((x as f32 + 0.5) / w, (y as f32 + 0.5) / h, w / h);
+                        let c = from.mix(*to, t);
+                        out.extend([c.r, c.g, c.b, 255]);
+                    }
+                }
+                out
+            }
         }
     }
 }
@@ -35,7 +57,6 @@ impl Background {
 pub struct CursorStyle {
     /// Size multiplier; `1.0` matches the system cursor.
     pub size: f32,
-    /// Spring smoothing applied to the pointer path.
     pub smoothing: Smoothing,
     /// Draw an expanding ring on every click.
     pub click_ripple: bool,
@@ -51,18 +72,16 @@ impl Default for CursorStyle {
     }
 }
 
-/// The complete look of a shot.
+/// The complete look of a take.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
-    /// Id of the preset this scene started from, if any. Purely informative:
-    /// editing a scene does not change the preset.
+    /// Name of the version-1 preset the scene came from. Informational only.
     #[serde(default)]
     pub preset: Option<String>,
     pub background: Background,
-    /// Space around the recording as a fraction of the canvas' short side
-    /// (`0.0` = edge to edge, `0.25` = very airy).
+    /// Space around the recording as a fraction of the canvas' short side.
     pub padding: f32,
-    /// Corner radius of the recording as a fraction of its short side.
+    /// Corner radius as a fraction of the recording's short side.
     pub corner_radius: f32,
     /// Drop shadow strength, `0.0..=1.0`.
     pub shadow: f32,
@@ -93,245 +112,52 @@ impl Default for Scene {
     }
 }
 
-/// A named, ready-made scene.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScenePreset {
-    /// Stable identifier stored in project files.
-    pub id: &'static str,
-    pub name: &'static str,
-    /// One line that tells the user when to reach for this scene.
-    pub tagline: &'static str,
-    pub scene: Scene,
-}
-
-// Brand inks shared by the presets.
-const ABYSS: Rgba8 = Rgba8::rgb(0x070a0e);
-const DEEP: Rgba8 = Rgba8::rgb(0x0f1a24);
-const GLACIER: Rgba8 = Rgba8::rgb(0x5cc8e8);
-const ICE: Rgba8 = Rgba8::rgb(0xe6f2f7);
-const EMBER: Rgba8 = Rgba8::rgb(0xff6a3d);
-
-/// Historical presets. Keep identifiers and values stable for version-1 projects.
-pub fn presets() -> Vec<ScenePreset> {
-    let scene =
-        |id: &'static str, background: Background, padding: f32, radius: f32, shadow: f32| Scene {
-            preset: Some(id.to_owned()),
-            background,
-            padding,
-            corner_radius: radius,
-            shadow,
-            cursor: CursorStyle::default(),
-            zoom: ZoomConfig::default(),
-        };
-    let dither = |field: Field, matrix: Matrix, cell: u32, stops: &[Rgba8]| {
-        Background::Dither(
-            DitherSpec::new(field, Palette::new(stops.iter().copied()))
-                .matrix(matrix)
-                .cell(cell),
-        )
-    };
-
-    vec![
-        ScenePreset {
-            id: "blue-hour",
-            name: "Blue Hour",
-            tagline: "A quiet indigo gradient that keeps the focus on your recording.",
-            scene: scene(
-                "blue-hour",
-                Background::Gradient {
-                    from: Rgba8::rgb(0x181d38),
-                    to: Rgba8::rgb(0x516e93),
-                    angle: 32.0,
-                },
-                0.085,
-                0.02,
-                0.55,
-            ),
-        },
-        ScenePreset {
-            id: "pack-ice",
-            name: "Pack Ice",
-            tagline: "Drifting halftone floes for a graphic frame.",
-            scene: scene(
-                "pack-ice",
-                dither(
-                    Field::Floes {
-                        scale: 4.5,
-                        speed: 0.0,
-                        seed: 11,
-                    },
-                    Matrix::Bayer4,
-                    4,
-                    &[ABYSS, DEEP, GLACIER],
-                ),
-                0.09,
-                0.022,
-                0.7,
-            ),
-        },
-        ScenePreset {
-            id: "polar-night",
-            name: "Polar Night",
-            tagline: "Soft dithered fog for calm product demos.",
-            scene: scene(
-                "polar-night",
-                dither(
-                    Field::Drift {
-                        scale: 2.2,
-                        speed: 0.0,
-                        seed: 4,
-                    },
-                    Matrix::Bayer8,
-                    3,
-                    &[ABYSS, Rgba8::rgb(0x16304a), Rgba8::rgb(0x7fb6d9)],
-                ),
-                0.1,
-                0.022,
-                0.8,
-            ),
-        },
-        ScenePreset {
-            id: "meltwater",
-            name: "Meltwater",
-            tagline: "A clean gradient when texture would distract.",
-            scene: scene(
-                "meltwater",
-                Background::Gradient {
-                    from: Rgba8::rgb(0x0b3954),
-                    to: GLACIER,
-                    angle: 35.0,
-                },
-                0.08,
-                0.02,
-                0.6,
-            ),
-        },
-        ScenePreset {
-            id: "ember",
-            name: "Ember",
-            tagline: "Warm plasma for launch videos that need energy.",
-            scene: scene(
-                "ember",
-                dither(
-                    Field::Waves {
-                        frequency: 7.0,
-                        speed: 0.0,
-                    },
-                    Matrix::Bayer4,
-                    4,
-                    &[Rgba8::rgb(0x120806), Rgba8::rgb(0x7a2414), EMBER],
-                ),
-                0.09,
-                0.022,
-                0.75,
-            ),
-        },
-        ScenePreset {
-            id: "paper",
-            name: "Paper",
-            tagline: "Light and editorial. Great for docs and changelogs.",
-            scene: scene(
-                "paper",
-                dither(
-                    Field::Linear { angle: 60.0 },
-                    Matrix::Bayer8,
-                    3,
-                    &[Rgba8::rgb(0xf4f1ea), Rgba8::rgb(0xcfd8dc)],
-                ),
-                0.08,
-                0.018,
-                0.35,
-            ),
-        },
-        ScenePreset {
-            id: "signal",
-            name: "Signal",
-            tagline: "A single halo that pulls the eye to the centre.",
-            scene: scene(
-                "signal",
-                dither(
-                    Field::Radial {
-                        cx: 0.5,
-                        cy: 0.55,
-                        radius: 0.85,
-                        falloff: 1.4,
-                    },
-                    Matrix::Noise,
-                    3,
-                    &[ABYSS, Rgba8::rgb(0x1b4b66), ICE],
-                ),
-                0.11,
-                0.022,
-                0.8,
-            ),
-        },
-        ScenePreset {
-            id: "bare",
-            name: "Bare",
-            tagline: "No frame, no padding: just the recording.",
-            scene: scene(
-                "bare",
-                Background::Solid {
-                    color: Rgba8::rgb(0x000000),
-                },
-                0.0,
-                0.0,
-                0.0,
-            ),
-        },
-    ]
-}
-
-/// Looks a preset up by its id.
-pub fn preset(id: &str) -> Option<ScenePreset> {
-    presets().into_iter().find(|preset| preset.id == id)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn preset_ids_are_unique_and_self_describing() {
-        let presets = presets();
-        for (index, preset) in presets.iter().enumerate() {
-            assert_eq!(preset.scene.preset.as_deref(), Some(preset.id));
-            assert!(
-                presets[index + 1..]
-                    .iter()
-                    .all(|other| other.id != preset.id)
-            );
-            assert!(preset.scene.padding <= Scene::MAX_PADDING);
-            assert!(preset.scene.corner_radius <= Scene::MAX_CORNER_RADIUS);
-        }
-    }
+    /// The scene of a version-1 "Pack Ice" take, as written by the alpha.
+    const PACK_ICE: &str = r##"{
+        "preset": "pack-ice",
+        "background": {"type":"dither", "field":{"kind":"floes", "scale":4.5, "speed":0.0, "seed":11},
+            "mask":null, "matrix":"bayer4", "cell":4, "palette":["#070a0e", "#0f1a24", "#5cc8e8"],
+            "gain":1.0, "bias":0.0},
+        "padding":0.09, "corner_radius":0.022, "shadow":0.7,
+        "cursor":{"size":1.5,"smoothing":"smooth","click_ripple":true},
+        "zoom":{"enabled":true,"scale":2.0,"lead_in":0.45,"hold":1.6,"merge_gap":1.2}
+    }"##;
 
     #[test]
-    fn new_takes_are_full_bleed_without_retiring_pack_ice() {
-        let default = Scene::default();
-        assert!(default.preset.is_none());
-        assert!(matches!(default.background, Background::Solid { .. }));
+    fn new_takes_are_full_bleed() {
+        let scene = Scene::default();
+        assert!(scene.preset.is_none());
         assert_eq!(
-            (default.padding, default.corner_radius, default.shadow),
+            (scene.padding, scene.corner_radius, scene.shadow),
             (0., 0., 0.)
         );
-        assert!(matches!(
-            preset("pack-ice").unwrap().scene.background,
-            Background::Dither(_)
-        ));
+        assert_eq!(scene.background.render(2, 1), [0, 0, 0, 255, 0, 0, 0, 255]);
     }
 
     #[test]
-    fn scenes_round_trip_through_json() {
-        for preset in presets() {
-            let json = serde_json::to_string(&preset.scene).unwrap();
-            assert_eq!(
-                serde_json::from_str::<Scene>(&json).unwrap(),
-                preset.scene,
-                "{}",
-                preset.id
-            );
-        }
+    fn version_1_scenes_round_trip_and_render() {
+        let scene: Scene = serde_json::from_str(PACK_ICE).unwrap();
+        assert!(matches!(scene.background, Background::Dither(_)));
+        let json = serde_json::to_string(&scene).unwrap();
+        assert_eq!(serde_json::from_str::<Scene>(&json).unwrap(), scene);
+        let pixels = scene.background.render(64, 36);
+        assert_eq!(pixels.len(), 64 * 36 * 4);
+        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn gradients_run_from_one_colour_to_the_other() {
+        let gradient = Background::Gradient {
+            from: Rgba8::rgb(0x000000),
+            to: Rgba8::rgb(0xffffff),
+            angle: 0.0,
+        };
+        let pixels = gradient.render(100, 1);
+        assert!(pixels[0] < 5 && pixels[99 * 4] > 250);
     }
 
     #[test]

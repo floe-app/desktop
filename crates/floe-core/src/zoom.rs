@@ -131,31 +131,6 @@ pub fn auto_zoom_segments(
         .collect()
 }
 
-/// Replaces the automatic segments in `segments` with freshly generated
-/// ones, keeping every manual segment. Auto segments that would overlap a
-/// manual one are dropped: the user's edit wins.
-pub fn regenerate_auto_zoom(
-    segments: &mut Vec<ZoomSegment>,
-    track: &CursorTrack,
-    config: &ZoomConfig,
-    duration: f64,
-) {
-    segments.retain(|segment| segment.origin == ZoomOrigin::Manual);
-    let first_id = segments.iter().map(|segment| segment.id).max().unwrap_or(0) + 1;
-    let manual = segments.clone();
-    let overlaps_manual = |candidate: &ZoomSegment| {
-        manual
-            .iter()
-            .any(|m| candidate.start < m.end && m.start < candidate.end)
-    };
-    segments.extend(
-        auto_zoom_segments(track, config, duration, first_id)
-            .into_iter()
-            .filter(|candidate| !overlaps_manual(candidate)),
-    );
-    segments.sort_by(|a, b| a.start.total_cmp(&b.start));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,37 +185,5 @@ mod tests {
             ..ZoomConfig::default()
         };
         assert!(auto_zoom_segments(&track_with_clicks(&[1.0]), &config, 10.0, 1).is_empty());
-    }
-
-    #[test]
-    fn regenerating_keeps_manual_segments() {
-        let manual = ZoomSegment {
-            id: 7,
-            start: 4.5,
-            end: 6.0,
-            scale: 3.0,
-            focus: ZoomFocus::Fixed {
-                point: Vec2::new(0.2, 0.2),
-            },
-            origin: ZoomOrigin::Manual,
-        };
-        let stale_auto = ZoomSegment {
-            id: 8,
-            origin: ZoomOrigin::Auto,
-            start: 0.0,
-            end: 1.0,
-            ..manual
-        };
-        let mut segments = vec![manual, stale_auto];
-
-        // One click collides with the manual segment, one is far away.
-        let track = track_with_clicks(&[5.0, 12.0]);
-        regenerate_auto_zoom(&mut segments, &track, &ZoomConfig::default(), 20.0);
-
-        assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0], manual);
-        assert_eq!(segments[1].origin, ZoomOrigin::Auto);
-        assert!(segments[1].contains(12.0));
-        assert!(segments[1].id > manual.id);
     }
 }
