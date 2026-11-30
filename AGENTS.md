@@ -16,7 +16,7 @@ You are an engineer on **Floe** (`floe-app/desktop`), a native cross-platform sc
 | Crate | Responsibility | Key modules |
 | --- | --- | --- |
 | `crates/floe` | Entry point, window, icon, Windows resources and manifest | `src/main.rs`, `src/window_icon.rs`, `build.rs`, `assets/floe.rc`, `assets/floe.ico` |
-| `crates/floe-ui` | GPUI studio, design system, inspector, settings, async work | `src/lib.rs`, `src/design.rs`, `src/stage.rs`, `src/inspector.rs`, `src/settings_panel.rs`, `src/session.rs`, `src/review.rs`, `src/layout.rs`, `src/focus.rs` |
+| `crates/floe-ui` | GPUI studio, design system, take list, settings, async work | `src/lib.rs`, `src/design.rs`, `src/ui.rs`, `src/stage.rs`, `src/library.rs`, `src/settings_panel.rs`, `src/session.rs`, `src/review.rs`, `src/layout.rs`, `src/focus.rs` |
 | `crates/floe-capture` | Screen and microphone capture, displays, encoder probes, FFmpeg commands, MP4 export, settings, Windows cursor tracking and timing | `src/lib.rs`, `src/capture_command.rs`, `src/capture_progress.rs`, `src/capabilities.rs`, `src/monitor.rs`, `src/settings.rs`, `src/windows_pointer.rs`, `src/windows_timing.rs`, `src/export.rs`, `src/export/preview.rs`, `src/export/render.rs` |
 | `crates/floe-core` | UI-free engine: cursor smoothing, springs, auto-zoom intervals, camera, geometry, scenes | `src/cursor.rs`, `src/spring.rs`, `src/zoom.rs`, `src/camera.rs`, `src/geometry.rs`, `src/scene.rs` |
 | `crates/floe-dither` | Deterministic fields, threshold matrices, palettes and dither rasterisation | `src/field.rs`, `src/matrix.rs`, `src/color.rs`, `src/image.rs`, `src/render.rs` |
@@ -45,15 +45,14 @@ You are an engineer on **Floe** (`floe-app/desktop`), a native cross-platform sc
    - The Floe mark (`crates/floe-ui/assets/floe-mark.png`) belongs to the app and is **never** a watermark in the exported MP4.
 4. **No dead controls or placeholders.** Every shortcut the app advertises must work in the current window (`R` start/stop when capture is supported, `P` still, `E` export). A platform feature that is unavailable must not look like a working toggle. Do not show controls for features that do not exist yet (for example timeline trim or manual zoom).
 5. **Backward compatibility without the old UI.** Version-1 take metadata, including older dither settings (see `crates/floe-capture/tests/upgrade_take.rs`), must stay readable, but the background and dither picker is deliberately out of scope. Do not bring it back.
-6. **Design system (`crates/floe-ui/src/design.rs`), as of the `0.5.0` redesign:**
-   - `design.rs` is the only place with raw hex values. Views read every colour, size and duration from its tokens.
-   - Colours are the semantic `Tone` tokens: near-black cool neutrals (`App`, `Surface`, `Elevated`, `Raised`, `Hover`), low-alpha hairlines (`BorderSubtle`, `BorderStrong`), three text levels (`Text`, `TextSecondary`, `TextTertiary`, the last never for body text), a single teal accent (`Accent`, `AccentHover`, `AccentPressed`, `AccentSubtle`, `OnAccent`) for the primary action, focus, selection, playhead and active zoom, `Record`/`RecordSubtle` for the recording state and Stop only, and muted `Danger`, `Warning`, `Success`.
-   - Scales: type 11/12/13/15/18/24 px (13 px default), a 4 px spacing grid, control heights 28/32/40 px, radii 6 px (controls), 10 px (panels, cards), 14 px (preview canvas). `float_shadow()` is only for floating layers and the preview frame; chrome separates by lightness and hairlines. Motion: 140/200/220 ms, ease-out to enter, ease-in to leave, no bounce; the recording pulse is the only loop and is capped at 20 fps.
-   - `install_theme` maps every GPUI Kit colour to a token. Icons come from the bundled Lucide catalog (`IconName`), not hand-drawn glyphs.
-   - A unit test in `design.rs` checks WCAG AA contrast (≥ 4.5) for text, accent and record on every surface. Keep it passing when you change a token.
-   - The idle header has no status label, subtitle or logo; a state indicator appears only while recording (red mark and elapsed time), and busy states live in the control that is busy. The window title is just `Floe`.
-   - `design.rs` carries `#![allow(dead_code)]` while views adopt the tokens step by step. Remove it once every token is used.
-   - `docs/DESIGN.md` ("Look") still describes the pre-redesign graphite theme (7 px radius, coral for recording). Update it together with the redesign so the doc and the code agree.
+6. **Design system (`crates/floe-ui/src/design.rs`, `crates/floe-ui/src/ui.rs`), as of the `0.5.0` redesign:**
+   - `design.rs` is the only place with raw colour values and sizes. Views read every colour, size and spacing step from its tokens, mostly through the shared pieces in `ui.rs` (text roles, list rows, setting rows, shortcut tooltips, the recording mark).
+   - Colours are the semantic `Tone` tokens: hue-free neutrals that step up in lightness (`Canvas`, `Surface`, `Hover`, `Raised`, `RaisedHover`, plus `Overlay` for menus and tooltips), low-alpha hairlines (`Border`, `BorderStrong`), two text levels (`Text`, `TextMuted`), a single teal accent (`Accent`, `AccentHover`, `AccentPressed`, `AccentSubtle`, `OnAccent`) for the primary button, focus and switches that are on, `Record` for the live recording mark and elapsed time only, `Danger` and `Warning` for status text (the status line, a folder error in Settings), and `Scrim` behind dialogs.
+   - Scales: type 13 px (`font::BODY`) and 12 px (`font::SMALL`) at 1.4 line height (`font::LEADING`); spacing 2/4/8/12/16 px (`space`); radii 6 px (controls, rows) and 10 px (frame, dialogs); fixed chrome sizes and the 820 px breakpoint in `size`. Chrome has no shadows and no animation of its own.
+   - `install_theme` maps every GPUI Kit colour to a token. The studio draws no decorative icons; Kit components bring their own from the bundled Lucide catalog.
+   - Unit tests in `design.rs` check WCAG AA contrast: both text levels on every surface (translucent tokens and the half-strength Kit hover fill composited), the status colours on the surface they are drawn on, labels on every accent fill (all ≥ 4.5), and the half-strength Kit focus ring, the take-row focus edge and the recording mark (≥ 3). The saved-take message has its own test in `session.rs`. Keep them passing when you change a token, and extend them when a view puts text on a new surface.
+   - One filled accent button on screen: Record, which becomes Stop in place. Export is secondary unless capture is unavailable. The idle top bar has no status label, subtitle or logo; a state indicator appears only while recording (red mark and elapsed time), or the reason beside a disabled Record where capture is unavailable, and busy states live in the control that is busy. The window title is just `Floe`.
+   - Every token is used and there is no `#![allow(dead_code)]`: delete a token when its last use goes. `docs/DESIGN.md` ("Look") describes this system; change both together.
 
 ---
 
@@ -133,7 +132,7 @@ python3 scripts/inspect-take.py <path/to/Take-...> [--av-sync] [--ffprobe <path/
 ## 6. Current priorities (`docs/ROADMAP.md` and `0.4.1` status)
 
 - **Open `0.4.1` checks on real Windows 11:** AMF/NVENC/QSV hardware encoders, DDA, mixed DPI across displays, a real 5 s fallback to `gdigrab`/`libx264`, cursor latency and microphone drift over 10+ minutes, the actual contents of the FFmpeg 9.1 ZIP, the `57 fps` gate of the 10-second Windows CPU test, and the 60-second `>= 57.0 fps` acceptance at 1080p/60 fps (`docs/releases/0.4.1.md`, `docs/WINDOWS-ACCEPTANCE.md`).
-- **`0.5.0` redesign:** move every view onto the `design.rs` tokens, then drop `#![allow(dead_code)]` and bring `docs/DESIGN.md` in line with the new look.
+- **`0.5.0` redesign:** the views use the `design.rs` tokens and `ui.rs` components and `docs/DESIGN.md` describes the new look. Still to check on real hardware: Segoe UI and the macOS system font at 100-200% scaling, the Windows-only Click to zoom and Smooth cursor switches in the action bar, and screen readers (Narrator, VoiceOver) on the take list and status line.
 - **Next product milestones:**
   1. Windows system audio via WASAPI loopback (separate from the microphone, tested across output-device changes, mixing and long sync).
   2. Single-window capture, explicit audio source selection and a reliable system-wide stop command.

@@ -1,5 +1,29 @@
 //! Workers own capture and encoding. A state poll is not a request to paint.
 use super::*;
+use floe_capture::CaptureRate;
+
+/// What the status line says when a take is saved: the measured rate, and a warning
+/// with a next step when it fell below the target.
+fn saved(rate: &CaptureRate, fallback: Option<&str>) -> Notice {
+    let message = match rate.fps {
+        None => "Take saved. Measured FPS unavailable.".to_owned(),
+        Some(fps) if rate.below_target() => format!(
+            "Take saved at {fps:.2} fps, below the {} fps target. \
+             A lower frame rate or resolution in Settings may help.",
+            rate.target
+        ),
+        Some(fps) => format!("Take saved at {fps:.2} fps."),
+    };
+    let message = match fallback {
+        Some(reason) => format!("{message} {reason}"),
+        None => message,
+    };
+    if rate.below_target() {
+        Notice::warning(message)
+    } else {
+        Notice::info(message)
+    }
+}
 
 impl Studio {
     pub(super) fn stop(&mut self) {
@@ -64,20 +88,8 @@ impl Studio {
             }
             State::Saved(dir, rate) => {
                 self.take = Some(dir);
-                let message = rate.fps.map_or_else(
-                    || "Take saved. Measured FPS unavailable.".to_owned(),
-                    |fps| format!("Take saved. {fps:.2} fps (target {}).", rate.target),
-                );
-                let message = match &fallback {
-                    Some(reason) => format!("{message} {reason}"),
-                    None => message,
-                };
-                self.message = if rate.below_target() {
-                    Notice::error(format!("{message} Below 95% of target."))
-                } else {
-                    Notice::info(message)
-                };
-                self.refresh_takes();
+                self.message = saved(&rate, fallback.as_deref());
+                self.refresh_takes(cx);
                 self.rec = None;
                 None
             }
@@ -104,7 +116,7 @@ impl Studio {
         let settings = self.settings.clone();
         self.exporting = true;
         self.output = None;
-        self.message = Notice::info("Exporting MP4. Your source is unchanged.");
+        self.message = Notice::default();
         let job = cx
             .background_executor()
             .spawn(async move { floe_capture::export(&path, Some(scene), &settings) });
@@ -115,7 +127,7 @@ impl Studio {
                 match result {
                     Ok(p) => {
                         s.output = Some(p);
-                        s.message = Notice::info("MP4 exported. The original take is unchanged.")
+                        s.message = Notice::info("MP4 exported.")
                     }
                     Err(e) => s.message = Notice::error(format!("Export failed: {e}")),
                 }
@@ -131,5 +143,31 @@ impl Studio {
         } else if let Some(p) = &self.take {
             cx.reveal_path(&p.join("source.mkv"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CaptureRate, saved};
+    use crate::Level;
+
+    #[test]
+    fn a_slow_take_is_a_warning_with_a_next_step() {
+        let rate = |fps| CaptureRate { fps, target: 60 };
+        let n = saved(&rate(Some(59.71)), None);
+        assert!(n.level == Level::Info);
+        assert_eq!(n.text, "Take saved at 59.71 fps.");
+        let n = saved(&rate(Some(41.3)), None);
+        assert!(n.level == Level::Warning);
+        assert_eq!(
+            n.text,
+            "Take saved at 41.30 fps, below the 60 fps target. \
+             A lower frame rate or resolution in Settings may help."
+        );
+        let n = saved(&rate(None), Some("Fell back to GDI."));
+        assert_eq!(
+            n.text,
+            "Take saved. Measured FPS unavailable. Fell back to GDI."
+        );
     }
 }

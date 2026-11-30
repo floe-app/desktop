@@ -1,108 +1,87 @@
-//! The Floe design system: semantic tokens for colour, type, spacing, size, radius,
-//! elevation and motion, plus the GPUI Kit theme built from them.
+//! Floe's design tokens and the GPUI Kit theme built from them.
 //!
-//! View code reads every colour, size and duration from this module. Raw hex values
-//! appear here and nowhere else.
-// Some tokens are adopted by the views in later steps of the redesign.
-#![allow(dead_code)]
-pub use gpui::assets::IconName;
+//! Raw colour values and sizes live in this module and nowhere else. Views use the
+//! tokens through the components in `ui.rs`.
 use gpui::{
-    component::{Icon, Sizable, Theme, ThemeMode},
-    prelude::*,
+    component::{Theme, ThemeMode},
     *,
 };
-use std::{sync::Arc, time::Duration};
 
 // ---------------------------------------------------------------------------
 // Colour
 // ---------------------------------------------------------------------------
 
-/// Semantic colours. Near-black neutrals with a slight cool tint keep recordings
-/// the most colourful thing on screen; depth comes from small lightness steps and
-/// low-alpha hairlines rather than shadows.
+/// Semantic colours for the dark studio. Neutrals carry no hue, so a recorded frame
+/// is the most colourful thing in the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// Window background and the editor canvas surround.
-    App,
-    /// Top bars, sidebars and the timeline.
+    /// Behind the recorded frame. The darkest surface.
+    Canvas,
+    /// The window: top bar, take list, status line and dialogs.
     Surface,
-    /// Cards, inspector groups and popovers.
-    Elevated,
-    /// Inputs, segmented controls and idle buttons.
-    Raised,
-    /// Hover on raised elements.
+    /// Hover fill on rows and quiet buttons; pressed fill on raised buttons.
     Hover,
-    /// Dividers and panel edges.
-    BorderSubtle,
-    /// Inputs and focused groups.
+    /// The selected take, secondary buttons, keycaps and switch tracks.
+    Raised,
+    /// Hover fill on raised buttons and the scrollbar thumb.
+    RaisedHover,
+    /// Menus and tooltips, which float above the window.
+    Overlay,
+    /// Hairlines between regions.
+    Border,
+    /// Edges of inputs and select boxes.
     BorderStrong,
-    /// Main text.
+    /// Primary text.
     Text,
-    /// Labels and secondary values.
-    TextSecondary,
-    /// Hints, disabled text and tick labels. Never body text.
-    TextTertiary,
-    /// The one brand colour: primary action, focus, selection, playhead, active zoom.
+    /// Secondary text: facts, durations, hints and notes.
+    TextMuted,
+    /// The one accent: the primary button, keyboard focus and switches that are on.
     Accent,
     AccentHover,
     AccentPressed,
-    /// Accent at low alpha for selections and inactive zoom segments.
+    /// Text selection and drop targets.
     AccentSubtle,
-    /// Text and icons drawn on an accent fill.
+    /// Text on an accent fill.
     OnAccent,
-    /// Recording state and Stop only.
+    /// A live recording: its mark and elapsed time. Nothing else is red.
     Record,
-    /// Record at low alpha, behind the Stop control.
-    RecordSubtle,
+    /// Errors in the status line.
     Danger,
+    /// Warnings in the status line, such as a take below its target rate.
     Warning,
-    Success,
-    /// Dims content behind dialogs.
+    /// Dims the window behind a dialog.
     Scrim,
-}
-
-const fn rgba8(hex: u32, alpha: f32) -> (u32, f32) {
-    (hex, alpha)
 }
 
 impl Tone {
     /// The token as `(0xRRGGBB, alpha)`.
     pub const fn value(self) -> (u32, f32) {
         match self {
-            Tone::App => rgba8(0x09090b, 1.),
-            Tone::Surface => rgba8(0x0f0f12, 1.),
-            Tone::Elevated => rgba8(0x16161a, 1.),
-            Tone::Raised => rgba8(0x1d1d22, 1.),
-            Tone::Hover => rgba8(0x26262c, 1.),
-            Tone::BorderSubtle => rgba8(0xffffff, 0.06),
-            Tone::BorderStrong => rgba8(0xffffff, 0.11),
-            Tone::Text => rgba8(0xededf0, 1.),
-            Tone::TextSecondary => rgba8(0xa0a0ab, 1.),
-            Tone::TextTertiary => rgba8(0x76767f, 1.),
-            Tone::Accent => rgba8(0x4fd1c5, 1.),
-            Tone::AccentHover => rgba8(0x6cdcd1, 1.),
-            Tone::AccentPressed => rgba8(0x3bb8ad, 1.),
-            Tone::AccentSubtle => rgba8(0x4fd1c5, 0.14),
-            Tone::OnAccent => rgba8(0x06201d, 1.),
-            Tone::Record => rgba8(0xff453a, 1.),
-            Tone::RecordSubtle => rgba8(0xff453a, 0.14),
-            Tone::Danger => rgba8(0xf2726a, 1.),
-            Tone::Warning => rgba8(0xe5b567, 1.),
-            Tone::Success => rgba8(0x6fcf97, 1.),
-            Tone::Scrim => rgba8(0x000000, 0.6),
+            Tone::Canvas => (0x0e0e10, 1.),
+            Tone::Surface => (0x17171a, 1.),
+            Tone::Hover => (0x1f1f23, 1.),
+            Tone::Raised => (0x28282c, 1.),
+            Tone::RaisedHover => (0x313136, 1.),
+            Tone::Overlay => (0x222226, 1.),
+            Tone::Border => (0xffffff, 0.08),
+            Tone::BorderStrong => (0xffffff, 0.14),
+            Tone::Text => (0xededef, 1.),
+            Tone::TextMuted => (0xa3a3ab, 1.),
+            Tone::Accent => (0x4fd1c5, 1.),
+            Tone::AccentHover => (0x6cdcd1, 1.),
+            Tone::AccentPressed => (0x3bb8ad, 1.),
+            Tone::AccentSubtle => (0x4fd1c5, 0.18),
+            Tone::OnAccent => (0x06201d, 1.),
+            Tone::Record => (0xff453a, 1.),
+            Tone::Danger => (0xf2726a, 1.),
+            Tone::Warning => (0xe5b567, 1.),
+            Tone::Scrim => (0x000000, 0.6),
         }
     }
 
     pub fn hsla(self) -> Hsla {
         let (hex, alpha) = self.value();
         let mut c: Hsla = rgb(hex).into();
-        c.a = alpha;
-        c
-    }
-
-    /// The same colour at a different alpha.
-    pub fn alpha(self, alpha: f32) -> Hsla {
-        let mut c = self.hsla();
         c.a = alpha;
         c
     }
@@ -121,97 +100,64 @@ impl From<Tone> for Fill {
 }
 
 // ---------------------------------------------------------------------------
-// Type, spacing, size, radius, elevation, motion
+// Type, spacing, size and radius
 // ---------------------------------------------------------------------------
 
-/// Fixed type scale in pixels. 13 px is the default UI size.
+/// Type sizes in pixels.
 pub mod font {
-    pub const XS: f32 = 11.;
-    pub const SM: f32 = 12.;
-    pub const MD: f32 = 13.;
-    pub const LG: f32 = 15.;
-    pub const XL: f32 = 18.;
-    pub const XXL: f32 = 24.;
+    /// Everything that is not a note.
+    pub const BODY: f32 = 13.;
+    /// Notes, the status line and the take list heading.
+    pub const SMALL: f32 = 12.;
+    /// Line height as a multiple of the size, rounded to whole pixels.
+    pub const LEADING: f32 = 1.4;
 }
 
-/// The 4 px spacing grid.
+/// Spacing steps in pixels.
 pub mod space {
-    pub const S1: f32 = 4.;
-    pub const S2: f32 = 8.;
-    pub const S3: f32 = 12.;
-    pub const S4: f32 = 16.;
-    pub const S5: f32 = 20.;
-    pub const S6: f32 = 24.;
-    pub const S8: f32 = 32.;
+    pub const XXS: f32 = 2.;
+    pub const XS: f32 = 4.;
+    pub const S: f32 = 8.;
+    pub const M: f32 = 12.;
+    pub const L: f32 = 16.;
 }
 
-/// Control heights and fixed chrome sizes.
+/// Fixed sizes of chrome and controls in pixels.
 pub mod size {
-    /// Toolbars and dense rows.
-    pub const CONTROL_SM: f32 = 28.;
-    /// Default control.
-    pub const CONTROL: f32 = 32.;
-    /// Primary call to action.
-    pub const CONTROL_LG: f32 = 40.;
-    /// Height of the top bar in both modes.
+    /// Window width from which the take list sits beside the frame.
+    pub const WIDE: f32 = 820.;
     pub const TOP_BAR: f32 = 48.;
-    /// Inspector width in the editor.
-    pub const INSPECTOR: f32 = 300.;
-    /// Default icon size and the size used in dense rows.
-    pub const ICON: f32 = 16.;
-    pub const ICON_SM: f32 = 14.;
+    /// Minimum height of the status line; long messages wrap.
+    pub const STATUS: f32 = 28.;
+    /// Width of the take list beside the frame.
+    pub const SIDEBAR: f32 = 248.;
+    /// One take in the list.
+    pub const ROW: f32 = 32.;
+    /// Minimum height of the bar under the frame.
+    pub const ACTION_BAR: f32 = 32.;
+    /// The frame never gets shorter than this.
+    pub const CANVAS_MIN: f32 = 160.;
+    /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.
+    pub const RECORD: f32 = 96.;
+    /// Fixed width of the take actions, so Show MP4, Reading…, Clear frame and
+    /// Exporting… do not move the controls beside them.
+    pub const ACTION: f32 = 112.;
+    /// The recording mark.
+    pub const DOT: f32 = 8.;
+    pub const DIALOG: f32 = 480.;
+    /// Width of the control column in Settings.
+    pub const SETTING_CONTROL: f32 = 176.;
 }
 
-/// Corner radii: controls, panels and cards, the preview canvas.
+/// Corner radii in pixels.
 pub mod radius {
+    /// Buttons, inputs, rows and keycaps.
     pub const CONTROL: f32 = 6.;
-    pub const PANEL: f32 = 10.;
-    pub const CANVAS: f32 = 14.;
+    /// The frame and dialogs.
+    pub const LARGE: f32 = 10.;
 }
 
-/// Motion durations. Hover and state changes are fast; panels and views a little
-/// slower. Enter with ease-out, leave with ease-in, never bounce in chrome.
-pub mod motion {
-    use super::Duration;
-    pub const FAST: Duration = Duration::from_millis(140);
-    pub const PANEL: Duration = Duration::from_millis(200);
-    pub const VIEW: Duration = Duration::from_millis(220);
-    /// One breath of the recording mark.
-    pub const PULSE: Duration = Duration::from_millis(1600);
-    /// Cap for the only looping animation, so recording never repaints at display rate.
-    pub const PULSE_FPS: f32 = 20.;
-
-    /// Cubic ease-out for elements entering.
-    pub fn ease_out(t: f32) -> f32 {
-        1. - (1. - t).powi(3)
-    }
-    /// Cubic ease-in for elements leaving.
-    pub fn ease_in(t: f32) -> f32 {
-        t * t * t
-    }
-}
-
-/// Soft, large-radius shadow for floating layers and the preview frame only.
-pub fn float_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: hsla(0., 0., 0., 0.45),
-            offset: point(px(0.), px(18.)),
-            blur_radius: px(48.),
-            spread_radius: px(-8.),
-            inset: false,
-        },
-        BoxShadow {
-            color: hsla(0., 0., 0., 0.35),
-            offset: point(px(0.), px(2.)),
-            blur_radius: px(6.),
-            spread_radius: px(0.),
-            inset: false,
-        },
-    ]
-}
-
-/// Monospace face for timecodes. All three have tabular figures by design.
+/// Monospace face for the elapsed time and the takes folder path.
 pub fn mono_font() -> &'static str {
     if cfg!(windows) {
         "Consolas"
@@ -234,16 +180,16 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
         use Tone::*;
         let c = |tone: Tone| -> Hsla { tone.hsla() };
         t.font_family = font.into();
-        t.font_size = px(font::MD);
+        t.font_size = px(font::BODY);
         t.mono_font_family = mono_font().into();
-        t.mono_font_size = px(font::SM);
+        t.mono_font_size = px(font::SMALL);
         t.radius = px(radius::CONTROL);
-        t.radius_lg = px(radius::PANEL);
+        t.radius_lg = px(radius::LARGE);
         t.shadow = false;
         let k = &mut t.colors;
-        k.background = c(App);
+        k.background = c(Surface);
         k.foreground = c(Text);
-        k.border = c(BorderSubtle);
+        k.border = c(Border);
         k.input = c(BorderStrong);
         k.ring = c(Accent);
         k.caret = c(Accent);
@@ -252,60 +198,66 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
         k.link_hover = c(AccentHover);
         k.link_active = c(AccentPressed);
         k.muted = c(Raised);
-        k.muted_foreground = c(TextSecondary);
+        k.muted_foreground = c(TextMuted);
         k.accent = c(Hover);
         k.accent_foreground = c(Text);
-        k.popover = c(Elevated);
+        k.popover = c(Overlay);
         k.popover_foreground = c(Text);
         k.overlay = c(Scrim);
-        k.window_border = c(BorderSubtle);
+        k.window_border = c(Border);
         k.title_bar = c(Surface);
-        k.title_bar_border = c(BorderSubtle);
+        k.title_bar_border = c(Border);
         k.status_bar = c(Surface);
-        k.status_bar_border = c(BorderSubtle);
+        k.status_bar_border = c(Border);
         k.sidebar = c(Surface);
-        k.sidebar_border = c(BorderSubtle);
+        k.sidebar_border = c(Border);
         k.sidebar_foreground = c(Text);
         k.sidebar_accent = c(Raised);
         k.sidebar_accent_foreground = c(Text);
         k.sidebar_primary = c(Accent);
         k.sidebar_primary_foreground = c(OnAccent);
-        k.group_box = c(Elevated);
+        k.group_box = c(Surface);
         k.group_box_foreground = c(Text);
-        k.list = c(Elevated);
-        k.list_even = c(Elevated);
+        k.list = c(Surface);
+        k.list_even = c(Surface);
         k.list_head = c(Surface);
         k.list_hover = c(Hover);
-        k.list_active = c(AccentSubtle);
+        k.list_active = c(Raised);
         k.list_active_border = c(Accent);
         k.list_highlight_foreground = c(Accent);
-        k.table = c(Elevated);
-        k.table_even = c(Elevated);
+        k.table = c(Surface);
+        k.table_even = c(Surface);
         k.table_head = c(Surface);
-        k.table_head_foreground = c(TextSecondary);
+        k.table_head_foreground = c(TextMuted);
         k.table_hover = c(Hover);
-        k.table_active = c(AccentSubtle);
+        k.table_active = c(Raised);
         k.table_active_border = c(Accent);
-        k.table_row_border = c(BorderSubtle);
+        k.table_row_border = c(Border);
         k.tab = c(Surface);
         k.tab_active = c(Raised);
         k.tab_active_foreground = c(Text);
-        k.tab_foreground = c(TextSecondary);
+        k.tab_foreground = c(TextMuted);
         k.tab_bar = c(Surface);
         k.tab_bar_segmented = c(Raised);
-        k.switch = c(Hover);
+        k.switch = c(RaisedHover);
         k.switch_thumb = c(Text);
         k.slider_bar = c(Accent);
         k.slider_thumb = c(Text);
         k.progress_bar = c(Accent);
         k.skeleton = c(Raised);
         k.scrollbar = c(Surface);
-        k.scrollbar_thumb = c(Hover);
-        k.scrollbar_thumb_hover = c(TextTertiary);
+        k.scrollbar_thumb = c(RaisedHover);
+        k.scrollbar_thumb_hover = c(TextMuted);
         k.drag_border = c(Accent);
         k.drop_target = c(AccentSubtle);
         k.description_list_label = c(Surface);
-        k.description_list_label_foreground = c(TextSecondary);
+        k.description_list_label_foreground = c(TextMuted);
+        k.accordion = c(Surface);
+        k.table_foot = c(Surface);
+        k.table_foot_foreground = c(TextMuted);
+        k.chart_grid = c(Border);
+        k.chart_bullish = c(Accent);
+        k.chart_bearish = c(Danger);
         for (fill, hover, active, ink) in [
             (
                 &mut k.primary,
@@ -323,6 +275,7 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
             (*fill, *hover, *active, *ink) =
                 (c(Accent), c(AccentHover), c(AccentPressed), c(OnAccent));
         }
+        // Secondary, and the info, success and warning variants Floe does not use.
         for (fill, hover, active, ink) in [
             (
                 &mut k.secondary,
@@ -342,27 +295,6 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
                 &mut k.button_secondary_active,
                 &mut k.button_secondary_foreground,
             ),
-        ] {
-            (*fill, *hover, *active, *ink) = (c(Raised), c(Hover), c(Elevated), c(Text));
-        }
-        for (fill, hover, active, ink) in [
-            (
-                &mut k.danger,
-                &mut k.danger_hover,
-                &mut k.danger_active,
-                &mut k.danger_foreground,
-            ),
-            (
-                &mut k.button_danger,
-                &mut k.button_danger_hover,
-                &mut k.button_danger_active,
-                &mut k.button_danger_foreground,
-            ),
-        ] {
-            (*fill, *hover, *active, *ink) = (c(RecordSubtle), c(Hover), c(Raised), c(Text));
-        }
-        // Info, success and warning buttons are not used; keep them quiet and on-palette.
-        for (fill, hover, active, ink) in [
             (
                 &mut k.info,
                 &mut k.info_hover,
@@ -400,14 +332,42 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
                 &mut k.button_warning_foreground,
             ),
         ] {
-            (*fill, *hover, *active, *ink) = (c(Raised), c(Hover), c(Elevated), c(Text));
+            (*fill, *hover, *active, *ink) = (c(Raised), c(RaisedHover), c(Hover), c(Text));
+        }
+        // Floe has no destructive button; keep the variant on the neutral fills.
+        for (fill, hover, active, ink) in [
+            (
+                &mut k.danger,
+                &mut k.danger_hover,
+                &mut k.danger_active,
+                &mut k.danger_foreground,
+            ),
+            (
+                &mut k.button_danger,
+                &mut k.button_danger_hover,
+                &mut k.button_danger_active,
+                &mut k.button_danger_foreground,
+            ),
+        ] {
+            (*fill, *hover, *active, *ink) = (c(Raised), c(RaisedHover), c(Hover), c(Danger));
         }
         k.red = c(Danger);
-        k.green = c(Success);
+        k.green = c(Accent);
         k.yellow = c(Warning);
         k.cyan = c(Accent);
         k.blue = c(Accent);
         k.magenta = c(Accent);
+        // Tinted fills of Kit tags and alerts. Floe has neither, so they stay neutral.
+        for light in [
+            &mut k.red_light,
+            &mut k.yellow_light,
+            &mut k.green_light,
+            &mut k.cyan_light,
+            &mut k.blue_light,
+            &mut k.magenta_light,
+        ] {
+            *light = c(Raised);
+        }
         for chart in [
             &mut k.chart_1,
             &mut k.chart_2,
@@ -420,128 +380,113 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Layout and text helpers
-// ---------------------------------------------------------------------------
-
-pub fn row() -> Div {
-    div().flex().flex_row().items_center()
-}
-pub fn col() -> Div {
-    div().flex().flex_col()
-}
-/// Text at a size from [`font`] in a [`Tone`].
-pub fn text(value: impl Into<SharedString>, sz: f32, tone: Tone, weight: FontWeight) -> Div {
-    div()
-        .text_size(px(sz))
-        .line_height(px((sz * 1.4).round()))
-        .text_color(tone)
-        .font_weight(weight)
-        .child(value.into())
-}
-/// 13 px secondary text.
-pub fn label(value: impl Into<SharedString>) -> Div {
-    text(value, font::MD, Tone::TextSecondary, FontWeight::NORMAL)
-}
-/// 13 px primary text.
-pub fn body(value: impl Into<SharedString>) -> Div {
-    text(value, font::MD, Tone::Text, FontWeight::NORMAL)
-}
-/// Medium-weight primary text for headings inside panels.
-pub fn heading(value: impl Into<SharedString>, sz: f32) -> Div {
-    text(value, sz, Tone::Text, FontWeight::MEDIUM)
-}
-/// Monospaced figures that do not jitter as they change.
-pub fn mono(value: impl Into<SharedString>, sz: f32, tone: Tone) -> Div {
-    text(value, sz, tone, FontWeight::NORMAL).font_family(mono_font())
-}
-/// A one-pixel hairline.
-pub fn rule() -> Div {
-    div().h(px(1.)).w_full().bg(Tone::BorderSubtle).flex_none()
-}
-/// A Lucide icon from the GPUI Kit catalog at a size from [`size`].
-pub fn icon(name: IconName, sz: f32, tone: Tone) -> Icon {
-    Icon::new(name).with_size(px(sz)).text_color(tone)
-}
-/// A small filled circle, used only for the recording mark.
-pub fn dot(tone: Tone, sz: f32) -> Div {
-    div().size(px(sz)).rounded_full().bg(tone).flex_none()
-}
-/// An elevated card with a hairline edge.
-pub fn panel() -> Div {
-    col()
-        .bg(Tone::Elevated)
-        .border_1()
-        .border_color(Tone::BorderSubtle)
-        .rounded(px(radius::PANEL))
-        .overflow_hidden()
-}
-/// RenderImage expects BGRA bytes in an RgbaImage container.
-pub fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
-    for p in pixels.as_chunks_mut::<4>().0 {
-        p.swap(0, 2)
-    }
-    Arc::new(RenderImage::new([image::Frame::new(
-        image::RgbaImage::from_raw(w, h, pixels).expect("complete image"),
-    )]))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::Tone;
+    use super::Tone::{self, *};
 
-    /// WCAG 2.x relative luminance of an sRGB colour, composited over `bg` if translucent.
-    fn luminance(hex: u32) -> f64 {
-        let channel = |shift: u32| {
-            let v = ((hex >> shift) & 0xff) as f64 / 255.;
+    /// Opaque surfaces, darkest first.
+    const SURFACES: [Tone; 5] = [Canvas, Surface, Hover, Raised, RaisedHover];
+    /// Everything text or a non-text mark can sit on.
+    const GROUNDS: [Tone; 6] = [Canvas, Surface, Hover, Raised, RaisedHover, Overlay];
+
+    fn channels(hex: u32) -> [f64; 3] {
+        [16, 8, 0].map(|shift| ((hex >> shift) & 0xff) as f64 / 255.)
+    }
+    fn blend(fg: [f64; 3], alpha: f64, ground: [f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|i| fg[i] * alpha + ground[i] * (1. - alpha))
+    }
+    /// sRGB channels of `tone` composited over an opaque `ground`.
+    fn over(tone: Tone, ground: [f64; 3]) -> [f64; 3] {
+        let (hex, alpha) = tone.value();
+        blend(channels(hex), f64::from(alpha), ground)
+    }
+    fn opaque(tone: Tone) -> [f64; 3] {
+        assert_eq!(
+            tone.value().1,
+            1.,
+            "{tone:?} is a ground and must be opaque"
+        );
+        channels(tone.value().0)
+    }
+    /// WCAG 2.x relative luminance.
+    fn luminance(c: [f64; 3]) -> f64 {
+        let linear = |v: f64| {
             if v <= 0.03928 {
                 v / 12.92
             } else {
                 ((v + 0.055) / 1.055).powf(2.4)
             }
         };
-        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
     }
-    fn contrast(fg: Tone, bg: Tone) -> f64 {
-        let (a, b) = (luminance(fg.value().0), luminance(bg.value().0));
+    fn ratio(fg: [f64; 3], bg: [f64; 3]) -> f64 {
+        let (a, b) = (luminance(fg), luminance(bg));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
+    fn assert_ratio(fg: Tone, bg: [f64; 3], min: f64, what: &str) {
+        let r = ratio(over(fg, bg), bg);
+        assert!(r >= min, "{fg:?} {what}: {r:.2} < {min}");
+    }
 
+    /// Both text levels on every surface, including Kit tooltips (Overlay), keycaps
+    /// (Raised), hovered and pressed buttons, dialogs (Surface) and the selected take.
+    /// Disabled controls are exempt, as in WCAG 1.4.3; Kit draws their labels at half
+    /// strength on purpose.
     #[test]
-    fn text_tokens_meet_wcag_aa_on_every_surface() {
-        for bg in [
-            Tone::App,
-            Tone::Surface,
-            Tone::Elevated,
-            Tone::Raised,
-            Tone::Hover,
-        ] {
-            assert!(contrast(Tone::Text, bg) >= 4.5, "text on {bg:?}");
-            assert!(
-                contrast(Tone::TextSecondary, bg) >= 4.5,
-                "secondary on {bg:?}: {:.2}",
-                contrast(Tone::TextSecondary, bg)
+    fn text_is_readable_on_every_surface() {
+        for bg in GROUNDS {
+            for fg in [Text, TextMuted] {
+                assert_ratio(fg, opaque(bg), 4.5, &format!("on {bg:?}"));
+            }
+            // Kit lays its selection tint under text.
+            let selection = over(AccentSubtle, opaque(bg));
+            assert_ratio(Text, selection, 4.5, &format!("on a selection over {bg:?}"));
+            // Kit fills a hovered quiet button with Hover at half strength.
+            let ghost = blend(opaque(Hover), 0.5, opaque(bg));
+            assert_ratio(
+                Text,
+                ghost,
+                4.5,
+                &format!("on a hovered button over {bg:?}"),
             );
-            // Tertiary is for hints and tick labels: the large-text / icon threshold.
-            assert!(contrast(Tone::TextTertiary, bg) >= 3., "tertiary on {bg:?}");
-            assert!(contrast(Tone::Accent, bg) >= 3., "accent on {bg:?}");
-            assert!(contrast(Tone::Record, bg) >= 3., "record on {bg:?}");
         }
-        assert!(contrast(Tone::OnAccent, Tone::Accent) >= 4.5);
-        assert!(contrast(Tone::OnAccent, Tone::AccentPressed) >= 4.5);
+    }
+
+    /// The elapsed time, the status line and the Settings error sit on Surface only;
+    /// Kit dialogs use the window background.
+    #[test]
+    fn state_colours_are_readable_where_they_are_drawn() {
+        for fg in [Record, Danger, Warning] {
+            assert_ratio(fg, opaque(Surface), 4.5, "on Surface");
+        }
+    }
+
+    /// Labels on the primary button in every state.
+    #[test]
+    fn labels_on_accent_fills_are_readable() {
+        for bg in [Accent, AccentHover, AccentPressed] {
+            assert_ratio(OnAccent, opaque(bg), 4.5, &format!("on {bg:?}"));
+        }
+    }
+
+    /// Non-text marks need 3:1 against what they sit on. Kit rings a focused control
+    /// with a half-strength accent band outside it, on the window surface (dialogs
+    /// included); a focused take row draws a solid accent edge on its own fill.
+    #[test]
+    fn focus_and_the_recording_mark_stand_out() {
+        let ring = blend(opaque(Accent), 0.5, opaque(Surface));
+        let r = ratio(ring, opaque(Surface));
+        assert!(r >= 3., "focus ring on Surface: {r:.2} < 3");
+        for bg in [Surface, Hover, Raised] {
+            assert_ratio(Accent, opaque(bg), 3., &format!("row edge on {bg:?}"));
+        }
+        assert_ratio(Record, opaque(Surface), 3., "mark on Surface");
     }
 
     #[test]
-    fn opaque_tokens_step_up_in_lightness() {
-        let steps = [
-            Tone::App,
-            Tone::Surface,
-            Tone::Elevated,
-            Tone::Raised,
-            Tone::Hover,
-        ];
-        for pair in steps.windows(2) {
-            assert!(luminance(pair[0].value().0) < luminance(pair[1].value().0));
+    fn surfaces_step_up_in_lightness() {
+        for pair in SURFACES.windows(2) {
+            assert!(luminance(opaque(pair[0])) < luminance(opaque(pair[1])));
         }
     }
 }

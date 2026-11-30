@@ -1599,6 +1599,7 @@ dependencies = [
 name = "floe-ui"
 version = "0.4.1"
 dependencies = [
+ "chrono",
  "floe-capture",
  "floe-core",
  "gpui-kit",
