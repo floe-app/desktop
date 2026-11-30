@@ -1,6 +1,6 @@
 # The Floe studio
 
-The desktop is the content. Floe should not impose a frame on it. In 0.2.0 there's no collection of tiles to browse before recording and no patterned surface behind the controls. The product keeps its name and uses the Floe mark; the mark is part of the app, never a watermark in the exported MP4.
+The desktop is the content, and Floe does not frame it: new takes have no background, padding or watermark. The Floe mark belongs to the app and never appears in an exported MP4.
 
 The studio has three jobs: start or stop a capture; inspect a recording; export without touching the original. Record and Stop belong in the same place. The idle state is deliberately not a fabricated desktop or sample frame. A still should have a source: show it only after decoding a saved take. Wording and controls must distinguish a still, a raw source, and a finished export. A keyboard shortcut advertised in the app must do something in the current window, and an inaccessible platform feature must not look like a working toggle.
 

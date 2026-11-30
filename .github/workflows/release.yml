@@ -95,7 +95,14 @@ jobs:
           sha256sum "${expected[@]}" > SHA256SUMS
           cat SHA256SUMS
           cd ..
-          python3 scripts/release/notes.py "$VERSION" dist > notes.md
+          # The annotated tag message is the change list; a lightweight tag has none.
+          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
+            --jq '"\(.object.type) \(.object.sha)"')
+          : > changes.md
+          if [[ $type == tag ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.message' > changes.md
+          fi
+          python3 scripts/release/notes.py "$VERSION" dist changes.md > notes.md
       - name: Create release
         run: |
           latest=true

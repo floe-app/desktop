@@ -3,7 +3,7 @@ use crate::Settings;
 
 #[test]
 fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
-    let scene = floe_core::scene::preset("bare").unwrap().scene;
+    let scene = Scene::default();
     let layout = FrameLayout::new(8, 8, &scene);
     let source = vec![255; 8 * 8 * 4];
     let mut out = vec![0; source.len()];
@@ -19,7 +19,7 @@ fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
 
 #[test]
 fn full_bleed_matches_sampler_with_and_without_zoom_and_cursor() {
-    let scene = floe_core::scene::preset("bare").unwrap().scene;
+    let scene = Scene::default();
     let fast = FrameLayout::new(34, 26, &scene);
     assert!(fast.base.is_none());
     let mut reference = FrameLayout::new(34, 26, &scene);

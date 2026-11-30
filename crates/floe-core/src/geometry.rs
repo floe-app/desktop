@@ -74,14 +74,6 @@ pub struct Rect {
 }
 
 impl Rect {
-    /// The whole normalised surface.
-    pub const UNIT: Rect = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: 1.0,
-        h: 1.0,
-    };
-
     pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Rect { x, y, w, h }
     }
