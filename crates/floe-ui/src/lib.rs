@@ -1,18 +1,19 @@
-//! Native, local recording desk. The command strip never joins the scroll surface.
+//! Native, local recording studio. The top bar and status line never scroll.
 mod design;
 mod focus;
-mod inspector;
 mod layout;
+mod library;
 mod review;
 mod session;
 mod settings_panel;
 mod stage;
+mod ui;
 use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::{Scene, Smoothing};
 use gpui::{
     component::{
-        Disableable, Sizable, WindowExt,
+        Disableable, WindowExt,
         button::{Button, ButtonVariants},
     },
     prelude::*,
@@ -24,24 +25,37 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use ui::*;
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Level {
+    #[default]
+    Info,
+    Warning,
+    Error,
+}
+/// The one status message. It reports events; state the window already shows is
+/// never narrated here.
 #[derive(Default)]
 struct Notice {
     text: String,
-    error: bool,
+    level: Level,
 }
 impl Notice {
-    fn info(msg: impl Into<String>) -> Self {
+    fn new(text: impl Into<String>, level: Level) -> Self {
         Self {
-            text: msg.into(),
-            error: false,
+            text: text.into(),
+            level,
         }
     }
-    fn error(msg: impl Into<String>) -> Self {
-        Self {
-            text: msg.into(),
-            error: true,
-        }
+    fn info(text: impl Into<String>) -> Self {
+        Self::new(text, Level::Info)
+    }
+    fn warning(text: impl Into<String>) -> Self {
+        Self::new(text, Level::Warning)
+    }
+    fn error(text: impl Into<String>) -> Self {
+        Self::new(text, Level::Error)
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -50,14 +64,16 @@ enum Phase {
     Recording,
     Saving,
 }
+/// The elapsed time is its own view: a tick repaints these digits and nothing else.
 struct Elapsed(u64);
 impl Render for Elapsed {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        mono(
-            format!("{:02}:{:02}", self.0 / 60, self.0 % 60),
-            font::MD,
-            Tone::Record,
-        )
+        let time = library::clock(self.0);
+        div()
+            .id("elapsed")
+            .role(Role::Timer)
+            .aria_label(format!("Recording, {time}"))
+            .child(mono(time, font::BODY, Tone::Record))
     }
 }
 pub struct Studio {
@@ -70,15 +86,21 @@ pub struct Studio {
     rec: Option<Recording>,
     phase: Option<Phase>,
     elapsed: Entity<Elapsed>,
-    takes: Vec<PathBuf>,
+    takes: Vec<library::TakeEntry>,
     take: Option<PathBuf>,
     output: Option<PathBuf>,
     exporting: bool,
     message: Notice,
     reading: bool,
+    /// The takes folder could not be listed; the status line says why.
+    unreadable: bool,
     review: Option<review::ReviewImage>,
     desk: Entity<Desk>,
+    /// The take list beside the frame, or the whole column when stacked.
     scroll: ScrollHandle,
+    show_focus: FocusHandle,
+    preview_focus: FocusHandle,
+    export_focus: FocusHandle,
 }
 /// In capture mode this subtree is cached. It neither reads the clock nor allocates images.
 struct Desk(WeakEntity<Studio>);
@@ -112,28 +134,18 @@ fn ui_font(cx: &App) -> &'static str {
 pub fn init(cx: &mut App) {
     install_theme(ui_font(cx), cx);
 }
-fn takes(settings: &Settings) -> io::Result<Vec<PathBuf>> {
-    let entries = match fs::read_dir(settings.library()?) {
-        Ok(it) => it,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(e),
-    };
-    let mut v = Vec::new();
-    for e in entries {
-        let p = e?.path();
-        if p.join("take.json").is_file() {
-            v.push(p)
-        }
-    }
-    v.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(v)
-}
 fn name(p: &Path) -> String {
     p.file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
 }
+/// Shown beside the disabled Record button where this build cannot capture.
+const NO_CAPTURE: &str = if cfg!(target_os = "linux") {
+    "Recording needs an X11 session."
+} else {
+    "Recording is not available on this system."
+};
 impl Studio {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
@@ -147,14 +159,17 @@ impl Studio {
         let desk = cx.new(|_| Desk(weak.clone()));
         w.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |s, cx| {
-                if s.rec.is_some() || s.exporting {
-                    s.stop();
-                    s.message = Notice::info("Finishing your work. Close again once it is saved.");
-                    cx.notify();
-                    false
+                let message = if s.rec.is_some() {
+                    "Stopping the recording. Close again once the take is saved."
+                } else if s.exporting {
+                    "Export in progress. Close again once it finishes."
                 } else {
-                    true
-                }
+                    return true;
+                };
+                s.stop();
+                s.message = Notice::info(message);
+                cx.notify();
+                false
             })
             .unwrap_or(true)
         });
@@ -174,33 +189,29 @@ impl Studio {
             exporting: false,
             message: Notice::default(),
             reading: false,
+            unreadable: false,
             review: None,
             desk,
             scroll: ScrollHandle::new(),
+            show_focus: cx.focus_handle(),
+            preview_focus: cx.focus_handle(),
+            export_focus: cx.focus_handle(),
         };
-        studio.refresh_takes();
+        studio.refresh_takes(cx);
         studio
-    }
-    fn refresh_takes(&mut self) {
-        match takes(&self.settings) {
-            Ok(paths) => {
-                if !self.take.as_ref().is_some_and(|p| paths.contains(p)) {
-                    self.take = paths.first().cloned();
-                    self.output = None
-                }
-                self.takes = paths
-            }
-            Err(e) => self.message = Notice::error(format!("Cannot read take library: {e}")),
-        }
     }
     /// Adopt settings saved by the settings screen.
     fn apply_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
         let library_changed = settings.library().ok() != self.settings.library().ok();
         self.settings = settings;
         if library_changed {
+            // A still from the old folder must not stay on screen without its take.
+            if let Some(old) = self.review.take() {
+                cx.drop_image(old.image, None)
+            }
             self.take = None;
             self.output = None;
-            self.refresh_takes();
+            self.refresh_takes(cx);
         }
         cx.notify();
     }
@@ -214,7 +225,7 @@ impl Studio {
         w.open_dialog(cx, move |dialog, _, _| {
             dialog
                 .title("Settings")
-                .w(px(540.))
+                .w(px(size::DIALOG))
                 .child(panel.clone())
                 .footer(
                     row().w_full().justify_end().child(
@@ -239,144 +250,136 @@ impl Studio {
     fn busy(&self) -> bool {
         self.rec.is_some() || self.exporting || self.reading
     }
-    fn header(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
-        let recording = self.phase.is_some();
-        let (cmd, enabled) = match self.phase {
-            Some(Phase::Starting) => ("Cancel", true),
-            Some(Phase::Recording) => ("Stop", true),
-            Some(Phase::Saving) => ("Saving…", false),
-            None => ("Record", self.supported && !self.exporting && !self.reading),
-        };
-        let label = if recording {
-            if self.phase == Some(Phase::Starting) {
-                "Cancel recording start"
+    /// Recording state on the left; Settings and the one Record/Stop control on the right.
+    fn top_bar(&self, cx: &Context<Self>) -> Div {
+        let state = row().flex_1().min_w_0().gap(px(space::S)).map(|el| {
+            if self.phase == Some(Phase::Recording) {
+                el.child(record_mark()).child(self.elapsed.clone())
+            } else if !self.supported {
+                el.child(text(NO_CAPTURE, Tone::TextMuted).truncate())
             } else {
-                "Stop recording"
+                el
             }
-        } else {
-            "Start recording"
+        });
+        let settings = shortcut(
+            "settings-tip",
+            "Settings",
+            Some("secondary-,"),
+            Button::new("settings")
+                .ghost()
+                .label("Settings…")
+                .disabled(self.busy())
+                .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx))),
+        );
+        let (label, tip, enabled) = match self.phase {
+            Some(Phase::Starting) => ("Cancel", "Cancel recording start", true),
+            Some(Phase::Recording) => ("Stop", "Stop recording", true),
+            Some(Phase::Saving) => ("Saving…", "Saving the take", false),
+            None => (
+                "Record",
+                "Start recording",
+                self.supported && !self.exporting && !self.reading,
+            ),
         };
-        let record = Button::new("record")
-            .label(cmd)
-            .accessibility_label(label)
-            .tooltip("R")
-            .map(|b| if recording { b.danger() } else { b.primary() })
+        let button = Button::new("record")
+            .primary()
+            .label(label)
             .loading(self.phase == Some(Phase::Saving))
             .disabled(!enabled)
-            .w(px(108.))
+            .w(px(size::RECORD))
             .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
-        let settings = Button::new("settings")
-            .outline()
-            .label("Settings")
-            .disabled(self.busy())
-            .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx)));
-        // The only state worth a label is a live recording: a red mark and the elapsed time.
+        // Where capture is unavailable Record stays in its place, disabled, and the
+        // reason beside it is the whole explanation: no tooltip, no shortcut.
+        let record = if self.supported {
+            shortcut(
+                "record-tip",
+                tip,
+                enabled.then_some("r"),
+                button.accessibility_label(tip),
+            )
+            .into_any_element()
+        } else {
+            button
+                .accessibility_label(format!("Record. {NO_CAPTURE}"))
+                .into_any_element()
+        };
         row()
             .w_full()
-            .h(px(56.))
+            .h(px(size::TOP_BAR))
             .flex_none()
-            .px(px(l.pad))
-            .justify_end()
-            .gap(px(if l.compact { 10. } else { 16. }))
-            .bg(Tone::Surface)
+            .px(px(space::L))
+            .gap(px(space::S))
             .border_b_1()
-            .border_color(Tone::BorderSubtle)
-            .when(self.phase == Some(Phase::Recording), |el| {
-                el.child(
-                    row()
-                        .gap(px(8.))
-                        .child(dot(Tone::Record, 8.))
-                        .child(self.elapsed.clone()),
-                )
-            })
+            .border_color(Tone::Border)
+            .child(state)
             .child(settings)
             .child(record)
     }
     fn workspace(&self, l: layout::Layout, cx: &Context<Self>) -> Stateful<Div> {
-        let main = col()
-            .w(px(l.main))
-            .flex_none()
-            .gap(px(22.))
-            .child(self.monitor(l, cx))
-            .child(self.library_view(cx));
-        let work = if l.stacked {
-            col()
+        if l.wide {
+            div()
+                .id("desk")
+                .size_full()
+                .flex()
+                .flex_row()
+                .child(
+                    col()
+                        .id("takes-scroll")
+                        .track_scroll(&self.scroll)
+                        .overflow_y_scroll()
+                        .w(px(size::SIDEBAR))
+                        .h_full()
+                        .flex_none()
+                        .p(px(space::S))
+                        .border_r_1()
+                        .border_color(Tone::Border)
+                        .child(self.take_list(cx)),
+                )
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .p(px(space::L))
+                        .gap(px(space::M))
+                        .child(self.canvas(l))
+                        .children(self.action_bar(None, cx)),
+                )
         } else {
-            div().flex().flex_row().items_start()
-        };
-        div()
-            .id("desk-scroll")
-            .track_scroll(&self.scroll)
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                div().w_full().flex().justify_center().child(
-                    work.w(px(l.content))
-                        .gap(px(l.gap))
-                        .py(px(if l.compact { 18. } else { 24. }))
-                        .child(main)
-                        .child(self.inspector(cx).w(px(l.rail)).flex_none()),
-                ),
-            )
+            div()
+                .id("desk")
+                .track_scroll(&self.scroll)
+                .overflow_y_scroll()
+                .size_full()
+                .child(
+                    col()
+                        .w_full()
+                        .p(px(space::L))
+                        .gap(px(space::M))
+                        .child(self.canvas(l))
+                        .children(self.action_bar(Some(&self.scroll), cx))
+                        .child(self.take_list(cx)),
+                )
+        }
     }
-    fn statusbar(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
-        let msg = if !self.message.text.is_empty() {
-            &self.message.text
-        } else if self.phase == Some(Phase::Saving) {
-            "Saving the take…"
-        } else if self.rec.is_some() {
-            "Capturing your desktop. Stop to save the take."
-        } else if !self.supported {
-            "Capture unavailable in this session. Saved takes can still be reviewed."
-        } else {
-            ""
+    fn status_line(&self) -> Stateful<Div> {
+        let tone = match self.message.level {
+            Level::Info => Tone::TextMuted,
+            Level::Warning => Tone::Warning,
+            Level::Error => Tone::Danger,
         };
         row()
+            .id("status")
+            .role(Role::Status)
+            .aria_label(self.message.text.clone())
             .w_full()
-            .min_h(px(40.))
-            .py(px(5.))
+            .min_h(px(size::STATUS))
             .flex_none()
-            .px(px(l.pad))
-            .gap(px(10.))
-            .bg(Tone::Surface)
+            .px(px(space::L))
+            .py(px(space::XS))
             .border_t_1()
-            .border_color(Tone::BorderSubtle)
-            .child(icon(
-                IconName::Folder,
-                15.,
-                if self.message.error {
-                    Tone::Danger
-                } else {
-                    Tone::TextTertiary
-                },
-            ))
-            .child(
-                text(
-                    msg.to_string(),
-                    12.,
-                    if self.message.error {
-                        Tone::Danger
-                    } else {
-                        Tone::TextSecondary
-                    },
-                    FontWeight::NORMAL,
-                )
-                .min_w(px(0.))
-                .flex_1(),
-            )
-            .when(self.take.is_some() && !self.busy(), |e| {
-                e.child(
-                    Button::new("reveal")
-                        .ghost()
-                        .small()
-                        .label(if self.output.is_some() {
-                            "Show export"
-                        } else {
-                            "Show source"
-                        })
-                        .on_click(cx.listener(|s, _, _, cx| s.reveal(cx))),
-                )
-            })
+            .border_color(Tone::Border)
+            .child(small(self.message.text.clone(), tone).min_w_0().flex_1())
     }
 }
 impl Render for Studio {
@@ -404,13 +407,9 @@ impl Render for Studio {
             // Local transport keys; held keys must never start/stop multiple takes.
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;
-                if k.key == "tab"
-                    && !k.modifiers.control
-                    && !k.modifiers.alt
-                    && !k.modifiers.platform
-                    && !k.modifiers.function
-                {
-                    if k.modifiers.shift {
+                let m = &k.modifiers;
+                if k.key == "tab" && !m.control && !m.alt && !m.platform && !m.function {
+                    if m.shift {
                         w.focus_prev(cx)
                     } else {
                         w.focus_next(cx)
@@ -418,7 +417,15 @@ impl Render for Studio {
                     cx.stop_propagation();
                     return;
                 }
-                if e.is_held || k.modifiers.modified() || w.has_active_dialog(cx) {
+                if e.is_held || w.has_active_dialog(cx) {
+                    return;
+                }
+                if k.key == "," && m.secondary(cx) && !m.alt && !m.shift {
+                    s.open_settings(w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if m.modified() {
                     return;
                 }
                 match k.key.as_str() {
@@ -429,8 +436,8 @@ impl Render for Studio {
                 }
                 cx.stop_propagation();
             }))
-            .child(self.header(l, cx))
-            .child(div().flex_1().min_h(px(0.)).w_full().child(desk))
-            .child(self.statusbar(l, cx))
+            .child(self.top_bar(cx))
+            .child(div().flex_1().min_h_0().w_full().child(desk))
+            .child(self.status_line())
     }
 }

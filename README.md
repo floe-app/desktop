@@ -44,7 +44,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 ## Settings
 
-**Settings** in the studio header holds everything there is to choose. Changes are saved at once and apply to the next recording or export.
+**Settings…** in the studio header (Ctrl+, on Linux and Windows, ⌘, on macOS) holds everything there is to choose. Changes are saved at once and apply to the next recording or export.
 
 | Setting | Choices | Default |
 | --- | --- | --- |
@@ -52,11 +52,11 @@ sha256sum --check --ignore-missing SHA256SUMS
 | Frame rate | 15, 24, 30, 60 fps | 30 fps |
 | Quality | Standard, High, Maximum | High |
 | Microphone | on, off | off |
-| Output folder | any folder | `Floe` in your videos folder |
+| Takes folder | any folder | `Floe` in your videos folder |
 
 The resolution is a box the desktop is fitted into before encoding, so larger desktops cost less encoder work without cropping away monitors; nothing is upscaled. Higher quality keeps more detail and makes larger files. With the microphone on, Floe records the default input device (DirectShow on Windows, ALSA on Linux, AVFoundation on macOS) into the take and copies it into the export.
 
-Settings are stored as `settings.json` in `floe` under your config folder (`FLOE_CONFIG_DIR` overrides it). `FLOE_CAPTURE_NATIVE=1` still forces the native desktop size, and `FLOE_LIBRARY` still overrides the output folder:
+Settings are stored as `settings.json` in `floe` under your config folder (`FLOE_CONFIG_DIR` overrides it). `FLOE_CAPTURE_NATIVE=1` still forces the native desktop size, and `FLOE_LIBRARY` still overrides the takes folder:
 
 ```bash
 FLOE_CAPTURE_NATIVE=1 floe
@@ -64,7 +64,7 @@ FLOE_CAPTURE_NATIVE=1 floe
 
 ## Recordings and diagnostics
 
-The library is the output folder from Settings, by default `Floe` in your videos folder (fallback `~/Videos/Floe`). Set `FLOE_LIBRARY` before launch to override it. A take appears in the library only after `take.json` has been written. Source video and pointer tracks stay local. Exports are H.264 MP4 files at the frame rate of the take, fitted inside the chosen resolution, with AAC audio when the take has a microphone track. Each recording gets a new folder, and exports never overwrite source media.
+The library is the takes folder from Settings, by default `Floe` in your videos folder (fallback `~/Videos/Floe`). Set `FLOE_LIBRARY` before launch to override it. A take appears in the library only after `take.json` has been written. Source video and pointer tracks stay local. Exports are H.264 MP4 files at the frame rate of the take, fitted inside the chosen resolution, with AAC audio when the take has a microphone track. Each recording gets a new folder, and exports never overwrite source media.
 
 ```
 Take-…/

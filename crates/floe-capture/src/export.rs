@@ -65,6 +65,10 @@ pub(super) struct Source {
 pub(super) fn probe(path: &Path) -> io::Result<Source> {
     probe_with_log(path, None)
 }
+/// Pixel size of a take's `source.mkv`, read with FFprobe. The source is not modified.
+pub fn source_size(dir: &Path) -> io::Result<(u32, u32)> {
+    probe(&dir.join("source.mkv")).map(|s| (s.w, s.h))
+}
 fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
     // Avoid including the take directory in ordinary FFprobe diagnostics.
     let mut cmd = program("ffprobe");

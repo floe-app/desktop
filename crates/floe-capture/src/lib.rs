@@ -6,7 +6,7 @@ mod monitor;
 pub use monitor::{Monitor, monitors};
 mod export;
 pub mod settings;
-pub use export::{PreviewFrame, backdrop, export, preview};
+pub use export::{PreviewFrame, backdrop, export, preview, source_size};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 #[cfg(any(windows, test))]
 mod windows_pointer;
@@ -41,12 +41,52 @@ impl Take {
     }
     /// The recorded rate, guarding against hand-edited metadata.
     pub fn frame_rate(&self) -> u32 {
-        if (1..=240).contains(&self.fps) {
-            self.fps
-        } else {
-            Self::legacy_fps()
-        }
+        checked_rate(self.fps)
     }
+}
+fn checked_rate(fps: u32) -> u32 {
+    if (1..=240).contains(&fps) {
+        fps
+    } else {
+        Take::legacy_fps()
+    }
+}
+/// Length and recorded rate of a take, for listing it. Only `take.json` is read; the
+/// scene and pointer track are skipped and nothing is written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TakeInfo {
+    pub duration: f64,
+    pub fps: u32,
+}
+pub fn take_info(dir: &Path) -> io::Result<TakeInfo> {
+    #[derive(Deserialize)]
+    struct Head {
+        version: u32,
+        duration: f64,
+        #[serde(default = "Take::legacy_fps")]
+        fps: u32,
+    }
+    let head: Head =
+        serde_json::from_reader(BufReader::new(fs::File::open(dir.join("take.json"))?))?;
+    if head.version != 1 {
+        return Err(err("Unsupported take format"));
+    }
+    Ok(TakeInfo {
+        duration: head.duration,
+        fps: checked_rate(head.fps),
+    })
+}
+/// When a take started, from the `Take-<unix millis>-<n>` name its directory gets on
+/// creation. `None` for directories named any other way.
+pub fn take_started(dir: &Path) -> Option<SystemTime> {
+    let name = dir.file_name()?.to_str()?;
+    let millis = name
+        .strip_prefix("Take-")?
+        .split('-')
+        .next()?
+        .parse()
+        .ok()?;
+    UNIX_EPOCH.checked_add(Duration::from_millis(millis))
 }
 /// Output frames per media second, not the rate of unique desktop updates.
 #[derive(Clone, Debug)]
@@ -749,6 +789,43 @@ mod tests {
         fs::write(first.join(&file), b"").unwrap();
         assert_eq!(bundled("ffprobe", &dirs), Some(first.join(&file)));
         assert_eq!(bundled("ffmpeg", &dirs), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn take_start_comes_from_the_directory_name() {
+        let root = fresh_dir(&std::env::temp_dir()).unwrap();
+        let started = take_started(&root).unwrap();
+        let age = SystemTime::now().duration_since(started).unwrap();
+        assert!(age < Duration::from_secs(60));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            take_started(Path::new("library/Take-1764500000000-002")),
+            UNIX_EPOCH.checked_add(Duration::from_millis(1_764_500_000_000))
+        );
+        for other in ["library/renders", "library/Take-", "library/Take-soon-000"] {
+            assert_eq!(take_started(Path::new(other)), None);
+        }
+    }
+
+    #[test]
+    fn take_info_reads_length_and_rate_without_the_pointer_track() {
+        let root = fresh_dir(&std::env::temp_dir()).unwrap();
+        let write = |json: &str| fs::write(root.join("take.json"), json).unwrap();
+        write(r#"{"version":1,"scene":{},"pointer":{"samples":[]},"duration":42.5,"fps":60}"#);
+        assert_eq!(
+            take_info(&root).unwrap(),
+            TakeInfo {
+                duration: 42.5,
+                fps: 60
+            }
+        );
+        write(r#"{"version":1,"duration":3.0}"#);
+        assert_eq!(take_info(&root).unwrap().fps, 30);
+        write(r#"{"version":1,"duration":3.0,"fps":0}"#);
+        assert_eq!(take_info(&root).unwrap().fps, 30);
+        write(r#"{"version":2,"duration":3.0}"#);
+        assert!(take_info(&root).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 
