@@ -1,15 +1,12 @@
 # Working on Floe
 
-Rust workspace, toolchain pinned in `rust-toolchain.toml`. The UI is GPUI through GPUI Kit, imported as `gpui`.
+Before changing code, read:
 
-| Crate | What it does |
-| --- | --- |
-| `crates/floe` | Binary: window, icon, Windows resources |
-| `crates/floe-ui` | The studio. `design.rs` holds every colour and size, `ui.rs` the shared pieces |
-| `crates/floe-capture` | Capture, FFmpeg commands, export, settings, Windows pointer and timing |
-| `crates/floe-core` | UI-free engine: cursor smoothing, auto-zoom, camera, scenes, version-1 dither backgrounds |
+- [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md): setup, checks, project layout, commit and pull request rules.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the recording and export pipeline and the rules the code relies on.
+- [docs/DESIGN.md](docs/DESIGN.md): the studio UI spec, for any UI change.
 
-`docs/DESIGN.md` is the product and visual spec; `docs/WINDOWS-ACCEPTANCE.md` is the hardware test; `docs/RELEASE.md` covers packaging.
+The UI is GPUI through GPUI Kit, imported as `gpui`.
 
 ## Checks (same as CI)
 
@@ -22,17 +19,7 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 python3 scripts/release/check-tag.py --workspace-version
 ```
 
-Tests need `ffmpeg` and `ffprobe` with libx264 (`scripts/ffmpeg.sh` builds the bundled ones). Do not change `Cargo.lock` versions or drop `--locked` to get a build through.
-
-## Rules the code relies on
-
-- `source.mkv` and `take.json` are never written after a take is saved. Exports go to a new `renders/Take-…/` folder.
-- Version-1 takes, including dither backgrounds, must keep loading and exporting (`crates/floe-capture/tests/upgrade_take.rs`). Their pickers stay removed.
-- Decoding, export and capture control run off the UI thread.
-- Every advertised shortcut works; an unavailable feature is disabled with its reason, not shown as working.
-- Colours and sizes come only from `design.rs` tokens. Remove a token with its last use. The contrast tests there must pass.
-- Windows capture never silently records a different display. A hardware path that fails in its first 5 s falls back once to `gdigrab`/`libx264`.
-- Keep `capture.log` keys and file formats stable; cover format changes with tests.
+Tests need `ffmpeg` and `ffprobe` with libx264 (`scripts/ffmpeg.sh` builds them). Don't change `Cargo.lock` versions or drop `--locked` to get a build through.
 
 ## Reporting
 
