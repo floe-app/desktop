@@ -43,6 +43,68 @@ fn full_bleed_matches_sampler_with_and_without_zoom_and_cursor() {
     }
 }
 
+#[test]
+fn zoomed_frames_change_smoothly_as_the_camera_moves() {
+    // A horizontal ramp: each source column is 4 levels brighter than the last.
+    let (w, h) = (64, 36);
+    let layout = FrameLayout::new(w, h, &Scene::default());
+    let source: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let v = (i % w * 4) as u8;
+            [v, v, v, 255]
+        })
+        .collect();
+    let frame = |x: f32| {
+        let mut out = vec![0; source.len()];
+        let cam = Camera {
+            center: Vec2::new(x, 0.5),
+            scale: 2.,
+        };
+        layout.compose(&source, cam, None, 1., &mut out);
+        out
+    };
+    // Pan by a tenth of an output pixel per frame. Nearest-pixel sampling would
+    // make some pixels jump a whole source step (4 levels) between frames.
+    let step = 0.1 / 2. / w as f32;
+    let mut last = frame(0.4);
+    for i in 1..40 {
+        let next = frame(0.4 + i as f32 * step);
+        let jump = last
+            .iter()
+            .zip(&next)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap();
+        assert!(jump <= 1, "frame {i} jumped {jump} levels");
+        last = next;
+    }
+}
+
+#[test]
+fn a_camera_within_a_fraction_of_a_pixel_of_rest_draws_the_rest_view() {
+    let scene = Scene {
+        padding: 0.1,
+        ..Scene::default()
+    };
+    let layout = FrameLayout::new(64, 36, &scene);
+    let source: Vec<_> = (0..64 * 36 * 4).map(|i| (i * 7 % 251) as u8).collect();
+    let draw = |cam| {
+        let mut out = vec![0; source.len()];
+        layout.compose(&source, cam, Some(Vec2::new(0.5, 0.5)), 1., &mut out);
+        out
+    };
+    let settling = Camera {
+        center: Vec2::new(0.5 + 1e-4, 0.5),
+        scale: 1.0001,
+    };
+    assert!(draw(settling) == draw(Camera::IDENTITY));
+    let moving = Camera {
+        center: Vec2::new(0.5, 0.5),
+        scale: 1.05,
+    };
+    assert!(draw(moving) != draw(Camera::IDENTITY));
+}
+
 struct TestTake(PathBuf);
 impl TestTake {
     fn new(label: &str) -> Self {

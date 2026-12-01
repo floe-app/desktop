@@ -191,29 +191,53 @@ impl FrameLayout {
             base,
         }
     }
+    /// A camera this close to rest moves no output pixel by more than a quarter, so it is
+    /// drawn as the rest view. This keeps a settling zoom-out from leaving the frame softly
+    /// resampled for a moment before it snaps back to the sharp source.
+    fn settled(&self, cam: Camera) -> Camera {
+        let view = cam.viewport();
+        let (w, h) = (self.w as f32, self.h as f32);
+        let drift = (view.x * w)
+            .abs()
+            .max(((view.x + view.w - 1.) * w).abs())
+            .max((view.y * h).abs())
+            .max(((view.y + view.h - 1.) * h).abs());
+        if drift < 0.25 { Camera::IDENTITY } else { cam }
+    }
     fn compose(&self, src: &[u8], cam: Camera, cursor: Option<Vec2>, size: f32, out: &mut [u8]) {
+        let cam = self.settled(cam);
         if self.base.is_none() && cam == Camera::IDENTITY {
             out.copy_from_slice(src);
         } else {
             if let Some(base) = &self.base {
                 out.copy_from_slice(base);
             }
+            // Bilinear sampling. Nearest-pixel sampling duplicates and drops source rows
+            // and columns, and while the camera moves those seams crawl across the frame.
             let view = cam.viewport();
-            let xs: Vec<_> = (0..self.iw)
-                .map(|x| {
-                    ((view.x + (x as f32 + 0.5) * view.w / self.iw as f32) * self.w as f32)
-                        .clamp(0., (self.w - 1) as f32) as usize
-                })
-                .collect();
-            for (y, &(a, b)) in self.rows.iter().enumerate() {
-                let sy = (((view.y + (y as f32 + 0.5) * view.h / self.ih as f32) * self.h as f32)
-                    as usize)
-                    .min(self.h - 1);
-                let line = (sy * self.w) * 4;
-                let dst = ((self.y + y) * self.w + self.x) * 4;
-                for (x, &sx) in xs.iter().enumerate().take(b).skip(a) {
-                    out[dst + x * 4..dst + x * 4 + 4]
-                        .copy_from_slice(&src[line + sx * 4..line + sx * 4 + 4]);
+            let xs = taps(view.x, view.w, self.iw, self.w);
+            let ys = taps(view.y, view.h, self.ih, self.h);
+            let stride = self.w * 4;
+            // Source columns the viewport reads, blended vertically once per row.
+            let first = xs.first().map_or(0, |t| t.a) * 4;
+            let end = xs.last().map_or(0, |t| t.b + 1) * 4;
+            let mut blend = vec![0u32; end - first];
+            for (y, (&(a, b), ty)) in self.rows.iter().zip(&ys).enumerate() {
+                let top = &src[ty.a * stride + first..ty.a * stride + end];
+                let bottom = &src[ty.b * stride + first..ty.b * stride + end];
+                let (y0, y1) = (256 - ty.wb, ty.wb);
+                for ((v, &t), &u) in blend.iter_mut().zip(top).zip(bottom) {
+                    *v = t as u32 * y0 + u as u32 * y1;
+                }
+                let row = &mut out[((self.y + y) * self.w + self.x) * 4..][..self.iw * 4];
+                for x in a..b {
+                    let tx = xs[x];
+                    let (x0, x1) = (256 - tx.wb, tx.wb);
+                    let (l, r) = (tx.a * 4 - first, tx.b * 4 - first);
+                    for c in 0..4 {
+                        let sum = blend[l + c] * x0 + blend[r + c] * x1;
+                        row[x * 4 + c] = ((sum + 32768) >> 16) as u8;
+                    }
                 }
             }
         }
@@ -255,6 +279,35 @@ impl FrameLayout {
         }
     }
 }
+/// One output column or row of the bilinear sampler: the two nearest source pixels
+/// and the weight of the second one, in 256ths.
+#[derive(Clone, Copy)]
+struct Tap {
+    a: usize,
+    b: usize,
+    wb: u32,
+}
+
+/// Taps for `out` output pixels showing the surface span `start..start + span`
+/// of a source `src` pixels long. Pixel centres map to pixel centres, so the rest
+/// view samples every source pixel exactly.
+fn taps(start: f32, span: f32, out: usize, src: usize) -> Vec<Tap> {
+    let last = (src - 1) as f64;
+    (0..out)
+        .map(|i| {
+            let pos = ((start as f64 + (i as f64 + 0.5) * span as f64 / out as f64) * src as f64
+                - 0.5)
+                .clamp(0., last);
+            let a = pos.floor() as usize;
+            Tap {
+                a,
+                b: (a + 1).min(src - 1),
+                wb: ((pos - a as f64) * 256.).round() as u32,
+            }
+        })
+        .collect()
+}
+
 mod render;
 pub use render::export;
 
