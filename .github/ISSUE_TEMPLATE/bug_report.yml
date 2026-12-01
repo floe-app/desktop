@@ -1,0 +1,67 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/floe-app/desktop/issues) first. For security issues, follow the [security policy](https://github.com/floe-app/desktop/security/policy) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Floe version
+      placeholder: "0.5.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux (X11)
+        - Linux (Wayland)
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System details
+      description: OS version, display size and scaling, number of monitors, CPU and GPU.
+      placeholder: "Windows 11 24H2, 2560×1440 at 125%, two monitors, Ryzen 7 5800X, RTX 3070"
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where does the problem show up?
+      options:
+        - The desktop is slow while recording
+        - The captured source.mkv is wrong or stutters
+        - Only the exported MP4 is wrong
+        - The studio window
+        - Installing or starting Floe
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead.
+      placeholder: |
+        1. Recorded 30 s at 1080p, 60 fps, clicking near the top edge
+        2. Exported with Click to zoom on
+        3. The picture shimmers while the camera zooms out
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Attach `capture.log` from the take folder and, for export problems, `decode.log` and `render.log` from `renders/Take-…/`. Remove user and device names first. No video or `take.json` is needed.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, a short clip or other context that helps.
