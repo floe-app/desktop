@@ -1,8 +1,8 @@
 //! # floe-core
 //!
-//! Everything that makes a Floe recording look good, with no UI or platform
-//! code in sight. The crate is deliberately pure so it can be unit tested,
-//! reused by the exporter and driven from any front end.
+//! The engine behind Floe's exports: cursor smoothing, auto-zoom, the virtual
+//! camera and scene framing. It has no UI or platform code, so the exporter and
+//! the studio share it and it is unit tested on its own.
 //!
 //! The pipeline from raw input to a finished shot:
 //!
