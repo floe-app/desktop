@@ -1,14 +1,22 @@
-# Floe roadmap
+# Roadmap
 
-## Next recording milestones
+What we plan to work on next, roughly in order. Plans change; the [issues](https://github.com/floe-app/desktop/issues) have the current status. If you want to work on one of these, comment on the related issue or open one first.
 
-- Validate capture latency, desktop responsiveness and pointer alignment on real Windows 11 systems, including high-DPI and mixed-monitor layouts. [Windows acceptance procedure](WINDOWS-ACCEPTANCE.md).
-- Evaluate Windows Graphics Capture / desktop duplication and hardware encoding against the software fallback on the same hardware and workload. Keep an escape hatch for unsupported devices.
-- Next: implement Windows system audio via WASAPI loopback, separate from the microphone. Validate playback-device changes, mixed microphone/system capture and long-take synchronization.
-- Add window selection, explicit audio-source selection and a reliable system-wide stop command.
-- Add a real timeline with trim points and manual zoom editing. Do not display controls for operations that have not shipped.
-- Improve export progress and cancellation without changing the original take.
-- Verify macOS permissions and Retina capture on hardware; design a native Wayland capture path. WSLg preview is not Windows-host screen capture.
-- Add code signing (Windows Authenticode, macOS notarization), an Intel macOS build and in-app updates. Installers for Linux, Windows and macOS ship since 0.3.0.
+## Recording
 
-Background and dither pickers are intentionally outside the current scope.
+- Measure capture latency, desktop responsiveness and pointer alignment on real Windows 11 machines, including high-DPI and mixed-monitor setups ([Windows acceptance](WINDOWS-ACCEPTANCE.md)).
+- Compare Windows Graphics Capture, Desktop Duplication and hardware encoding with the software path on the same hardware, and keep a fallback for unsupported devices.
+- System audio on Windows through WASAPI loopback, separate from the microphone, including device changes and sync on long recordings.
+- Recording a single window, choosing the audio source, and a system-wide stop shortcut.
+- Native Wayland capture, and verified macOS permissions and Retina capture.
+
+## Editing and export
+
+- A timeline with trimming and manual zoom editing.
+- Export progress and cancellation.
+
+## Distribution
+
+- Code signing: Windows Authenticode and macOS notarization.
+- An Intel macOS build.
+- In-app updates.
