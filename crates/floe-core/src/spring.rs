@@ -2,8 +2,8 @@
 //!
 //! Both the cursor and the camera chase a moving target through a spring.
 //! Compared with easing curves, springs keep velocity continuous when the
-//! target changes mid-flight, which is exactly what happens when a user
-//! changes direction or clicks again while the camera is still travelling.
+//! target changes mid-flight, as it does when the user changes direction or
+//! clicks again while the camera is still moving.
 //!
 //! The spring is integrated with its closed-form solution rather than Euler
 //! steps, so it is unconditionally stable and gives identical results at any
