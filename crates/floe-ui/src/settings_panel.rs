@@ -12,7 +12,7 @@ use gpui::component::{
 type Choice = Entity<SelectState<Vec<&'static str>>>;
 
 const FPS_LABELS: [&str; 4] = ["15 fps", "24 fps", "30 fps", "60 fps"];
-const RESOLUTION_LABELS: [&str; 4] = ["720p", "1080p", "1440p", "Native size"];
+const RESOLUTION_LABELS: [&str; 4] = ["Up to 720p", "Up to 1080p", "Up to 1440p", "Native size"];
 const QUALITY_LABELS: [&str; 3] = ["Standard", "High", "Maximum"];
 
 pub(super) struct SettingsPanel {
@@ -170,62 +170,32 @@ impl SettingsPanel {
     }
 }
 
-fn setting(name: &'static str, note: &'static str, control: impl IntoElement) -> Div {
-    row()
-        .w_full()
-        .gap(px(16.))
-        .py(px(10.))
-        .justify_between()
-        .child(
-            col()
-                .min_w(px(0.))
-                .flex_1()
-                .gap(px(2.))
-                .child(text(name, 14., Tone::Text, FontWeight::MEDIUM))
-                .child(text(note, 12., Tone::TextTertiary, FontWeight::NORMAL)),
-        )
-        .child(div().w(px(170.)).flex_none().child(control))
-}
-
 impl Render for SettingsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let env_library = std::env::var_os("FLOE_LIBRARY").is_some();
         let folder = col()
             .w_full()
-            .gap(px(8.))
-            .py(px(10.))
-            .child(text("Output folder", 14., Tone::Text, FontWeight::MEDIUM))
-            .child(
-                mono(self.folder_label(), 12., Tone::TextSecondary)
-                    .w_full()
-                    .px(px(10.))
-                    .py(px(7.))
-                    .rounded(px(radius::CONTROL))
-                    .bg(Tone::App)
-                    .border_1()
-                    .border_color(Tone::BorderSubtle)
-                    .truncate(),
-            )
+            .gap(px(space::S))
+            .child(strong("Takes folder"))
+            .child(mono(self.folder_label(), font::SMALL, Tone::TextMuted).truncate())
             .child(if env_library {
-                row().child(text(
+                small(
                     "Set by the FLOE_LIBRARY environment variable.",
-                    12.,
-                    Tone::TextTertiary,
-                    FontWeight::NORMAL,
-                ))
+                    Tone::TextMuted,
+                )
             } else {
                 row()
-                    .gap(px(8.))
+                    .gap(px(space::S))
                     .child(
                         Button::new("choose-folder")
-                            .outline()
-                            .label("Choose folder…")
+                            .secondary()
+                            .label("Choose…")
                             .on_click(cx.listener(|this, _, w, cx| this.choose_folder(w, cx))),
                     )
                     .child(
                         Button::new("default-folder")
                             .ghost()
-                            .label("Use Videos/Floe")
+                            .label("Use default")
                             .disabled(self.settings.library.is_none())
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.change(cx, |s| s.library = None)),
@@ -234,85 +204,67 @@ impl Render for SettingsPanel {
             });
         col()
             .w_full()
+            .gap(px(space::L))
             .text_color(Tone::Text)
-            .child(setting(
+            .child(setting_row(
                 "Resolution",
-                "Largest size for recordings and exports. Never upscaled.",
+                None,
                 Select::new(&self.resolution)
                     .id("resolution")
                     .accessibility_label("Resolution"),
             ))
-            .child(rule())
-            .child(setting(
+            .child(setting_row(
                 "Frame rate",
-                "Exports keep the rate a take was recorded at.",
+                None,
                 Select::new(&self.fps)
                     .id("fps")
                     .accessibility_label("Frame rate"),
             ))
-            .child(rule())
-            .child(setting(
+            .child(setting_row(
                 "Quality",
-                "Higher keeps more detail in larger files.",
+                None,
                 Select::new(&self.quality)
                     .id("quality")
                     .accessibility_label("Quality"),
             ))
-            .child(rule())
             .when(cfg!(windows), |el| {
-                el.child(setting(
+                el.child(setting_row(
                     "Encoder",
-                    "Auto tests available hardware; CPU uses x264.",
+                    Some("Auto tests available hardware; CPU uses x264."),
                     Select::new(&self.encoder)
                         .id("encoder")
                         .accessibility_label("Capture encoder"),
                 ))
-                .child(rule())
-                .child(setting(
+                .child(setting_row(
                     "Monitor",
-                    "Capture this display only.",
+                    None,
                     Select::new(&self.monitor)
                         .id("monitor")
                         .accessibility_label("Capture monitor"),
                 ))
-                .child(rule())
-                .child(setting(
+                .child(setting_row(
                     "Use GDI capture",
-                    "Skip Desktop Duplication for this display.",
-                    row().justify_end().child(
-                        Switch::new("force-gdi")
-                            .checked(self.settings.force_gdi)
-                            .accessibility_label("Use GDI capture")
-                            .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                this.change(cx, |s| s.force_gdi = *on)
-                            })),
-                    ),
-                ))
-                .child(rule())
-            })
-            .child(setting(
-                "Microphone",
-                "Record the default microphone with the screen.",
-                row().justify_end().child(
-                    Switch::new("microphone")
-                        .checked(self.settings.microphone)
-                        .accessibility_label("Record microphone")
+                    Some("Skip Desktop Duplication for this display."),
+                    end(Switch::new("force-gdi")
+                        .checked(self.settings.force_gdi)
+                        .accessibility_label("Use GDI capture")
                         .on_click(cx.listener(|this, on: &bool, _, cx| {
-                            let on = *on;
-                            this.change(cx, |s| s.microphone = on)
-                        })),
-                ),
-            ))
-            .child(rule())
-            .child(folder)
-            .child(match &self.error {
-                Some(e) => text(e.clone(), 12., Tone::Danger, FontWeight::NORMAL),
-                None => text(
-                    "Changes are saved at once and apply to the next recording or export.",
-                    12.,
-                    Tone::TextTertiary,
-                    FontWeight::NORMAL,
-                ),
+                            this.change(cx, |s| s.force_gdi = *on)
+                        }))),
+                ))
             })
+            .child(setting_row(
+                "Microphone",
+                Some("Record the default microphone with the screen."),
+                end(Switch::new("microphone")
+                    .checked(self.settings.microphone)
+                    .accessibility_label("Record microphone")
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.change(cx, |s| s.microphone = on)
+                    }))),
+            ))
+            .child(folder)
+            .when_some(self.error.clone(), |el, e| el.child(small(e, Tone::Danger)))
     }
 }

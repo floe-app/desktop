@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Write GitHub release notes for the packages in a folder.
 
-Usage: notes.py <version> <dist folder>   (prints Markdown; reads docs/releases/<version>.md if present)
+Usage: notes.py <version> <dist folder> [changes file]
+
+Prints Markdown: the changes (the annotated tag message in the Release workflow), then the
+download table and checksums.
 """
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/floe-app/desktop"
 
 # (platform, suffix, what it is). Rows whose file is missing are left out.
@@ -23,11 +25,10 @@ DOWNLOADS = [
 ]
 
 
-def notes(version: str, dist: Path) -> str:
+def notes(version: str, dist: Path, changes: str = "") -> str:
     out: list[str] = []
-    changes = ROOT / "docs" / "releases" / f"{version}.md"
-    if changes.is_file():
-        out += [changes.read_text(encoding="utf-8").strip(), ""]
+    if changes.strip():
+        out += [changes.strip(), ""]
     out += ["## Downloads", "", "FFmpeg is included in every package. There is nothing else to install.", "",
             "| Platform | File | Notes |", "| --- | --- | --- |"]
     for platform, suffix, note in DOWNLOADS:
@@ -50,6 +51,7 @@ def notes(version: str, dist: Path) -> str:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    sys.stdout.write(notes(sys.argv[1], Path(sys.argv[2])))
+    changes = Path(sys.argv[3]).read_text(encoding="utf-8") if len(sys.argv) == 4 else ""
+    sys.stdout.write(notes(sys.argv[1], Path(sys.argv[2]), changes))

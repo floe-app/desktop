@@ -1,9 +1,7 @@
 //! Offline renderer. Decode → compose → encode is streamed, not buffered per take.
 use super::{Process, Take, err, program};
 use floe_core::{
-    Background, Camera, CameraPath, Rect, Scene, Vec2, auto_zoom_segments,
-    camera::default_camera_spring,
-    dither::{self, PixelFormat},
+    Camera, CameraPath, Rect, Scene, Vec2, auto_zoom_segments, camera::default_camera_spring,
 };
 use serde::Deserialize;
 use std::{
@@ -65,6 +63,10 @@ pub(super) struct Source {
 pub(super) fn probe(path: &Path) -> io::Result<Source> {
     probe_with_log(path, None)
 }
+/// Pixel size of a take's `source.mkv`, read with FFprobe. The source is not modified.
+pub fn source_size(dir: &Path) -> io::Result<(u32, u32)> {
+    probe(&dir.join("source.mkv")).map(|s| (s.w, s.h))
+}
 fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
     // Avoid including the take directory in ordinary FFprobe diagnostics.
     let mut cmd = program("ffprobe");
@@ -122,31 +124,6 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
     })
 }
 
-/// The UI uses the same scene rasterizer as the exporter. Background stays static, so
-/// a stationary ordered-dither grid never swims underneath the recording.
-pub fn backdrop(scene: &Scene, w: u32, h: u32) -> Vec<u8> {
-    match &scene.background {
-        Background::Dither(spec) => dither::render(spec, w, h, 0., PixelFormat::Rgba8),
-        Background::Solid { color } => [color.r, color.g, color.b, 255].repeat((w * h) as usize),
-        Background::Gradient { from, to, angle } => {
-            let field = dither::Field::Linear { angle: *angle };
-            let mut out = Vec::with_capacity((w * h * 4) as usize);
-            for y in 0..h {
-                for x in 0..w {
-                    let t = field.tone(
-                        (x as f32 + 0.5) / w as f32,
-                        (y as f32 + 0.5) / h as f32,
-                        w as f32 / h as f32,
-                        0.,
-                    );
-                    let c = from.mix(*to, t);
-                    out.extend([c.r, c.g, c.b, 255])
-                }
-            }
-            out
-        }
-    }
-}
 struct FrameLayout {
     w: usize,
     h: usize,
@@ -159,7 +136,7 @@ struct FrameLayout {
 }
 impl FrameLayout {
     fn new(w: usize, h: usize, scene: &Scene) -> Self {
-        let pad = (scene.padding.clamp(0., 0.25) * w.min(h) as f32).round();
+        let pad = (scene.padding.clamp(0., Scene::MAX_PADDING) * w.min(h) as f32).round();
         let area = Rect::new(0., 0., w as f32, h as f32)
             .inset(pad)
             .fit_aspect(w as f32 / h as f32);
@@ -171,7 +148,7 @@ impl FrameLayout {
         );
         let iw = iw.min(w - x);
         let ih = ih.min(h - y);
-        let radius = scene.corner_radius.clamp(0., 0.08) * iw.min(ih) as f32;
+        let radius = scene.corner_radius.clamp(0., Scene::MAX_CORNER_RADIUS) * iw.min(ih) as f32;
         let rows = (0..ih)
             .map(|j| {
                 let dy = (radius - (j.min(ih - 1 - j) as f32 + 0.5)).max(0.);
@@ -182,7 +159,7 @@ impl FrameLayout {
         // If even a zoomed frame covers every pixel, there is no matte to render.
         let full_bleed = (x, y, iw, ih) == (0, 0, w, h) && radius == 0.;
         let base = (!full_bleed).then(|| {
-            let mut base = backdrop(scene, w as u32, h as u32);
+            let mut base = scene.background.render(w as u32, h as u32);
             let spread = (h.min(w) as f32 * 0.027).max(1.);
             for j in 0..h {
                 for i in 0..w {
