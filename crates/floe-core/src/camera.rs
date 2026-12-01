@@ -23,6 +23,11 @@ const FOLLOW_LOOKAHEAD: f64 = 0.3;
 /// movement, which is tiring to watch.
 const FOLLOW_DEAD_ZONE: f32 = 0.45;
 
+/// Distance (surface units) under which a camera spring counts as arrived,
+/// about 0.04 px on a 4K frame. A spring only approaches its target, so
+/// without this the camera would never return exactly to rest after a zoom.
+const REST: f32 = 1e-5;
+
 /// A view onto the normalised recording surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
@@ -166,9 +171,9 @@ impl CameraPath {
             };
 
             if frame > 0 {
-                x.step(target.center.x, spring, dt);
-                y.step(target.center.y, spring, dt);
-                scale.step(target.scale, spring, dt);
+                step_to_rest(&mut x, target.center.x, spring, dt);
+                step_to_rest(&mut y, target.center.y, spring, dt);
+                step_to_rest(&mut scale, target.scale, spring, dt);
             }
             frames.push(
                 Camera {
@@ -193,6 +198,14 @@ impl CameraPath {
             return last;
         }
         self.frames[index].lerp(self.frames[index + 1], frame - index as f32)
+    }
+}
+
+/// Advances `spring` and lands it on `target` once it is close and nearly still.
+fn step_to_rest(spring: &mut Spring, target: f32, params: &SpringParams, dt: f32) {
+    spring.step(target, params, dt);
+    if (spring.value - target).abs() < REST && (spring.velocity * dt).abs() < REST {
+        *spring = Spring::at(target);
     }
 }
 
@@ -286,6 +299,25 @@ mod tests {
             .map(|i| (path.at((i + 1) as f64 / 60.0).scale - path.at(i as f64 / 60.0).scale).abs())
             .fold(0.0f32, f32::max);
         assert!(biggest_jump < 0.06, "jump {biggest_jump}");
+    }
+
+    #[test]
+    fn camera_comes_back_exactly_to_rest_after_a_zoom() {
+        let point = Vec2::new(0.3, 0.4);
+        let segments = [segment(1.0, 3.0, ZoomFocus::Fixed { point })];
+        let path = CameraPath::build(
+            10.0,
+            &segments,
+            &SmoothedCursor::resting(),
+            &default_camera_spring(),
+            60.0,
+        );
+        // Once settled, every later frame is the rest camera, not a near miss.
+        let settled = (180..600)
+            .find(|&i| path.at(i as f64 / 60.0) == Camera::IDENTITY)
+            .expect("the camera never settled");
+        assert!(settled < 330, "settled only at frame {settled}");
+        assert!((settled..600).all(|i| path.at(i as f64 / 60.0) == Camera::IDENTITY));
     }
 
     #[test]
