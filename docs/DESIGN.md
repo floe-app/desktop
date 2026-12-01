@@ -1,22 +1,50 @@
-# The Floe studio
+# Studio design
 
-The desktop is the content, and Floe does not frame it: new takes have no background, padding or watermark. The Floe mark belongs to the app and never appears in an exported MP4.
+How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`, and the shared pieces built from them (text roles, list rows, setting rows, shortcut tooltips) live in `crates/floe-ui/src/ui.rs`.
 
-The studio has three jobs: start or stop a capture; inspect a recording; export without touching the original. Record and Stop belong in the same place. The idle state is deliberately not a fabricated desktop or sample frame. A still should have a source: show it only after decoding a saved take. Wording and controls must distinguish a still, a raw source, and a finished export. A keyboard shortcut advertised in the app must do something in the current window, and an inaccessible platform feature must not look like a working toggle.
+## Principles
 
-Keep off-screen work off the UI thread. Capturing does not require generating scene thumbnails, decoding the latest take, compositing a cursor, or computing the camera path. Capture time should update only as precisely as the digits we display. During export the caller streams decoded frames; the source and take metadata remain read-only. Version-1 metadata, including older dither settings, stays readable; backward compatibility is not a reason to expose the old picker.
+- The studio does three things: start and stop a recording, show a take, and export it without changing the original.
+- The recording is the content. New takes have no background, padding or watermark, and the Floe mark never appears in an export.
+- Only show real frames. Before a take is decoded, the stage stays empty instead of showing a sample image. Labels distinguish a preview still, the raw source and a finished export.
+- A shortcut shown in the app works in the current window. A feature the platform can't support is disabled with its reason, not shown as a working toggle.
+- Slow work stays off the UI thread. Recording does not generate thumbnails, decode takes, draw the pointer or compute the camera path. The elapsed time updates only as often as its displayed digits change.
 
-## Look
+## Layout
 
-The recorded frame is the content and the studio around it stays quiet. One window, no cards: a top bar, the take list, the frame with one bar of actions under it, and a status line.
+- One window with no cards: a top bar, the takes list, the frame with one row of actions under it, and a status line.
+- From 820 px wide, the takes list is a sidebar next to the frame and only the list scrolls. In narrower windows the frame, its actions and the takes stack in one scrolling column, with the frame at 16:9.
+- Nothing shifts when state changes. Record has one fixed width for Record, Cancel, Stop and Saving…. The three take actions share one fixed width, so Show MP4, Reading…, Clear frame and Exporting… don't push their neighbours. The status line keeps its height when empty and wraps long messages. List rows reserve the edge that keyboard focus colours.
+- Floe adds no animations of its own. State changes are drawn immediately.
 
-- **Colour.** Hue-free, near-black surfaces step up in lightness: Canvas behind the frame, Surface for the window, then Hover, Raised (the selected take, secondary buttons) and RaisedHover. Menus and tooltips float on Overlay. Regions are separated by one hairline, never by shadows. Text has two levels, Text and TextMuted. Teal is the only accent: the primary button, keyboard focus and switches that are on. Red marks a live recording and nothing else. Errors (muted red) and warnings (amber) are text: in the status line, and for a folder error inside Settings.
-- **Emphasis.** One filled accent button on screen: Record, which becomes Stop in the same place. Export is a secondary button, and becomes the primary action only where capture is unavailable. There, Record stays in its place, disabled, with the reason beside it. A selected take is shown by a fill alone, not by a colour change plus a check mark or icon. There are no decorative icons.
-- **Type.** The platform interface face (Segoe UI, the macOS system font, Inter on Linux when installed) at 13 px; notes and the status line at 12 px; medium weight only for setting names. Line height is 1.4 times the size. The elapsed time and the takes folder path use a monospace face.
-- **Space and shape.** Spacing steps of 2, 4, 8, 12 and 16 px. Controls and rows have a 6 px radius; the frame and dialogs 10 px.
-- **Stillness.** Floe adds no animation of its own; a state change is drawn at once. Nothing moves when state changes: Record has a fixed width for Record, Cancel, Stop and Saving…, the three take actions share one fixed width so Show MP4, Reading…, Clear frame and Exporting… do not push their neighbours, the status line keeps a line of height when empty (a message too long for one line wraps rather than being cut), and list rows reserve the edge that keyboard focus colours.
-- **Layout.** From 820 px wide, the take list sits in a sidebar beside the frame and only the list scrolls. Narrower windows stack the frame, its actions and the takes in one scrolling column, with the frame at 16:9.
-- **Words.** Each thing is said once. Regions carry no headings that repeat what the layout shows, and state the window already shows is not narrated. The status line reports events (a saved take and its measured rate, a finished export, an error); errors say what happened and what to do next. Tooltips appear on controls that have a shortcut and show it.
-- **Keyboard.** R records and stops where capture is supported, P previews or clears a frame, E exports, Ctrl+, (Cmd+, on macOS) opens Settings. The take list is a single tab stop; Up, Down, Home and End move the selection.
+## Colour
 
-Tokens live in `crates/floe-ui/src/design.rs` and the shared pieces built from them (text roles, list rows, setting rows, shortcut tooltips) in `crates/floe-ui/src/ui.rs`. GPUI Kit components get the palette through `install_theme`, which maps every Kit colour to a token. A unit test there checks every text and background pair the studio draws (4.5:1 for text, 3:1 for the focus edge and the recording mark); disabled controls are exempt.
+- Surfaces are neutral near-black and step up in lightness: Canvas behind the frame, Surface for the window, then Hover, Raised (the selected take, secondary buttons) and RaisedHover. Menus and tooltips use Overlay.
+- Regions are separated by a single hairline, never by shadows.
+- Text has two levels: Text and TextMuted.
+- Teal is the only accent: the primary button, keyboard focus and switches that are on.
+- Red marks a live recording and nothing else. Errors (muted red) and warnings (amber) appear only as text, in the status line or, for a folder error, in Settings.
+- GPUI Kit components get the palette through `install_theme`, which maps every Kit colour to a token. A unit test checks every text and background pair the studio draws: 4.5:1 for text, 3:1 for the focus edge and the recording mark. Disabled controls are exempt.
+
+## Controls
+
+- There is one filled accent button on screen: Record, which becomes Stop in the same place.
+- Export is a secondary button. Where recording is unavailable, Export becomes the primary action and Record stays in place, disabled, with the reason next to it.
+- A selected take is shown by its fill alone, without a check mark or icon. There are no decorative icons.
+
+## Type and spacing
+
+- The platform UI font (Segoe UI on Windows, the system font on macOS, Inter on Linux when installed) at 13 px. Notes and the status line use 12 px. Medium weight is used only for setting names. Line height is 1.4× the size.
+- The elapsed time and the takes folder path use a monospace font.
+- Spacing steps are 2, 4, 8, 12 and 16 px. Controls and rows have a 6 px radius, the frame and dialogs 10 px.
+
+## Text
+
+- Say each thing once. Regions have no headings that repeat what the layout already shows, and the app doesn't describe state the window already shows.
+- The status line reports events: a saved take with its measured frame rate, a finished export, an error. Error messages say what happened and what to do next.
+- Controls with a shortcut have a tooltip that shows it.
+
+## Keyboard
+
+- R starts and stops recording where capture is supported. P previews or clears a frame. E exports. Ctrl+, (Cmd+, on macOS) opens Settings.
+- The takes list is a single tab stop. Up, Down, Home and End move the selection.
