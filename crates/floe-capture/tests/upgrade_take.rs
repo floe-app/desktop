@@ -1,5 +1,5 @@
 //! An on-disk version-1 take stays readable and export never migrates it in place.
-use floe_capture::{Settings, Take, export, preview};
+use floe_capture::{Settings, Take, TakeInfo, export, preview, source_size, take_info};
 use floe_core::Scene;
 use std::{env, fs, path::PathBuf, process::Command, time::SystemTime};
 
@@ -42,6 +42,14 @@ fn alpha_take_opens_and_exports_without_rewriting_the_original() {
     let json = dir.0.join("take.json");
     fs::write(&json, metadata).unwrap();
     let old: Take = serde_json::from_slice(metadata).unwrap();
+    assert_eq!(
+        take_info(&dir.0).unwrap(),
+        TakeInfo {
+            duration: 1.0,
+            fps: 30
+        }
+    );
+    assert_eq!(source_size(&dir.0).unwrap(), (160, 90));
     let old_frame = preview(&dir.0, &old.scene).unwrap();
     let clean = Scene::default();
     let new_frame = preview(&dir.0, &clean).unwrap();

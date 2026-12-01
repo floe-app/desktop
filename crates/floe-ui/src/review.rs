@@ -6,26 +6,20 @@ pub(super) struct ReviewImage {
     pub time: f64,
     pub image: Arc<RenderImage>,
 }
+/// RenderImage expects BGRA bytes in an RgbaImage container.
+fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        p.swap(0, 2)
+    }
+    Arc::new(RenderImage::new([image::Frame::new(
+        image::RgbaImage::from_raw(w, h, pixels).expect("complete image"),
+    )]))
+}
 impl Studio {
     pub(super) fn clear_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(old) = self.review.take() {
             cx.drop_image(old.image, Some(w))
         }
-    }
-    pub(super) fn review_button(&self, cx: &Context<Self>) -> impl IntoElement {
-        Button::new("review")
-            .outline()
-            .label(if self.reading {
-                "Reading…"
-            } else if self.review.is_some() {
-                "Reset preview"
-            } else {
-                "Preview frame"
-            })
-            .tooltip("Preview a frame (P)")
-            .loading(self.reading)
-            .disabled(self.busy() || self.take.is_none())
-            .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx)))
     }
     pub(super) fn request_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {

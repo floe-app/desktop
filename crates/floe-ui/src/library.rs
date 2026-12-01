@@ -1,0 +1,314 @@
+//! The take list: when each take started and how long it runs. Metadata is read off
+//! the UI thread; a row shows what is known so far and never blocks selection.
+use super::*;
+use chrono::{DateTime, Datelike, Local};
+use floe_capture::TakeInfo;
+use std::time::SystemTime;
+
+pub(super) struct TakeEntry {
+    pub path: PathBuf,
+    started: Option<SystemTime>,
+    pub info: Option<TakeInfo>,
+    /// Source size in pixels, probed when the take is first selected.
+    pub size: Option<(u32, u32)>,
+    probed: bool,
+    focus: FocusHandle,
+}
+
+/// Take directories in the library, newest first.
+fn scan(settings: &Settings) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(settings.library()?) {
+        Ok(it) => it,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut v = Vec::new();
+    for e in entries {
+        let p = e?.path();
+        if p.join("take.json").is_file() {
+            v.push(p)
+        }
+    }
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(v)
+}
+
+/// `m:ss`, or `h:mm:ss` from one hour.
+pub(super) fn clock(seconds: u64) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// "Today 14:32", "Yesterday 09:10", a weekday within the last week, then a date.
+fn started_label(started: DateTime<Local>, now: DateTime<Local>) -> String {
+    let time = started.format("%H:%M");
+    match (now.date_naive() - started.date_naive()).num_days() {
+        0 => format!("Today {time}"),
+        1 => format!("Yesterday {time}"),
+        2..=6 => format!("{} {time}", started.format("%A")),
+        _ if started.year() == now.year() => format!("{} {time}", started.format("%-d %b")),
+        _ => format!("{} {time}", started.format("%-d %b %Y")),
+    }
+}
+
+impl TakeEntry {
+    fn title(&self, now: DateTime<Local>) -> String {
+        match self.started {
+            Some(t) => started_label(t.into(), now),
+            None => name(&self.path),
+        }
+    }
+    fn length(&self) -> Option<String> {
+        self.info.map(|i| clock(i.duration.max(0.).round() as u64))
+    }
+}
+
+impl Studio {
+    pub(super) fn refresh_takes(&mut self, cx: &mut Context<Self>) {
+        let paths = match scan(&self.settings) {
+            Ok(paths) => paths,
+            Err(e) => {
+                // List nothing rather than the takes of a folder that is no longer chosen.
+                self.takes.clear();
+                self.take = None;
+                self.output = None;
+                self.unreadable = true;
+                let next = if std::env::var_os("FLOE_LIBRARY").is_some() {
+                    "Set FLOE_LIBRARY to another folder."
+                } else {
+                    "Choose another folder in Settings."
+                };
+                self.message =
+                    Notice::error(format!("Could not read the takes folder: {e}. {next}"));
+                return;
+            }
+        };
+        // The folder reads again: its error no longer applies.
+        if std::mem::replace(&mut self.unreadable, false) {
+            self.message = Notice::default();
+        }
+        let mut old = std::mem::take(&mut self.takes);
+        self.takes = paths
+            .into_iter()
+            .map(|path| match old.iter().position(|t| t.path == path) {
+                Some(i) => old.swap_remove(i),
+                None => TakeEntry {
+                    started: floe_capture::take_started(&path),
+                    path,
+                    info: None,
+                    size: None,
+                    probed: false,
+                    focus: cx.focus_handle(),
+                },
+            })
+            .collect();
+        if !self
+            .take
+            .as_ref()
+            .is_some_and(|p| self.takes.iter().any(|t| &t.path == p))
+        {
+            self.take = self.takes.first().map(|t| t.path.clone());
+            self.output = None
+        }
+        self.load_info(cx);
+        self.load_size(cx);
+    }
+
+    /// Length and rate of every take not read yet, in one background job.
+    fn load_info(&mut self, cx: &mut Context<Self>) {
+        let missing: Vec<PathBuf> = self
+            .takes
+            .iter()
+            .filter(|t| t.info.is_none())
+            .map(|t| t.path.clone())
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let job = cx.background_executor().spawn(async move {
+            missing
+                .into_iter()
+                .map(|p| {
+                    let info = floe_capture::take_info(&p).ok();
+                    (p, info)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let found = job.await;
+            let _ = this.update(cx, |s, cx| {
+                for (path, info) in found {
+                    if let Some(t) = s.takes.iter_mut().find(|t| t.path == path) {
+                        t.info = info
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+
+    /// Source size of the selected take, probed once.
+    fn load_size(&mut self, cx: &mut Context<Self>) {
+        let Some(t) = self
+            .takes
+            .iter_mut()
+            .find(|t| Some(&t.path) == self.take.as_ref() && !t.probed)
+        else {
+            return;
+        };
+        t.probed = true;
+        let path = t.path.clone();
+        let job = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { floe_capture::source_size(&path).ok() }
+        });
+        cx.spawn(async move |this, cx| {
+            let size = job.await;
+            let _ = this.update(cx, |s, cx| {
+                if let Some(t) = s.takes.iter_mut().find(|t| t.path == path) {
+                    t.size = size;
+                    cx.notify()
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn selected(&self) -> Option<&TakeEntry> {
+        let p = self.take.as_ref()?;
+        self.takes.iter().find(|t| &t.path == p)
+    }
+
+    fn select(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.takes.get(i).map(|t| t.path.clone()) else {
+            return;
+        };
+        if self.busy() || self.take.as_ref() == Some(&path) {
+            return;
+        }
+        self.clear_review(w, cx);
+        self.take = Some(path);
+        self.output = None;
+        self.load_size(cx);
+        cx.notify()
+    }
+
+    /// Up, Down, Home and End move the selection and keyboard focus together.
+    fn step(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let n = self.takes.len();
+        if self.busy() || n == 0 || e.keystroke.modifiers.modified() {
+            return;
+        }
+        let at = self
+            .take
+            .as_ref()
+            .and_then(|p| self.takes.iter().position(|t| &t.path == p))
+            .unwrap_or(0);
+        let next = match e.keystroke.key.as_str() {
+            "up" => at.saturating_sub(1),
+            "down" => (at + 1).min(n - 1),
+            "home" => 0,
+            "end" => n - 1,
+            _ => return,
+        };
+        self.select(next, w, cx);
+        self.takes[next].focus.focus(w, cx);
+        cx.stop_propagation();
+    }
+
+    /// The list is one tab stop (the selected take); arrow keys move within it.
+    pub(super) fn take_list(&self, cx: &Context<Self>) -> Div {
+        let busy = self.busy();
+        let n = self.takes.len();
+        let now = Local::now();
+        let mut group = col()
+            .id("takes")
+            .role(Role::RadioGroup)
+            .aria_label("Takes")
+            .gap(px(space::XXS))
+            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| s.step(e, w, cx)));
+        if n == 0 && !self.unreadable {
+            group = group.child(
+                text(
+                    if self.supported {
+                        "No takes yet"
+                    } else {
+                        "No takes in this folder"
+                    },
+                    Tone::TextMuted,
+                )
+                .px(px(space::S)),
+            );
+        }
+        for (i, t) in self.takes.iter().enumerate() {
+            let selected = self.take.as_ref() == Some(&t.path);
+            let title = t.title(now);
+            let length = t.length();
+            let spoken = match &length {
+                Some(l) => format!("{title}, {l}"),
+                None => title.clone(),
+            };
+            let line = list_row(("take", i), selected)
+                .role(Role::RadioButton)
+                .aria_label(spoken)
+                .aria_toggled(selected.into())
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(n)
+                .child(text(title, Tone::Text).min_w_0().flex_1().truncate())
+                .children(length.map(|l| text(l, Tone::TextMuted).flex_none()));
+            if busy {
+                group = group.child(line);
+                continue;
+            }
+            let line = line
+                .track_focus(&t.focus.clone().tab_stop(selected))
+                .when(!selected, |el| el.hover(|s| s.bg(Tone::Hover)))
+                .focus_visible(|s| s.border_color(Tone::Accent))
+                .on_click(cx.listener(move |s, _, w, cx| s.select(i, w, cx)));
+            group = group.child(focus::reveal(&self.scroll, &t.focus, line));
+        }
+        col()
+            .gap(px(space::XS))
+            .child(small("Takes", Tone::TextMuted).px(px(space::S)))
+            .child(group)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clock, started_label};
+    use chrono::{Local, TimeZone};
+
+    #[test]
+    fn lengths_read_like_a_clock() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(42), "0:42");
+        assert_eq!(clock(605), "10:05");
+        assert_eq!(clock(3725), "1:02:05");
+    }
+
+    #[test]
+    fn start_times_name_the_day_people_think_of() {
+        let at = |y, mo, d, h, mi| Local.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap();
+        let now = at(2026, 11, 30, 15, 0);
+        assert_eq!(started_label(at(2026, 11, 30, 14, 32), now), "Today 14:32");
+        assert_eq!(
+            started_label(at(2026, 11, 29, 9, 10), now),
+            "Yesterday 09:10"
+        );
+        assert_eq!(
+            started_label(at(2026, 11, 26, 18, 2), now),
+            "Thursday 18:02"
+        );
+        assert_eq!(started_label(at(2026, 10, 21, 18, 2), now), "21 Oct 18:02");
+        assert_eq!(
+            started_label(at(2025, 12, 31, 8, 0), now),
+            "31 Dec 2025 08:00"
+        );
+    }
+}

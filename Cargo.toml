@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = ["crates/floe"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Floe contributors"]
@@ -15,7 +15,6 @@ publish = false
 [workspace.dependencies]
 # --- internal crates ---------------------------------------------------------
 floe-core = { path = "crates/floe-core" }
-floe-dither = { path = "crates/floe-dither" }
 floe-capture = { path = "crates/floe-capture" }
 floe-ui = { path = "crates/floe-ui" }
 
@@ -30,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Local dates in the take list. Already in the lock file through GPUI Kit.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
@@ -40,8 +41,7 @@ todo = "deny"
 too_many_arguments = "allow"
 type_complexity = "allow"
 
-# Optimise dependencies even in debug builds: GPUI's text shaping, layout and
-# our dither rasteriser are painfully slow at opt-level 0.
+# GPUI's text shaping and layout are too slow at opt-level 0.
 [profile.dev.package."*"]
 opt-level = 2
 

@@ -39,10 +39,10 @@ Add `--appimagetool`, `--runtime` and `--nfpm` (see the Package workflow for the
 
 ## Publish
 
-Merge the tested changes to the default branch. For version-specific notes, commit `docs/releases/<version>.md` first; it becomes the top of the release text, followed by a download table and the checksums. Then push the tag:
+Merge the tested changes to the default branch, then push an annotated tag. Its message is the change list at the top of the release text, followed by a download table and the checksums:
 
 ```bash
-git tag -a v0.3.0 -m "Floe 0.3.0"
+git tag -a v0.3.0 -F changes.md   # or -m "..." for a one-line note
 git push origin v0.3.0
 ```
 
