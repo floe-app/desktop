@@ -1,0 +1,79 @@
+# Architecture
+
+This page explains how a recording becomes an exported video, and lists the rules the code relies on. Read it before changing capture, export or the take format.
+
+## Crates
+
+```text
+floe (binary)
+└── floe-ui          studio window (GPUI)
+    ├── floe-capture capture, takes, settings, FFmpeg, export
+    │   └── floe-core
+    └── floe-core    cursor smoothing, auto-zoom, camera, scenes
+```
+
+- **`floe-core`** has no UI or platform code. It turns a pointer track into a smoothed cursor path, clicks into zoom segments, and both into a camera position for every frame. It is tested on its own.
+- **`floe-capture`** runs FFmpeg to record and export, owns the take folder format and the user settings, and on Windows samples the pointer and picks the monitor and encoder.
+- **`floe-ui`** is the studio: record and stop, the takes list, preview and export. It never decodes or encodes on the UI thread.
+
+## Recording
+
+1. Floe creates a new take folder, `Take-<unix millis>-<n>`, in the takes folder.
+2. FFmpeg captures the screen into `source.mkv`:
+   - Windows: Desktop Duplication (`ddagrab`) or GDI (`gdigrab`), encoded with a hardware encoder when one works, otherwise `libx264`. The pointer is not drawn into the video.
+   - Linux: `x11grab`, with the pointer drawn into the video.
+   - macOS (experimental): `avfoundation`, with the pointer drawn into the video.
+3. On Windows, Floe samples the pointer position and clicks in physical desktop coordinates while FFmpeg records.
+4. On stop, FFmpeg finalizes the file. The pointer track is trimmed to the recorded media interval and `take.json` is written. The take appears in the studio once `take.json` exists.
+
+If a Windows hardware capture path fails in its first 5 seconds, Floe retries once with `gdigrab` and `libx264` on the same display. The file from the failed attempt is kept as `source-attempt-1.mkv`.
+
+## Take folder
+
+```text
+Take-…/
+├── source.mkv        captured screen
+├── capture.log       capture diagnostics
+├── take.json         version, scene, pointer track, duration, frame rate
+└── renders/Take-…/   one folder per export
+    ├── decode.log
+    ├── render.log
+    └── Floe.mp4
+```
+
+`take.json` is version 1. Version-1 takes from older releases, including ones with dither backgrounds, must keep loading and exporting. `crates/floe-capture/tests/upgrade_take.rs` covers this.
+
+## Export
+
+Export streams frames through three stages. Nothing is buffered per take.
+
+```text
+source.mkv ──ffmpeg decode──▶ RGBA frames ──compose (Rust)──▶ RGBA frames ──ffmpeg libx264──▶ Floe.mp4
+```
+
+1. **Probe.** `ffprobe` reads the source size, duration and audio streams.
+2. **Plan.** `floe-core` builds the smoothed cursor path, the zoom segments from the clicks and the camera path, sampled at the take's frame rate.
+3. **Decode.** FFmpeg decodes `source.mkv` to raw RGBA at the output size and the take's frame rate.
+4. **Compose.** For each frame, `FrameLayout` in `floe-capture/src/export.rs` draws the scene background, samples the camera's viewport of the source with bilinear filtering and draws the pointer. A frame with no zoom and no scene framing is copied as is.
+5. **Encode.** FFmpeg encodes H.264 (`yuv420p`) and re-encodes the microphone track from the source as AAC.
+6. **Publish.** The export is written as `render.partial.mp4` and renamed to `Floe.mp4` only after the decoded frame count matches the source duration.
+
+The preview in the studio uses the same compose step on a single decoded frame.
+
+### Camera
+
+Zoom segments come from clicks: each click starts a segment 0.45 s before it and holds 1.6 s after it, and clicks less than 1.2 s apart merge into one segment. While a segment is active, the camera targets 2× magnification and follows the pointer with a dead zone. Three critically damped springs (centre x, centre y and scale) move the camera towards its target, so motion stays continuous when the target changes. A spring that is within 1e-5 of its target and nearly still is set exactly to the target. This lets the camera return to rest after a zoom.
+
+## FFmpeg
+
+Floe looks for `ffmpeg` and `ffprobe` in this order: `FLOE_FFMPEG_DIR`, the folder of the Floe executable (Windows, macOS app bundle), `../lib/floe` next to it (Linux packages), then `PATH`. `scripts/ffmpeg.sh` produces the pinned build that the packages and CI use.
+
+## Rules the code relies on
+
+- `source.mkv` and `take.json` are never written after a take is saved. Each export goes to a new `renders/Take-…/` folder.
+- Version-1 takes, including dither backgrounds, keep loading and exporting. Their pickers stay removed from the UI.
+- Decoding, export and capture control run off the UI thread.
+- Every shortcut the app advertises works. An unavailable feature is disabled with its reason, not shown as working.
+- Colours and sizes come only from the tokens in `crates/floe-ui/src/design.rs`. Remove a token together with its last use. The contrast tests there must pass.
+- Windows capture never silently records a different display. A hardware path that fails in its first 5 seconds falls back once to `gdigrab` and `libx264`.
+- `capture.log` keys and the take file formats stay stable. Cover format changes with tests.
