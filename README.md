@@ -54,7 +54,7 @@ Builds are not code-signed yet. On Windows, if SmartScreen warns you, choose **M
 | :-- | :-: | :-: | :-: |
 | Screen recording | ✅ | ✅ X11 | 🧪 |
 | Microphone | ✅ | ✅ | 🧪 |
-| Auto-zoom and smooth cursor | ✅ | Planned | Planned |
+| Auto-zoom and smooth cursor | ✅ | Not yet | Not yet |
 
 🧪 experimental. On Linux the pointer is part of the captured video for now, so it cannot be smoothed or followed by the camera.
 
