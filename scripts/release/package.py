@@ -41,18 +41,14 @@ APP_ID = "app.floe.desktop"
 MAINTAINER = "tr1xdev <55844996+tr1xdev@users.noreply.github.com>"
 HOMEPAGE = "https://github.com/floe-app/desktop"
 SUMMARY = "Screen recorder with a native studio and smooth pointer motion"
-DESCRIPTION = (
-    "Floe records your desktop, lets you choose how the pointer moves and exports a silent "
-    "H.264 MP4. FFmpeg is included, so there is nothing else to install."
-)
+DESCRIPTION = "Floe records your desktop and exports it as an H.264 MP4."
 NOTICES = ("THIRD-PARTY-NOTICES.txt", "LICENSE-FFmpeg.txt", "BUILD-FFmpeg.txt")
 EPOCH = (1980, 1, 1, 0, 0, 0)
 
 WINDOWS_README = """\
 Floe {version} for Windows x64 (portable)
 
-Double-click floe.exe. Nothing else needs to be installed: ffmpeg.exe and ffprobe.exe in this
-folder are used for recording and export. Keep all files together.
+Double-click floe.exe. Keep all files in this folder together.
 
 Prefer an installer with a Start menu entry and clean uninstall? Download
 floe-{version}-windows-x86_64.msi from the same release page instead.
@@ -68,8 +64,8 @@ Third-party software: see THIRD-PARTY-NOTICES.txt.
 LINUX_README = """\
 Floe {version} for Linux x86_64 (portable archive)
 
-Run ./bin/floe from this folder. FFmpeg is included in lib/floe, so nothing else needs to be
-installed. Recording needs an X11 session (on Wayland, choose an X11/Xorg session at login).
+Run ./bin/floe from this folder. Recording needs an X11 session (on Wayland, choose an
+X11/Xorg session at login).
 
 To add Floe to your application menu for the current user:
 

@@ -29,8 +29,7 @@ def notes(version: str, dist: Path, changes: str = "") -> str:
     out: list[str] = []
     if changes.strip():
         out += [changes.strip(), ""]
-    out += ["## Downloads", "", "FFmpeg is included in every package. There is nothing else to install.", "",
-            "| Platform | File | Notes |", "| --- | --- | --- |"]
+    out += ["## Downloads", "", "| Platform | File | Notes |", "| --- | --- | --- |"]
     for platform, suffix, note in DOWNLOADS:
         name = f"floe-{version}-{suffix}"
         if (dist / name).is_file():
