@@ -133,8 +133,19 @@ struct FrameLayout {
     ih: usize,
     rows: Vec<(usize, usize)>,
     base: Option<Vec<u8>>,
+    /// Size of the decoded frames passed to `compose`. Equal to the output size
+    /// unless the exporter decodes larger so zoomed frames show real source
+    /// detail instead of an upscaled copy of an already downscaled frame.
+    sw: usize,
+    sh: usize,
 }
 impl FrameLayout {
+    /// Composes from decoded frames of `sw`×`sh` pixels instead of the output size.
+    fn with_source(mut self, sw: usize, sh: usize) -> Self {
+        self.sw = sw.max(1);
+        self.sh = sh.max(1);
+        self
+    }
     fn new(w: usize, h: usize, scene: &Scene) -> Self {
         let pad = (scene.padding.clamp(0., Scene::MAX_PADDING) * w.min(h) as f32).round();
         let area = Rect::new(0., 0., w as f32, h as f32)
@@ -189,6 +200,8 @@ impl FrameLayout {
             ih,
             rows,
             base,
+            sw: w,
+            sh: h,
         }
     }
     /// A camera this close to rest moves no output pixel by more than a quarter, so it is
@@ -206,37 +219,48 @@ impl FrameLayout {
     }
     fn compose(&self, src: &[u8], cam: Camera, cursor: Option<Vec2>, size: f32, out: &mut [u8]) {
         let cam = self.settled(cam);
-        if self.base.is_none() && cam == Camera::IDENTITY {
+        let same_size = (self.sw, self.sh) == (self.w, self.h);
+        if self.base.is_none() && cam == Camera::IDENTITY && same_size {
             out.copy_from_slice(src);
         } else {
             if let Some(base) = &self.base {
                 out.copy_from_slice(base);
             }
-            // Bilinear sampling. Nearest-pixel sampling duplicates and drops source rows
-            // and columns, and while the camera moves those seams crawl across the frame.
+            // Separable Catmull-Rom resampling, widened by the footprint when the
+            // output is smaller than the source. Bilinear blurs fine detail by an
+            // amount that depends on the sub-pixel offset, so during slow camera
+            // moves text pulsed between soft and sharp; nearest-pixel sampling
+            // duplicates and drops rows and columns, and those seams crawl.
             let view = cam.viewport();
-            let xs = taps(view.x, view.w, self.iw, self.w);
-            let ys = taps(view.y, view.h, self.ih, self.h);
-            let stride = self.w * 4;
+            let xs = taps(view.x, view.w, self.iw, self.sw);
+            let ys = taps(view.y, view.h, self.ih, self.sh);
+            let stride = self.sw * 4;
             // Source columns the viewport reads, blended vertically once per row.
-            let first = xs.first().map_or(0, |t| t.a) * 4;
-            let end = xs.last().map_or(0, |t| t.b + 1) * 4;
-            let mut blend = vec![0u32; end - first];
-            for (y, (&(a, b), ty)) in self.rows.iter().zip(&ys).enumerate() {
-                let top = &src[ty.a * stride + first..ty.a * stride + end];
-                let bottom = &src[ty.b * stride + first..ty.b * stride + end];
-                let (y0, y1) = (256 - ty.wb, ty.wb);
-                for ((v, &t), &u) in blend.iter_mut().zip(top).zip(bottom) {
-                    *v = t as u32 * y0 + u as u32 * y1;
+            let first = xs.span.0 * 4;
+            let end = xs.span.1 * 4;
+            let mut blend = vec![0i32; end - first];
+            for (y, &(a, b)) in self.rows.iter().enumerate() {
+                let (top, weights) = ys.tap(y);
+                blend.fill(0);
+                for (k, &wy) in weights.iter().enumerate() {
+                    let line = &src[(top + k) * stride + first..(top + k) * stride + end];
+                    for (v, &s) in blend.iter_mut().zip(line) {
+                        *v += s as i32 * wy;
+                    }
                 }
                 let row = &mut out[((self.y + y) * self.w + self.x) * 4..][..self.iw * 4];
                 for x in a..b {
-                    let tx = xs[x];
-                    let (x0, x1) = (256 - tx.wb, tx.wb);
-                    let (l, r) = (tx.a * 4 - first, tx.b * 4 - first);
-                    for c in 0..4 {
-                        let sum = blend[l + c] * x0 + blend[r + c] * x1;
-                        row[x * 4 + c] = ((sum + 32768) >> 16) as u8;
+                    let (left, weights) = xs.tap(x);
+                    let base = left * 4 - first;
+                    let mut sum = [0i64; 4];
+                    for (k, &wx) in weights.iter().enumerate() {
+                        for (c, s) in sum.iter_mut().enumerate() {
+                            *s += blend[base + k * 4 + c] as i64 * wx as i64;
+                        }
+                    }
+                    for (c, s) in sum.iter().enumerate() {
+                        row[x * 4 + c] =
+                            ((s + (1 << (2 * ONE_BITS - 1))) >> (2 * ONE_BITS)).clamp(0, 255) as u8;
                     }
                 }
             }
@@ -279,33 +303,92 @@ impl FrameLayout {
         }
     }
 }
-/// One output column or row of the bilinear sampler: the two nearest source pixels
-/// and the weight of the second one, in 256ths.
-#[derive(Clone, Copy)]
-struct Tap {
-    a: usize,
-    b: usize,
-    wb: u32,
+/// Fixed-point precision of filter weights: a weight of 1.0 is `1 << ONE_BITS`.
+const ONE_BITS: u32 = 14;
+
+/// The resampling filter along one axis: for each output pixel, a run of
+/// consecutive source pixels and their weights (fixed point, summing to 1.0).
+struct Filter {
+    /// Per output pixel: first source pixel, offset into `weights`, tap count.
+    taps: Vec<(usize, usize, usize)>,
+    weights: Vec<i32>,
+    /// Source pixels read by any tap: `span.0..span.1`.
+    span: (usize, usize),
+}
+impl Filter {
+    fn tap(&self, i: usize) -> (usize, &[i32]) {
+        let (first, at, len) = self.taps[i];
+        (first, &self.weights[at..at + len])
+    }
 }
 
-/// Taps for `out` output pixels showing the surface span `start..start + span`
+/// Catmull-Rom cubic: interpolates (passes through every sample), reproduces
+/// linear ramps exactly and keeps far more fine detail than bilinear at
+/// half-pixel offsets, so sharpness barely changes as the camera drifts.
+fn catmull_rom(x: f64) -> f64 {
+    let x = x.abs();
+    if x < 1. {
+        (1.5 * x - 2.5) * x * x + 1.
+    } else if x < 2. {
+        ((-0.5 * x + 2.5) * x - 4.) * x + 2.
+    } else {
+        0.
+    }
+}
+
+/// The filter for `out` output pixels showing the surface span `start..start + span`
 /// of a source `src` pixels long. Pixel centres map to pixel centres, so the rest
-/// view samples every source pixel exactly.
-fn taps(start: f32, span: f32, out: usize, src: usize) -> Vec<Tap> {
-    let last = (src - 1) as f64;
-    (0..out)
-        .map(|i| {
-            let pos = ((start as f64 + (i as f64 + 0.5) * span as f64 / out as f64) * src as f64
-                - 0.5)
-                .clamp(0., last);
-            let a = pos.floor() as usize;
-            Tap {
-                a,
-                b: (a + 1).min(src - 1),
-                wb: ((pos - a as f64) * 256.).round() as u32,
+/// view of a same-size source samples every source pixel exactly. When one output
+/// pixel covers more than one source pixel the kernel widens with it, which
+/// averages instead of skipping source pixels (no aliasing, no shimmer).
+fn taps(start: f32, span: f32, out: usize, src: usize) -> Filter {
+    let one = (1i32 << ONE_BITS) as f64;
+    let last = src as isize - 1;
+    let step = span as f64 * src as f64 / out as f64;
+    let width = step.max(1.);
+    let radius = 2. * width;
+    let mut filter = Filter {
+        taps: Vec::with_capacity(out),
+        weights: Vec::with_capacity(out * (2 * radius.ceil() as usize + 1)),
+        span: (usize::MAX, 0),
+    };
+    let mut local = Vec::new();
+    for i in 0..out {
+        // Output pixel centre in source pixel-centre coordinates.
+        let pos = (start as f64 + (i as f64 + 0.5) * span as f64 / out as f64) * src as f64 - 0.5;
+        let lo = (pos - radius).ceil() as isize;
+        let hi = (pos + radius).floor() as isize;
+        let first = lo.clamp(0, last) as usize;
+        let end = hi.clamp(0, last) as usize + 1;
+        local.clear();
+        local.resize(end - first, 0f64);
+        for k in lo..=hi {
+            let w = catmull_rom((k as f64 - pos) / width);
+            if w != 0. {
+                // Pixels past the edge repeat the edge pixel.
+                local[k.clamp(0, last) as usize - first] += w;
             }
-        })
-        .collect()
+        }
+        let total: f64 = local.iter().sum();
+        let at = filter.weights.len();
+        let mut sum = 0;
+        for &w in &local {
+            let w = (w / total * one).round() as i32;
+            filter.weights.push(w);
+            sum += w;
+        }
+        // Put the rounding error on the heaviest tap so flat areas stay exact.
+        let run = &mut filter.weights[at..];
+        if let Some(big) = (0..run.len()).max_by_key(|&k| run[k]) {
+            run[big] += (1 << ONE_BITS) - sum;
+        }
+        filter.taps.push((first, at, end - first));
+        filter.span = (filter.span.0.min(first), filter.span.1.max(end));
+    }
+    if out == 0 {
+        filter.span = (0, 0);
+    }
+    filter
 }
 
 mod render;

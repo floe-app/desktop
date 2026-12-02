@@ -105,6 +105,82 @@ fn a_camera_within_a_fraction_of_a_pixel_of_rest_draws_the_rest_view() {
     assert!(draw(moving) != draw(Camera::IDENTITY));
 }
 
+#[test]
+fn a_larger_source_is_averaged_not_skipped() {
+    // One-pixel stripes at twice the output size. Skipping every other source
+    // column would show solid black or white (and flip as the camera moves);
+    // averaging shows mid grey.
+    let (w, h) = (64, 36);
+    let layout = FrameLayout::new(w, h, &Scene::default()).with_source(2 * w, 2 * h);
+    let source: Vec<u8> = (0..4 * w * h)
+        .flat_map(|i| {
+            let v = if i % 2 == 0 { 0 } else { 255 };
+            [v, v, v, 255]
+        })
+        .collect();
+    let mut out = vec![0; w * h * 4];
+    layout.compose(&source, Camera::IDENTITY, None, 1., &mut out);
+    // The outermost columns repeat the edge source pixel, so skip them.
+    for (i, px) in out.chunks(4).enumerate() {
+        assert_eq!(px[3], 255);
+        if (2..w - 2).contains(&(i % w)) {
+            assert!((118..=137).contains(&px[0]), "pixel {i}: {px:?}");
+        }
+    }
+}
+
+#[test]
+fn fine_detail_keeps_its_contrast_at_every_sub_pixel_offset() {
+    // Two-pixel stripes, slightly zoomed, panned across one source pixel in
+    // tenths. Bilinear lost about a third of the contrast at half-pixel
+    // offsets, so text pulsed soft and sharp while the camera crept.
+    let (w, h) = (64, 36);
+    let layout = FrameLayout::new(w, h, &Scene::default());
+    let source: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let v = if i % w / 2 % 2 == 0 { 0 } else { 255 };
+            [v, v, v, 255]
+        })
+        .collect();
+    let contrast = |offset: f32| {
+        let cam = Camera {
+            center: Vec2::new(0.5 + offset / w as f32, 0.5),
+            scale: 1.02,
+        };
+        let mut out = vec![0; source.len()];
+        layout.compose(&source, cam, None, 1., &mut out);
+        let row = &out[(h / 2 * w + 8) * 4..(h / 2 * w + w - 8) * 4];
+        let values: Vec<u8> = row.chunks(4).map(|px| px[0]).collect();
+        // Mean absolute step between neighbours: high when stripes are crisp.
+        values
+            .windows(2)
+            .map(|p| p[0].abs_diff(p[1]) as f32)
+            .sum::<f32>()
+            / values.len() as f32
+    };
+    let levels: Vec<f32> = (0..10).map(|i| contrast(i as f32 / 10.)).collect();
+    let (lo, hi) = levels
+        .iter()
+        .fold((f32::MAX, 0f32), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    assert!(
+        lo > 0.8 * hi,
+        "contrast pulses between {lo} and {hi}: {levels:?}"
+    );
+}
+
+#[test]
+fn decode_size_feeds_the_zoom_without_exceeding_the_source() {
+    use render::decode_size;
+    let mut scene = Scene::default();
+    scene.zoom.enabled = true;
+    scene.zoom.scale = 2.0;
+    assert_eq!(decode_size(3840, 2160, 1920, 1080, &scene), (3840, 2160));
+    assert_eq!(decode_size(2560, 1440, 1920, 1080, &scene), (2560, 1440));
+    assert_eq!(decode_size(1920, 1080, 1920, 1080, &scene), (1920, 1080));
+    scene.zoom.enabled = false;
+    assert_eq!(decode_size(3840, 2160, 1920, 1080, &scene), (1920, 1080));
+}
+
 struct TestTake(PathBuf);
 impl TestTake {
     fn new(label: &str) -> Self {

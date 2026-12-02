@@ -237,6 +237,20 @@ fn render(
     Ok(result)
 }
 
+/// Size to decode the source at for an `w`×`h` export. With zoom on, zoomed frames
+/// need up to `scale` times the output resolution to show real source detail;
+/// decoding at the output size would upscale an already downscaled frame. Never
+/// larger than the source, and the output size when zoom is off.
+pub(super) fn decode_size(sw: u32, sh: u32, w: u32, h: u32, scene: &Scene) -> (u32, u32) {
+    let zoom = if scene.zoom.enabled {
+        scene.zoom.scale.clamp(1., 4.)
+    } else {
+        1.
+    };
+    let fit = |out: u32, src: u32| ((out as f32 * zoom).ceil() as u32).clamp(out, src.max(out));
+    (fit(w, sw), fit(h, sh))
+}
+
 /// Fit the source inside `bounds` (never upscale) with even dimensions for yuv420p.
 pub(super) fn output_size(w: u32, h: u32, bounds: Option<(u32, u32)>) -> (u32, u32) {
     let ratio = bounds.map_or(1., |(bw, bh)| {
