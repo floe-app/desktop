@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inspect a local Floe take's packet timing without decoding frames or reading pointer samples.
 
-python scripts/inspect-take.py <take directory> [--ffprobe path/to/ffprobe.exe]
+python scripts/inspect-take.py <take directory> [--av-sync] [--ffprobe path/to/ffprobe.exe]
 Only anonymous aggregate measurements are printed. No files are written or sent.
 """
 from __future__ import annotations
