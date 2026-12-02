@@ -315,3 +315,29 @@ fn export_keeps_take_rate_settings_and_a_longer_microphone_track() {
         "{render}"
     );
 }
+
+#[test]
+fn frames_are_read_whole_and_interrupted_reads_are_retried() {
+    /// Fails the first read with `Interrupted`, then reads from `data`.
+    struct Flaky<'a>(bool, &'a [u8]);
+    impl Read for Flaky<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if std::mem::take(&mut self.0) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.1.read(buf)
+        }
+    }
+    let mut frame = [0; 4];
+    let mut frames = Flaky(true, b"abcdefgh");
+    assert!(render::next_frame(&mut frames, &mut frame).unwrap());
+    assert_eq!(&frame, b"abcd");
+    assert!(render::next_frame(&mut frames, &mut frame).unwrap());
+    assert_eq!(&frame, b"efgh");
+    assert!(!render::next_frame(&mut frames, &mut frame).unwrap());
+    let error = render::next_frame(&mut Flaky(false, b"ab"), &mut frame).unwrap_err();
+    assert!(
+        error.to_string().starts_with("Incomplete raw frame: "),
+        "{error}"
+    );
+}
