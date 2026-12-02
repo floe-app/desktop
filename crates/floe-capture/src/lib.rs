@@ -1,4 +1,5 @@
 //! Explicit, local-only full-desktop capture. Each take has an exclusive directory.
+mod atomic;
 mod capabilities;
 mod capture_command;
 mod capture_progress;

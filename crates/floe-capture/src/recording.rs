@@ -1,7 +1,7 @@
 //! A live recording: the worker thread that owns FFmpeg, the state the UI polls, the
 //! one-time fallback to GDI and libx264, and publishing the finished take.
 use crate::{
-    capabilities, capture_command, capture_progress, err, export, monitors,
+    atomic, capabilities, capture_command, capture_progress, err, export, monitors,
     settings::Settings,
     take::{Take, fresh_dir},
 };
@@ -10,7 +10,7 @@ use crate::{windows_pointer, windows_timing};
 use floe_core::{CursorSample, CursorTrack, Scene};
 use std::{
     fs,
-    io::{self, BufReader, BufWriter, Write},
+    io::{self, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
@@ -482,13 +482,11 @@ fn record_attempt(
         duration: probe.duration,
         fps: options.fps,
     };
-    let temp = dir.join("take.partial.json");
-    {
-        let mut out = BufWriter::new(fs::File::create(&temp)?);
-        serde_json::to_writer(&mut out, &take)?;
-        out.flush()?;
-    }
-    fs::rename(temp, dir.join("take.json"))?;
+    atomic::replace(
+        &dir.join("take.json"),
+        &dir.join("take.partial.json"),
+        |out| Ok(serde_json::to_writer(out, &take)?),
+    )?;
     // One best-effort line at completion, never synchronous logging per frame.
     // dup/drop are FFmpeg output sync counters, not missed device samples.
     if let Ok(mut f) = fs::OpenOptions::new().append(true).open(log) {
