@@ -12,9 +12,7 @@ pub fn preview(dir: &Path, scene: &Scene) -> io::Result<PreviewFrame> {
     let take = Take::read(dir)?;
     let input = dir.join("source.mkv");
     let source = probe(&input)?;
-    let ratio = (960. / source.w as f32).min(540. / source.h as f32).min(1.);
-    let dimension = |n: u32| ((n as f32 * ratio) as u32 / 2 * 2).max(2);
-    let (width, height) = (dimension(source.w), dimension(source.h));
+    let (width, height) = render::output_size(source.w, source.h, Some((960, 540)));
     // Use a bounded, frame-aligned point early in the take (including one-frame takes).
     // Unlike a thumbnail of the raw source, this shows the exported crop and pointer.
     let fps = take.frame_rate() as f64;
@@ -50,24 +48,12 @@ pub fn preview(dir: &Path, scene: &Scene) -> io::Result<PreviewFrame> {
             "Could not decode a preview frame; the source is unchanged.",
         ));
     }
-    let cursor = take.pointer.smoothed(
-        scene.cursor.smoothing,
-        (time + 1.).min(source.duration),
-        fps as f32,
-    );
-    let segments = auto_zoom_segments(&take.pointer, &scene.zoom, source.duration, 1);
-    let camera = CameraPath::build(
-        time,
-        &segments,
-        &cursor,
-        &default_camera_spring(),
-        fps as f32,
-    );
+    let motion = Motion::new(&take.pointer, scene, source.duration, time, fps as f32);
     let mut rgba = vec![0; bytes];
     FrameLayout::new(width as usize, height as usize, scene).compose(
         &result.stdout,
-        camera.at(time),
-        (!take.pointer.is_empty()).then(|| cursor.position_at(time)),
+        motion.camera(time),
+        motion.cursor(time),
         scene.cursor.size,
         &mut rgba,
     );
