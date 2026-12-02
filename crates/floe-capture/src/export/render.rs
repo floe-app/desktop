@@ -188,10 +188,7 @@ fn render(
     let mut frame = vec![0; w as usize * h as usize * 4];
     let mut out = frame.clone();
     log.stage = "stream";
-    while frames.read(&mut frame[..1])? == 1 {
-        frames
-            .read_exact(&mut frame[1..])
-            .map_err(|e| err(format!("Incomplete raw frame: {e}")))?;
+    while next_frame(&mut frames, &mut frame)? {
         let t = log.decoded as f64 / fps as f64;
         log.decoded += 1;
         let start = Instant::now();
@@ -230,6 +227,23 @@ fn render(
     let result = job.join("Floe.mp4");
     fs::rename(partial, &result)?;
     Ok(result)
+}
+
+/// Read the next raw frame into `frame`, or return `false` at the end of the stream.
+/// A signal that interrupts the read is retried, as `read_exact` already does.
+pub(super) fn next_frame(frames: &mut impl Read, frame: &mut [u8]) -> io::Result<bool> {
+    loop {
+        match frames.read(&mut frame[..1]) {
+            Ok(0) => return Ok(false),
+            Ok(_) => break,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    frames
+        .read_exact(&mut frame[1..])
+        .map_err(|e| err(format!("Incomplete raw frame: {e}")))?;
+    Ok(true)
 }
 
 /// Fit the source inside `bounds` (never upscale) with even dimensions for yuv420p.
