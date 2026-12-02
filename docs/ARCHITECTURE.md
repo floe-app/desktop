@@ -41,7 +41,7 @@ Take-…/
     └── Floe.mp4
 ```
 
-`take.json` is version 1. Version-1 takes from older releases, including ones with dither backgrounds, must keep loading and exporting. `crates/floe-capture/tests/upgrade_take.rs` covers this.
+`take.json` is version 1 and is defined in `crates/floe-capture/src/take.rs`. Version-1 takes from older releases, including ones with dither backgrounds, must keep loading and exporting. `crates/floe-capture/tests/upgrade_take.rs` covers this.
 
 ## Export
 

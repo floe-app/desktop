@@ -96,7 +96,7 @@ The tests need `ffmpeg` and `ffprobe` with libx264. Don't change versions in `Ca
 | :-- | :-- |
 | [`crates/floe`](../crates/floe) | The application binary: window, icon and Windows resources |
 | [`crates/floe-ui`](../crates/floe-ui) | The studio UI. `design.rs` holds every colour and size, `ui.rs` the shared pieces |
-| [`crates/floe-capture`](../crates/floe-capture) | Capture, take folders, settings, the FFmpeg commands and MP4 export |
+| [`crates/floe-capture`](../crates/floe-capture) | Capture, take folders, settings, the FFmpeg commands and MP4 export. `take.rs` holds the take format, `recording.rs` a live recording, `export.rs` the export |
 | [`crates/floe-core`](../crates/floe-core) | UI-independent engine: cursor smoothing, auto-zoom, camera and scenes |
 | [`scripts`](../scripts) | FFmpeg build, CI helpers, packaging and release checks |
 | [`packaging`](../packaging) | Icons, desktop entry, installer resources and third-party notices |
