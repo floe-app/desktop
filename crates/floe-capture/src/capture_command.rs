@@ -1,6 +1,6 @@
 //! Live-only options. In particular, never apply small probe limits to existing takes.
-use super::{capabilities::Encoder, err, program};
 use crate::settings::{Quality, Resolution, Settings};
+use crate::{capabilities::Encoder, err, tools::program};
 use std::{ffi::OsString, io, process::Command};
 
 pub(super) enum Input {

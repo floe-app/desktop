@@ -1,5 +1,9 @@
 //! Offline renderer. Decode → compose → encode is streamed, not buffered per take.
-use super::{Process, Take, err, program};
+use crate::{
+    err,
+    take::Take,
+    tools::{Process, program},
+};
 use floe_core::{
     Camera, CameraPath, Rect, Scene, Vec2, auto_zoom_segments, camera::default_camera_spring,
 };
