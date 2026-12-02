@@ -27,13 +27,13 @@ fn saved(rate: &CaptureRate, fallback: Option<&str>) -> Notice {
 
 impl Studio {
     pub(super) fn stop(&mut self) {
-        if let Some(r) = &self.rec {
+        if let Activity::Recording(r, phase) = &mut self.activity {
             r.stop();
-            self.phase = Some(Phase::Saving)
+            *phase = Phase::Saving
         }
     }
     pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.rec.is_some() {
+        if self.recording().is_some() {
             self.stop();
             cx.notify();
             return;
@@ -45,8 +45,7 @@ impl Studio {
             Err(e) => self.message = Notice::error(e.to_string()),
             Ok(r) => {
                 self.clear_review(w, cx);
-                self.rec = Some(r);
-                self.phase = Some(Phase::Starting);
+                self.activity = Activity::Recording(r, Phase::Starting);
                 self.output = None;
                 self.message = Notice::default();
                 cx.spawn(async move |this, cx| {
@@ -65,7 +64,9 @@ impl Studio {
         cx.notify();
     }
     fn poll_capture(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(r) = &self.rec else { return false };
+        let Activity::Recording(r, _) = &self.activity else {
+            return false;
+        };
         let fallback = r.fallback_reason();
         if let Some(reason) = &fallback
             && self.message.text != *reason
@@ -90,20 +91,26 @@ impl Studio {
                 self.take = Some(dir);
                 self.message = saved(&rate, fallback.as_deref());
                 self.refresh_takes(cx);
-                self.rec = None;
                 None
             }
             State::Error(e) => {
                 self.message = Notice::error(e);
-                self.rec = None;
                 None
             }
         };
-        if self.phase != next {
-            self.phase = next;
-            cx.notify()
+        match (&mut self.activity, next) {
+            (Activity::Recording(_, phase), Some(next)) if *phase != next => {
+                *phase = next;
+                cx.notify()
+            }
+            (_, Some(_)) => {}
+            (_, None) => {
+                // Saved or failed: the worker has finished, so this drop does not wait.
+                self.activity = Activity::Idle;
+                cx.notify()
+            }
         }
-        self.rec.is_some()
+        self.recording().is_some()
     }
     pub(super) fn render_take(&mut self, cx: &mut Context<Self>) {
         if self.busy() {
@@ -114,7 +121,7 @@ impl Studio {
         };
         let scene = self.scene();
         let settings = self.settings.clone();
-        self.exporting = true;
+        self.activity = Activity::Exporting;
         self.output = None;
         self.message = Notice::default();
         let job = cx
@@ -123,7 +130,9 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {
-                s.exporting = false;
+                if s.exporting() {
+                    s.activity = Activity::Idle;
+                }
                 match result {
                     Ok(p) => {
                         s.output = Some(p);

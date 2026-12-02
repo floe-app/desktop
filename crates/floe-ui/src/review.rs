@@ -32,7 +32,7 @@ impl Studio {
         }
         let Some(dir) = self.take.clone() else { return };
         let scene = self.scene();
-        self.reading = true;
+        self.activity = Activity::Reading;
         let decode = cx.background_executor().spawn(async move {
             floe_capture::preview(&dir, &scene).map(|frame| ReviewImage {
                 time: frame.time,
@@ -42,7 +42,9 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             let result = decode.await;
             let _ = this.update(cx, |s, cx| {
-                s.reading = false;
+                if s.reading() {
+                    s.activity = Activity::Idle;
+                }
                 match result {
                     Ok(frame) => s.review = Some(frame),
                     Err(e) => s.message = Notice::error(format!("Preview unavailable: {e}")),
