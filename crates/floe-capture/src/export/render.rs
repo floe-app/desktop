@@ -137,7 +137,10 @@ fn render(
     let seg = auto_zoom_segments(&take.pointer, &scene.zoom, src.duration, 1);
     let camera = CameraPath::build(src.duration, &seg, &cursor, &default_camera_spring(), fps);
     let draw_cursor = !take.pointer.is_empty();
-    let layout = FrameLayout::new(w as usize, h as usize, &scene);
+    let (dw, dh) = decode_size(src.w, src.h, w, h, &scene);
+    writeln!(log.decode, "floe decode: decode_size={dw}x{dh}")?;
+    let layout =
+        FrameLayout::new(w as usize, h as usize, &scene).with_source(dw as usize, dh as usize);
     log.stage = "start_decoder";
     let partial = job.join("render.partial.mp4");
     let mut decode = Process(
@@ -150,7 +153,7 @@ fn render(
                 "0:v:0",
                 "-an",
                 "-vf",
-                &format!("setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}"),
+                &format!("setpts=PTS-STARTPTS,fps={rate},scale={dw}:{dh}:flags=area"),
                 "-pix_fmt",
                 "rgba",
                 "-threads",
@@ -190,8 +193,8 @@ fn render(
     );
     let mut frames = BufReader::new(decode.0.stdout.take().unwrap());
     let mut sink = encode.0.stdin.take().unwrap();
-    let mut frame = vec![0; w as usize * h as usize * 4];
-    let mut out = frame.clone();
+    let mut frame = vec![0; dw as usize * dh as usize * 4];
+    let mut out = vec![0; w as usize * h as usize * 4];
     log.stage = "stream";
     while frames.read(&mut frame[..1])? == 1 {
         frames
