@@ -1,5 +1,5 @@
 use super::*;
-use crate::Settings;
+use crate::{Settings, scratch::Scratch};
 
 #[test]
 fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
@@ -105,18 +105,10 @@ fn a_camera_within_a_fraction_of_a_pixel_of_rest_draws_the_rest_view() {
     assert!(draw(moving) != draw(Camera::IDENTITY));
 }
 
-struct TestTake(PathBuf);
+struct TestTake(Scratch);
 impl TestTake {
     fn new(label: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "floe-private-{}-{label}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&dir).unwrap();
+        let dir = Scratch::new(&format!("private-{label}"));
         fs::write(
             dir.join("take.json"),
             serde_json::to_vec(&Take {
@@ -150,12 +142,6 @@ impl TestTake {
         (read("decode.log"), read("render.log"))
     }
 }
-impl Drop for TestTake {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn real_export_then_truncated_decode_keeps_source_and_last_export() {
     let take = TestTake::new("truncated");

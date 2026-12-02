@@ -177,25 +177,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Scratch(PathBuf);
-    impl Scratch {
-        fn new(label: &str) -> Self {
-            let n = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            Self(
-                std::env::temp_dir()
-                    .join(format!("floe-settings-{label}-{}-{n}", std::process::id())),
-            )
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::scratch::Scratch;
 
     #[test]
     fn defaults_are_small_and_private() {
@@ -220,9 +202,8 @@ mod tests {
 
     #[test]
     fn loads_040_file_without_new_fields() {
-        let dir = Scratch::new("legacy-040");
-        fs::create_dir_all(&dir.0).unwrap();
-        let p = dir.0.join("settings.json");
+        let dir = Scratch::new("settings-legacy-040");
+        let p = dir.join("settings.json");
         fs::write(&p, r#"{"resolution":"1440p","fps":60,"quality":"maximum","microphone":true,"library":null}"#).unwrap();
         let s = Settings::load_from(&p).unwrap();
         assert_eq!(
@@ -233,14 +214,14 @@ mod tests {
     }
     #[test]
     fn round_trips_through_disk() {
-        let dir = Scratch::new("round-trip");
-        let path = dir.0.join("nested").join("settings.json");
+        let dir = Scratch::new("settings-round-trip");
+        let path = dir.join("nested").join("settings.json");
         let s = Settings {
             resolution: Resolution::Native,
             fps: 24,
             quality: Quality::Maximum,
             microphone: true,
-            library: Some(dir.0.join("takes")),
+            library: Some(dir.join("takes")),
             ..Settings::default()
         };
         s.save_to(&path).unwrap();
@@ -257,9 +238,8 @@ mod tests {
 
     #[test]
     fn hand_edited_values_are_sanitized() {
-        let dir = Scratch::new("sanitize");
-        let path = dir.0.join("settings.json");
-        fs::create_dir_all(&dir.0).unwrap();
+        let dir = Scratch::new("settings-sanitize");
+        let path = dir.join("settings.json");
         fs::write(&path, r#"{"fps":7,"library":"","quality":"high"}"#).unwrap();
         let fixed = Settings::load_from(&path).unwrap();
         assert_eq!((fixed.fps, fixed.library), (30, None));
@@ -267,10 +247,9 @@ mod tests {
 
     #[test]
     fn broken_files_fail_to_load_without_panicking() {
-        let dir = Scratch::new("broken");
-        let path = dir.0.join("settings.json");
+        let dir = Scratch::new("settings-broken");
+        let path = dir.join("settings.json");
         assert!(Settings::load_from(&path).is_err(), "missing file");
-        fs::create_dir_all(&dir.0).unwrap();
         fs::write(&path, "{not json").unwrap();
         assert!(Settings::load_from(&path).is_err());
         fs::write(&path, r#"{"resolution":"8k"}"#).unwrap();

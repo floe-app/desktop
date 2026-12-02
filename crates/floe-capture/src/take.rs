@@ -106,14 +106,14 @@ pub(crate) fn fresh_dir(root: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     #[test]
     fn take_start_comes_from_the_directory_name() {
-        let root = fresh_dir(&std::env::temp_dir()).unwrap();
-        let started = take_started(&root).unwrap();
+        let library = Scratch::new("take-started");
+        let started = take_started(&fresh_dir(&library).unwrap()).unwrap();
         let age = SystemTime::now().duration_since(started).unwrap();
         assert!(age < Duration::from_secs(60));
-        fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             take_started(Path::new("library/Take-1764500000000-002")),
             UNIX_EPOCH.checked_add(Duration::from_millis(1_764_500_000_000))
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn take_info_reads_length_and_rate_without_the_pointer_track() {
-        let root = fresh_dir(&std::env::temp_dir()).unwrap();
+        let root = Scratch::new("take-info");
         let write = |json: &str| fs::write(root.join("take.json"), json).unwrap();
         write(r#"{"version":1,"scene":{},"pointer":{"samples":[]},"duration":42.5,"fps":60}"#);
         assert_eq!(
@@ -141,6 +141,5 @@ mod tests {
         assert_eq!(take_info(&root).unwrap().fps, 30);
         write(r#"{"version":2,"duration":3.0}"#);
         assert!(take_info(&root).is_err());
-        fs::remove_dir_all(&root).unwrap();
     }
 }

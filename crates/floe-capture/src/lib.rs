@@ -5,6 +5,8 @@ mod capture_progress;
 mod export;
 mod monitor;
 mod recording;
+#[cfg(test)]
+mod scratch;
 pub mod settings;
 mod take;
 mod tools;

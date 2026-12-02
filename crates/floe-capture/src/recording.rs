@@ -560,7 +560,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn early_failure_preserves_source_retries_only_once_and_honors_stop() {
-        let root = fresh_dir(&std::env::temp_dir()).unwrap();
+        let root = crate::scratch::Scratch::new("attempt");
         let log = root.join("capture.log");
         let mut o = capture_command::Options::from_settings(&Settings::default(), false);
         o.use_ddagrab = true;
@@ -603,7 +603,6 @@ mod tests {
             b"partial"
         );
         assert!(run(0, true).is_err());
-        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn output_fps_uses_media_duration_and_strict_threshold() {
