@@ -123,14 +123,14 @@ impl Studio {
             Some("p"),
             Button::new("preview")
                 .ghost()
-                .label(if self.reading {
+                .label(if self.reading() {
                     "Reading…"
                 } else if self.review.is_some() {
                     "Clear frame"
                 } else {
                     "Preview frame"
                 })
-                .loading(self.reading)
+                .loading(self.reading())
                 .w(px(size::ACTION))
                 .track_focus(&self.preview_focus)
                 .disabled(busy)
@@ -149,12 +149,12 @@ impl Studio {
                         b.primary()
                     }
                 })
-                .label(if self.exporting {
+                .label(if self.exporting() {
                     "Exporting…"
                 } else {
                     "Export MP4"
                 })
-                .loading(self.exporting)
+                .loading(self.exporting())
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
                 .disabled(busy)

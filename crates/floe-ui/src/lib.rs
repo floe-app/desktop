@@ -64,6 +64,16 @@ enum Phase {
     Recording,
     Saving,
 }
+/// What the studio is doing. There is one activity at a time: each one disables the
+/// controls that would start another.
+enum Activity {
+    Idle,
+    /// A recording, with the phase last polled from it.
+    Recording(Recording, Phase),
+    Exporting,
+    /// Decoding a preview frame.
+    Reading,
+}
 /// The elapsed time is its own view: a tick repaints these digits and nothing else.
 struct Elapsed(u64);
 impl Render for Elapsed {
@@ -83,15 +93,12 @@ pub struct Studio {
     settings: Settings,
     zoom: bool,
     smooth: bool,
-    rec: Option<Recording>,
-    phase: Option<Phase>,
+    activity: Activity,
     elapsed: Entity<Elapsed>,
     takes: Vec<library::TakeEntry>,
     take: Option<PathBuf>,
     output: Option<PathBuf>,
-    exporting: bool,
     message: Notice,
-    reading: bool,
     /// The takes folder could not be listed; the status line says why.
     unreadable: bool,
     review: Option<review::ReviewImage>,
@@ -159,9 +166,9 @@ impl Studio {
         let desk = cx.new(|_| Desk(weak.clone()));
         w.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |s, cx| {
-                let message = if s.rec.is_some() {
+                let message = if s.recording().is_some() {
                     "Stopping the recording. Close again once the take is saved."
-                } else if s.exporting {
+                } else if s.exporting() {
                     "Export in progress. Close again once it finishes."
                 } else {
                     return true;
@@ -180,15 +187,12 @@ impl Studio {
             settings: Settings::load(),
             zoom: true,
             smooth: true,
-            rec: None,
-            phase: None,
+            activity: Activity::Idle,
             elapsed: cx.new(|_| Elapsed(0)),
             takes: vec![],
             take: None,
             output: None,
-            exporting: false,
             message: Notice::default(),
-            reading: false,
             unreadable: false,
             review: None,
             desk,
@@ -248,12 +252,30 @@ impl Studio {
         s
     }
     fn busy(&self) -> bool {
-        self.rec.is_some() || self.exporting || self.reading
+        !matches!(self.activity, Activity::Idle)
+    }
+    fn recording(&self) -> Option<&Recording> {
+        match &self.activity {
+            Activity::Recording(r, _) => Some(r),
+            _ => None,
+        }
+    }
+    fn phase(&self) -> Option<Phase> {
+        match self.activity {
+            Activity::Recording(_, phase) => Some(phase),
+            _ => None,
+        }
+    }
+    fn exporting(&self) -> bool {
+        matches!(self.activity, Activity::Exporting)
+    }
+    fn reading(&self) -> bool {
+        matches!(self.activity, Activity::Reading)
     }
     /// Recording state on the left; Settings and the one Record/Stop control on the right.
     fn top_bar(&self, cx: &Context<Self>) -> Div {
         let state = row().flex_1().min_w_0().gap(px(space::S)).map(|el| {
-            if self.phase == Some(Phase::Recording) {
+            if self.phase() == Some(Phase::Recording) {
                 el.child(record_mark()).child(self.elapsed.clone())
             } else if !self.supported {
                 el.child(text(NO_CAPTURE, Tone::TextMuted).truncate())
@@ -271,20 +293,20 @@ impl Studio {
                 .disabled(self.busy())
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx))),
         );
-        let (label, tip, enabled) = match self.phase {
+        let (label, tip, enabled) = match self.phase() {
             Some(Phase::Starting) => ("Cancel", "Cancel recording start", true),
             Some(Phase::Recording) => ("Stop", "Stop recording", true),
             Some(Phase::Saving) => ("Saving…", "Saving the take", false),
             None => (
                 "Record",
                 "Start recording",
-                self.supported && !self.exporting && !self.reading,
+                self.supported && !self.exporting() && !self.reading(),
             ),
         };
         let button = Button::new("record")
             .primary()
             .label(label)
-            .loading(self.phase == Some(Phase::Saving))
+            .loading(self.phase() == Some(Phase::Saving))
             .disabled(!enabled)
             .w(px(size::RECORD))
             .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
@@ -386,7 +408,7 @@ impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = w.viewport_size();
         let l = layout::Layout::new(size.width.into(), size.height.into());
-        let desk = if self.rec.is_some() {
+        let desk = if self.recording().is_some() {
             self.desk
                 .clone()
                 .cached(StyleRefinement::default().size_full())
