@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     geometry::Vec2,
+    sampled::Sampled,
     spring::{Spring, SpringParams},
 };
 
@@ -125,7 +126,7 @@ impl CursorTrack {
     /// stopped moving).
     pub fn smoothed(&self, smoothing: Smoothing, duration: f64, rate: f32) -> SmoothedCursor {
         let rate = rate.max(1.0);
-        let frames = (duration.max(0.0) * rate as f64).ceil() as usize + 1;
+        let frames = Sampled::<Vec2>::frame_count(duration, rate);
         let mut positions = Vec::with_capacity(frames);
 
         match smoothing.spring() {
@@ -145,7 +146,10 @@ impl CursorTrack {
                 }
             }
         }
-        SmoothedCursor { rate, positions }
+        SmoothedCursor(Sampled {
+            rate,
+            frames: positions,
+        })
     }
 }
 
@@ -197,35 +201,24 @@ impl Smoothing {
 
 /// A cursor path resampled at a fixed rate, ready for rendering.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SmoothedCursor {
-    rate: f32,
-    positions: Vec<Vec2>,
-}
+pub struct SmoothedCursor(Sampled<Vec2>);
 
 impl SmoothedCursor {
     /// A cursor parked in the middle of the surface.
     pub fn resting() -> Self {
-        SmoothedCursor {
+        SmoothedCursor(Sampled {
             rate: 1.0,
-            positions: vec![Vec2::CENTER],
-        }
+            frames: vec![Vec2::CENTER],
+        })
     }
 
     pub fn duration(&self) -> f64 {
-        self.positions.len().saturating_sub(1) as f64 / self.rate as f64
+        self.0.duration()
     }
 
     /// Smoothed position at time `t` (seconds), interpolated between frames.
     pub fn position_at(&self, t: f64) -> Vec2 {
-        let Some(&last) = self.positions.last() else {
-            return Vec2::CENTER;
-        };
-        let frame = (t.max(0.0) * self.rate as f64) as f32;
-        let index = frame.floor() as usize;
-        if index + 1 >= self.positions.len() {
-            return last;
-        }
-        self.positions[index].lerp(self.positions[index + 1], frame - index as f32)
+        self.0.at(t).unwrap_or(Vec2::CENTER)
     }
 }
 
