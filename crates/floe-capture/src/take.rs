@@ -2,7 +2,7 @@
 //! `take.json` document next to each recording.
 use crate::err;
 use floe_core::{CursorTrack, Scene};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs,
     io::{self, BufReader},
@@ -29,6 +29,35 @@ impl Take {
     pub fn frame_rate(&self) -> u32 {
         checked_rate(self.fps)
     }
+    /// Read and check the `take.json` in `dir`.
+    pub(crate) fn read(dir: &Path) -> Result<Self, ReadError> {
+        read(dir, |take: &Self| take.version)
+    }
+}
+/// Why `take.json` could not be read. Callers word these differently, so they stay apart;
+/// [`io::Error::from`] gives the plain error.
+pub(crate) enum ReadError {
+    Open(io::Error),
+    Parse(serde_json::Error),
+    Unsupported,
+}
+impl From<ReadError> for io::Error {
+    fn from(e: ReadError) -> Self {
+        match e {
+            ReadError::Open(e) => e,
+            ReadError::Parse(e) => e.into(),
+            ReadError::Unsupported => err("Unsupported take format"),
+        }
+    }
+}
+/// Parse the `take.json` in `dir` as `T`, then accept only version 1.
+fn read<T: DeserializeOwned>(dir: &Path, version: impl Fn(&T) -> u32) -> Result<T, ReadError> {
+    let file = fs::File::open(dir.join("take.json")).map_err(ReadError::Open)?;
+    let document: T = serde_json::from_reader(BufReader::new(file)).map_err(ReadError::Parse)?;
+    if version(&document) != 1 {
+        return Err(ReadError::Unsupported);
+    }
+    Ok(document)
 }
 fn checked_rate(fps: u32) -> u32 {
     if (1..=240).contains(&fps) {
@@ -52,11 +81,7 @@ pub fn take_info(dir: &Path) -> io::Result<TakeInfo> {
         #[serde(default = "Take::legacy_fps")]
         fps: u32,
     }
-    let head: Head =
-        serde_json::from_reader(BufReader::new(fs::File::open(dir.join("take.json"))?))?;
-    if head.version != 1 {
-        return Err(err("Unsupported take format"));
-    }
+    let head = read(dir, |head: &Head| head.version)?;
     Ok(TakeInfo {
         duration: head.duration,
         fps: checked_rate(head.fps),
@@ -141,5 +166,34 @@ mod tests {
         assert_eq!(take_info(&root).unwrap().fps, 30);
         write(r#"{"version":2,"duration":3.0}"#);
         assert!(take_info(&root).is_err());
+    }
+
+    #[test]
+    fn read_errors_keep_their_cause() {
+        let root = Scratch::new("take-read");
+        let plain = |dir: &Path| io::Error::from(Take::read(dir).err().unwrap());
+        assert!(matches!(Take::read(&root), Err(ReadError::Open(_))));
+        assert_eq!(plain(&root).kind(), io::ErrorKind::NotFound);
+        fs::write(root.join("take.json"), "{not json").unwrap();
+        assert!(matches!(Take::read(&root), Err(ReadError::Parse(_))));
+        assert_eq!(plain(&root).kind(), io::ErrorKind::InvalidData);
+        let write = |version| {
+            let take = Take {
+                version,
+                scene: Scene::default(),
+                pointer: CursorTrack::new(),
+                duration: 1.0,
+                fps: 0,
+            };
+            fs::write(root.join("take.json"), serde_json::to_vec(&take).unwrap()).unwrap();
+        };
+        write(2);
+        assert_eq!(plain(&root).to_string(), "Unsupported take format");
+        assert_eq!(
+            take_info(&root).unwrap_err().to_string(),
+            "Unsupported take format"
+        );
+        write(1);
+        assert_eq!(Take::read(&root).ok().unwrap().frame_rate(), 30);
     }
 }
