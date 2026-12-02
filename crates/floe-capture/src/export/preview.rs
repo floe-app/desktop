@@ -9,10 +9,7 @@ pub struct PreviewFrame {
 }
 
 pub fn preview(dir: &Path, scene: &Scene) -> io::Result<PreviewFrame> {
-    let take: Take = serde_json::from_reader(fs::File::open(dir.join("take.json"))?)?;
-    if take.version != 1 {
-        return Err(err("Unsupported take format"));
-    }
+    let take = Take::read(dir)?;
     let input = dir.join("source.mkv");
     let source = probe(&input)?;
     let ratio = (960. / source.w as f32).min(540. / source.h as f32).min(1.);

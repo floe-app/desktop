@@ -1,5 +1,8 @@
 use super::*;
-use crate::{settings::Settings, take::fresh_dir};
+use crate::{
+    settings::Settings,
+    take::{ReadError, fresh_dir},
+};
 use std::time::{Duration, Instant};
 
 struct JobLog {
@@ -92,18 +95,15 @@ fn render(
     settings: &Settings,
     log: &mut JobLog,
 ) -> io::Result<PathBuf> {
-    let file = fs::File::open(dir.join("take.json"))
-        .map_err(|e| err(format!("Opening take.json: {e}")))?;
-    let take: Take = serde_json::from_reader(file).map_err(|e| {
-        err(format!(
+    let take = Take::read(dir).map_err(|e| match e {
+        ReadError::Open(e) => err(format!("Opening take.json: {e}")),
+        ReadError::Parse(e) => err(format!(
             "Invalid take.json at line {}, column {}",
             e.line(),
             e.column()
-        ))
+        )),
+        unsupported => unsupported.into(),
     })?;
-    if take.version != 1 {
-        return Err(err("Unsupported take format"));
-    }
     let rate = take.frame_rate();
     let scene = override_scene.unwrap_or(take.scene);
     let input = dir.join("source.mkv");
