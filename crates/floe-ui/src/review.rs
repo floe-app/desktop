@@ -6,14 +6,20 @@ pub(super) struct ReviewImage {
     pub time: f64,
     pub image: Arc<RenderImage>,
 }
-/// RenderImage expects BGRA bytes in an RgbaImage container.
-fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
+/// RenderImage expects BGRA bytes in an RgbaImage container. A buffer that does not
+/// hold `w` x `h` pixels is reported as an error rather than a panic.
+fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> std::io::Result<Arc<RenderImage>> {
+    let len = pixels.len();
     for p in pixels.as_chunks_mut::<4>().0 {
         p.swap(0, 2)
     }
-    Arc::new(RenderImage::new([image::Frame::new(
-        image::RgbaImage::from_raw(w, h, pixels).expect("complete image"),
-    )]))
+    let image = image::RgbaImage::from_raw(w, h, pixels).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{w}x{h} frame came with {len} bytes"),
+        )
+    })?;
+    Ok(Arc::new(RenderImage::new([image::Frame::new(image)])))
 }
 impl Studio {
     pub(super) fn clear_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -34,9 +40,11 @@ impl Studio {
         let scene = self.scene();
         self.activity = Activity::Reading;
         let decode = cx.background_executor().spawn(async move {
-            floe_capture::preview(&dir, &scene).map(|frame| ReviewImage {
-                time: frame.time,
-                image: from_rgba(frame.rgba, frame.width, frame.height),
+            floe_capture::preview(&dir, &scene).and_then(|frame| {
+                Ok(ReviewImage {
+                    time: frame.time,
+                    image: from_rgba(frame.rgba, frame.width, frame.height)?,
+                })
             })
         });
         cx.spawn(async move |this, cx| {
@@ -54,5 +62,17 @@ impl Studio {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::from_rgba;
+
+    #[test]
+    fn a_short_frame_is_an_error() {
+        assert!(from_rgba(vec![0; 8], 1, 2).is_ok());
+        let e = from_rgba(vec![0; 7], 1, 2).err().unwrap();
+        assert_eq!(e.to_string(), "1x2 frame came with 7 bytes");
     }
 }
