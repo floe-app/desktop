@@ -235,6 +235,15 @@ fn record(
             info.encoders.join(",")
         )?;
     }
+    let session = Session {
+        dir: &dir,
+        log: &log,
+        scene: &scene,
+        input: &input,
+        events: &events,
+        reports: &reports,
+        on_first_frame: &on_first_frame,
+    };
     for attempt in 0..=1 {
         if events
             .try_iter()
@@ -246,15 +255,9 @@ fn record(
             )));
         }
         match record_attempt(
-            &dir,
-            &log,
-            &scene,
-            &input,
+            &session,
             &options,
-            &events,
-            reports.clone(),
             attempt,
-            &on_first_frame,
             capture_command::command(&input, &options),
         )? {
             Attempt::Saved(rate) => return Ok((dir, rate)),
@@ -284,18 +287,37 @@ enum Attempt {
     Saved(CaptureRate),
     Fallback(String),
 }
+/// What the capture attempts of one recording share.
+struct Session<'a, F> {
+    /// The take folder.
+    dir: &'a Path,
+    /// `capture.log` in the take folder.
+    log: &'a Path,
+    scene: &'a Scene,
+    input: &'a capture_command::Input,
+    /// Stop requests from the UI and progress from the FFmpeg log reader.
+    events: &'a mpsc::Receiver<CaptureEvent>,
+    /// Sends into `events`.
+    reports: &'a mpsc::Sender<CaptureEvent>,
+    on_first_frame: &'a F,
+}
+/// Run FFmpeg once with `c` and save the take, or ask for the fallback.
 fn record_attempt(
-    dir: &Path,
-    log: &Path,
-    scene: &Scene,
-    input: &capture_command::Input,
+    session: &Session<'_, impl Fn(Instant)>,
     options: &capture_command::Options,
-    events: &mpsc::Receiver<CaptureEvent>,
-    reports: mpsc::Sender<CaptureEvent>,
     attempt: u8,
-    on_first_frame: &impl Fn(Instant),
     mut c: Command,
 ) -> io::Result<Attempt> {
+    let Session {
+        dir,
+        log,
+        scene,
+        input,
+        events,
+        on_first_frame,
+        ..
+    } = *session;
+    let reports = session.reports.clone();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -577,18 +599,16 @@ mod tests {
                 r#"printf partial > "$1"; echo 'device unavailable' >&2; exit 3"#,
                 "floe-test",
             ]);
-            record_attempt(
-                &root,
-                &log,
-                &scene,
-                &input,
-                &o,
-                &rx,
-                tx,
-                attempt,
-                &|_| {},
-                cmd,
-            )
+            let session = Session {
+                dir: &root,
+                log: &log,
+                scene: &scene,
+                input: &input,
+                events: &rx,
+                reports: &tx,
+                on_first_frame: &|_| {},
+            };
+            record_attempt(&session, &o, attempt, cmd)
         };
         assert!(
             matches!(run(0,false),Ok(Attempt::Fallback(s)) if s.contains("device unavailable"))
