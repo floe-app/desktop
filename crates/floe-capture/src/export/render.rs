@@ -131,12 +131,7 @@ fn render(
         "floe render: size={dims} fps={rate} preset={preset} crf={crf} audio={} expected_frames_approx={expected}",
         src.audio
     )?;
-    let cursor = take
-        .pointer
-        .smoothed(scene.cursor.smoothing, src.duration, fps);
-    let seg = auto_zoom_segments(&take.pointer, &scene.zoom, src.duration, 1);
-    let camera = CameraPath::build(src.duration, &seg, &cursor, &default_camera_spring(), fps);
-    let draw_cursor = !take.pointer.is_empty();
+    let motion = Motion::new(&take.pointer, &scene, src.duration, src.duration, fps);
     let layout = FrameLayout::new(w as usize, h as usize, &scene);
     log.stage = "start_decoder";
     let partial = job.join("render.partial.mp4");
@@ -202,8 +197,8 @@ fn render(
         let start = Instant::now();
         layout.compose(
             &frame,
-            camera.at(t),
-            draw_cursor.then(|| cursor.position_at(t)),
+            motion.camera(t),
+            motion.cursor(t),
             scene.cursor.size,
             &mut out,
         );

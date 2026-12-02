@@ -5,7 +5,8 @@ use crate::{
     tools::{Process, program},
 };
 use floe_core::{
-    Camera, CameraPath, Rect, Scene, Vec2, auto_zoom_segments, camera::default_camera_spring,
+    Camera, CameraPath, CursorTrack, Rect, Scene, SmoothedCursor, Vec2, auto_zoom_segments,
+    camera::default_camera_spring,
 };
 use serde::Deserialize;
 use std::{
@@ -126,6 +127,37 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
             .filter(|v| v.is_finite()),
         audio: r.streams.iter().any(|s| s.codec_type == "audio"),
     })
+}
+
+/// The planned camera and pointer for a take: the smoothed pointer path, the zoom
+/// segments from its clicks, and the camera that follows both. Export and preview
+/// share it, so a preview frame shows the camera the export will use.
+struct Motion {
+    cursor: SmoothedCursor,
+    camera: CameraPath,
+    draw_cursor: bool,
+}
+impl Motion {
+    /// Plan up to `until` seconds of a take that lasts `duration` seconds. The pointer
+    /// is smoothed one second beyond `until` (never past the end), zoom segments come
+    /// from every click in the take.
+    fn new(pointer: &CursorTrack, scene: &Scene, duration: f64, until: f64, fps: f32) -> Self {
+        let cursor = pointer.smoothed(scene.cursor.smoothing, (until + 1.).min(duration), fps);
+        let segments = auto_zoom_segments(pointer, &scene.zoom, duration, 1);
+        let camera = CameraPath::build(until, &segments, &cursor, &default_camera_spring(), fps);
+        Self {
+            cursor,
+            camera,
+            draw_cursor: !pointer.is_empty(),
+        }
+    }
+    fn camera(&self, t: f64) -> Camera {
+        self.camera.at(t)
+    }
+    /// Where to draw the pointer, or `None` when the source already shows it.
+    fn cursor(&self, t: f64) -> Option<Vec2> {
+        self.draw_cursor.then(|| self.cursor.position_at(t))
+    }
 }
 
 struct FrameLayout {
