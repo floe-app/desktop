@@ -1,5 +1,5 @@
 use super::*;
-use crate::{fresh_dir, settings::Settings};
+use crate::{settings::Settings, take::fresh_dir};
 use std::time::{Duration, Instant};
 
 struct JobLog {

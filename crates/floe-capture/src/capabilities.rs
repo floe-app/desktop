@@ -1,7 +1,7 @@
 //! Optional Windows encoders: an inventory entry is not a successful device open.
-use super::{
-    program,
+use crate::{
     settings::{Quality, Settings},
+    tools::{program, tool},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -134,7 +134,7 @@ fn select(names: &[String], cpu: bool, mut probe: impl FnMut(Encoder) -> bool) -
         .unwrap_or(Encoder::Cpu)
 }
 pub(super) fn discover(cpu: bool) -> Inventory {
-    let binary = super::tool("ffmpeg");
+    let binary = tool("ffmpeg");
     let version = listing(&["-version"])
         .lines()
         .next()
