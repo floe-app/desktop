@@ -39,6 +39,10 @@ mod platform {
         x: i32,
         y: i32,
     }
+    /// `VK_LBUTTON`, the virtual-key code of the left mouse button.
+    const VK_LBUTTON: i32 = 0x01;
+    /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`, a pseudo-handle that Windows defines as -4.
+    const PER_MONITOR_AWARE_V2: isize = -4;
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetPhysicalCursorPos(point: *mut Point) -> i32;
@@ -48,8 +52,8 @@ mod platform {
     pub(crate) struct PhysicalCoordinates(*mut c_void);
     impl PhysicalCoordinates {
         pub fn enter() -> Self {
-            // SAFETY: -4 is PER_MONITOR_AWARE_V2. The guard restores the calling thread.
-            Self(unsafe { SetThreadDpiAwarenessContext(-4isize as *mut c_void) })
+            // SAFETY: a documented awareness context. The guard restores the calling thread.
+            Self(unsafe { SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2 as *mut c_void) })
         }
     }
     pub(crate) struct PointerSampler {
@@ -61,7 +65,7 @@ mod platform {
             // SAFETY: GetAsyncKeyState takes the VK_LBUTTON constant.
             unsafe {
                 Self {
-                    left: GetAsyncKeyState(1) < 0,
+                    left: GetAsyncKeyState(VK_LBUTTON) < 0,
                     bounds: Desktop {
                         left: monitor.left,
                         top: monitor.top,
@@ -74,8 +78,12 @@ mod platform {
         pub fn sample(&mut self) -> Option<(f32, f32, bool)> {
             let mut pos = Point { x: 0, y: 0 };
             // SAFETY: valid stack output pointer; only the high bit of VK_LBUTTON is read.
-            let (ok, down) =
-                unsafe { (GetPhysicalCursorPos(&mut pos) != 0, GetAsyncKeyState(1) < 0) };
+            let (ok, down) = unsafe {
+                (
+                    GetPhysicalCursorPos(&mut pos) != 0,
+                    GetAsyncKeyState(VK_LBUTTON) < 0,
+                )
+            };
             let edge = down && !self.left;
             self.left = down;
             if !ok {
