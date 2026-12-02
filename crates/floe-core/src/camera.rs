@@ -8,6 +8,7 @@
 use crate::{
     cursor::SmoothedCursor,
     geometry::{Rect, Vec2},
+    sampled::Sampled,
     spring::{Spring, SpringParams},
     zoom::{ZoomFocus, ZoomSegment},
 };
@@ -85,7 +86,7 @@ impl Camera {
         )
     }
 
-    fn lerp(self, other: Camera, t: f32) -> Camera {
+    pub(crate) fn lerp(self, other: Camera, t: f32) -> Camera {
         Camera {
             center: self.center.lerp(other.center, t),
             scale: self.scale + (other.scale - self.scale) * t,
@@ -101,18 +102,15 @@ pub fn default_camera_spring() -> SpringParams {
 
 /// A camera sampled at a fixed rate for the whole recording.
 #[derive(Clone, Debug, PartialEq)]
-pub struct CameraPath {
-    rate: f32,
-    frames: Vec<Camera>,
-}
+pub struct CameraPath(Sampled<Camera>);
 
 impl CameraPath {
     /// A path that never moves.
     pub fn identity() -> Self {
-        CameraPath {
+        CameraPath(Sampled {
             rate: 1.0,
             frames: vec![Camera::IDENTITY],
-        }
+        })
     }
 
     /// Simulates the camera over `duration` seconds.
@@ -129,7 +127,7 @@ impl CameraPath {
     ) -> Self {
         let rate = rate.max(1.0);
         let dt = 1.0 / rate;
-        let frame_count = (duration.max(0.0) * rate as f64).ceil() as usize + 1;
+        let frame_count = Sampled::<Camera>::frame_count(duration, rate);
 
         let mut frames = Vec::with_capacity(frame_count);
         let (mut x, mut y, mut scale) = (Spring::at(0.5), Spring::at(0.5), Spring::at(1.0));
@@ -184,20 +182,12 @@ impl CameraPath {
             );
         }
 
-        CameraPath { rate, frames }
+        CameraPath(Sampled { rate, frames })
     }
 
     /// The camera at time `t` (seconds), interpolated between frames.
     pub fn at(&self, t: f64) -> Camera {
-        let Some(&last) = self.frames.last() else {
-            return Camera::IDENTITY;
-        };
-        let frame = (t.max(0.0) * self.rate as f64) as f32;
-        let index = frame.floor() as usize;
-        if index + 1 >= self.frames.len() {
-            return last;
-        }
-        self.frames[index].lerp(self.frames[index + 1], frame - index as f32)
+        self.0.at(t).unwrap_or(Camera::IDENTITY)
     }
 }
 

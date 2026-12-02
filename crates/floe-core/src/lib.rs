@@ -21,6 +21,7 @@ pub mod camera;
 pub mod cursor;
 pub mod dither;
 pub mod geometry;
+mod sampled;
 pub mod scene;
 pub mod spring;
 pub mod zoom;
