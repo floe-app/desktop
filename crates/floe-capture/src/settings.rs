@@ -153,14 +153,10 @@ impl Settings {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let temp = path.with_extension("json.partial");
-        {
-            let mut f = fs::File::create(&temp)?;
-            serde_json::to_writer_pretty(&mut f, self)?;
-            f.write_all(b"\n")?;
-            f.sync_all()?;
-        }
-        fs::rename(temp, path)
+        crate::atomic::replace(path, &path.with_extension("json.partial"), |out| {
+            serde_json::to_writer_pretty(&mut *out, self)?;
+            out.write_all(b"\n")
+        })
     }
     /// The take library: `FLOE_LIBRARY`, then the chosen folder, then `Videos/Floe`.
     pub fn library(&self) -> io::Result<PathBuf> {
