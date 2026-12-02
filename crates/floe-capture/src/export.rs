@@ -266,13 +266,13 @@ impl FrameLayout {
                     *v = t as u32 * y0 + u as u32 * y1;
                 }
                 let row = &mut out[((self.y + y) * self.w + self.x) * 4..][..self.iw * 4];
-                for x in a..b {
-                    let tx = xs[x];
+                let (pixels, _) = row[a * 4..b * 4].as_chunks_mut::<4>();
+                for (pixel, tx) in pixels.iter_mut().zip(&xs[a..b]) {
                     let (x0, x1) = (256 - tx.wb, tx.wb);
-                    let (l, r) = (tx.a * 4 - first, tx.b * 4 - first);
-                    for c in 0..4 {
-                        let sum = blend[l + c] * x0 + blend[r + c] * x1;
-                        row[x * 4 + c] = ((sum + 32768) >> 16) as u8;
+                    let left = &blend[tx.a * 4 - first..][..4];
+                    let right = &blend[tx.b * 4 - first..][..4];
+                    for ((p, &l), &r) in pixel.iter_mut().zip(left).zip(right) {
+                        *p = ((l * x0 + r * x1 + 32768) >> 16) as u8;
                     }
                 }
             }
