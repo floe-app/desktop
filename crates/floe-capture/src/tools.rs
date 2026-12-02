@@ -52,18 +52,12 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use crate::scratch::Scratch;
+    use std::fs;
 
     #[test]
     fn bundled_tools_win_in_search_order() {
-        let n = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!("floe-tools-{}-{n}", std::process::id()));
+        let root = Scratch::new("tools");
         let (first, second) = (root.join("first"), root.join("second"));
         fs::create_dir_all(&first).unwrap();
         fs::create_dir_all(&second).unwrap();
@@ -74,6 +68,5 @@ mod tests {
         fs::write(first.join(&file), b"").unwrap();
         assert_eq!(bundled("ffprobe", &dirs), Some(first.join(&file)));
         assert_eq!(bundled("ffmpeg", &dirs), None);
-        fs::remove_dir_all(&root).unwrap();
     }
 }
