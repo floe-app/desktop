@@ -299,8 +299,10 @@ fn record_attempt(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        /// Process creation flag that runs the capture above normal priority.
+        const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
         // creation_flags replaces the previous value: retain CREATE_NO_WINDOW.
-        c.creation_flags(0x08000000 | 0x00008000); // ABOVE_NORMAL_PRIORITY_CLASS
+        c.creation_flags(crate::tools::CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS);
     }
 
     let mut stderr = fs::OpenOptions::new().create(true).append(true).open(log)?;

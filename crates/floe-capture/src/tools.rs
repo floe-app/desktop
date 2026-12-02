@@ -27,6 +27,9 @@ fn bundled(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         .map(|dir| dir.join(&file))
         .find(|path| path.is_file())
 }
+/// `CREATE_NO_WINDOW` process creation flag: start a console program without a window.
+#[cfg(windows)]
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Avoid a flashing console window for each child on Windows. No shell interprets arguments.
 pub(crate) fn program(name: &str) -> Command {
     #[allow(unused_mut)]
@@ -34,7 +37,7 @@ pub(crate) fn program(name: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
+        c.creation_flags(CREATE_NO_WINDOW);
     }
     c
 }
