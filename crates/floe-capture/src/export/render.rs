@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
+    capabilities::{self, Encoder},
     settings::Settings,
     take::{ReadError, fresh_dir},
 };
 use std::{
+    ops::ControlFlow,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -52,7 +54,7 @@ struct JobLog {
     stream: StreamTimes,
 }
 impl JobLog {
-    fn open(job: &Path) -> io::Result<Self> {
+    fn open(job: &Path, encoder: Encoder) -> io::Result<Self> {
         let open = |name| {
             fs::File::options()
                 .create_new(true)
@@ -67,7 +69,9 @@ impl JobLog {
         )?;
         writeln!(
             render,
-            "floe render: output=Floe.mp4 codec=libx264 format=yuv420p"
+            "floe render: output=Floe.mp4 codec={} format={}",
+            encoder.name(),
+            encoder.export_pixel_format()
         )?;
         Ok(Self {
             decode,
@@ -110,16 +114,60 @@ pub fn export(
     override_scene: Option<Scene>,
     settings: &Settings,
 ) -> io::Result<PathBuf> {
-    export_with(dir, override_scene, settings, |_| {})
+    export_with(dir, override_scene, settings, |_| ControlFlow::Continue(()))
 }
 
 /// `export`, reporting progress after every frame. `on_progress` runs on the thread
-/// that called this.
+/// that called this; returning `Break` cancels the export, which then fails with
+/// `ErrorKind::Interrupted` and leaves nothing behind.
+///
+/// Unless `settings.cpu_encoder` is set, the export decodes and encodes on the GPU
+/// with the encoder capture already found working (AMF, NVENC or QSV). A GPU encoder
+/// that passed its probe can still fail on a real export, so any failure other than
+/// a cancel renders again with libx264, which always works.
 pub fn export_with(
     dir: &Path,
     override_scene: Option<Scene>,
     settings: &Settings,
-    mut on_progress: impl FnMut(ExportProgress),
+    mut on_progress: impl FnMut(ExportProgress) -> ControlFlow<()>,
+) -> io::Result<PathBuf> {
+    let preferred = capabilities::discover(settings.cpu_encoder).encoder;
+    export_using(dir, override_scene, settings, preferred, &mut on_progress)
+}
+
+pub(super) fn export_using(
+    dir: &Path,
+    override_scene: Option<Scene>,
+    settings: &Settings,
+    preferred: Encoder,
+    on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
+) -> io::Result<PathBuf> {
+    match attempt(
+        dir,
+        override_scene.clone(),
+        settings,
+        preferred,
+        on_progress,
+    ) {
+        Err(e) if preferred != Encoder::Cpu && e.kind() != io::ErrorKind::Interrupted => {
+            attempt(dir, override_scene, settings, Encoder::Cpu, on_progress).map_err(|cpu| {
+                err(format!(
+                    "{cpu} (libx264 was used after {} failed: {e})",
+                    preferred.name()
+                ))
+            })
+        }
+        result => result,
+    }
+}
+
+/// One render with one encoder, in its own job directory.
+fn attempt(
+    dir: &Path,
+    override_scene: Option<Scene>,
+    settings: &Settings,
+    encoder: Encoder,
+    on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
     // Do not let fresh_dir create an absent take just to log the error.
     if !fs::metadata(dir)?.is_dir() {
@@ -127,15 +175,24 @@ pub fn export_with(
     }
     let start = Instant::now();
     let job = fresh_dir(&dir.join("renders"))?;
-    let mut log = JobLog::open(&job)?;
+    let mut log = JobLog::open(&job, encoder)?;
     let result = render(
         dir,
         &job,
         override_scene,
         settings,
+        encoder,
         &mut log,
-        &mut on_progress,
+        on_progress,
     );
+    if let Err(e) = &result
+        && e.kind() == io::ErrorKind::Interrupted
+    {
+        // A cancelled export is not a failure to inspect; it leaves no trace.
+        drop(log);
+        let _ = fs::remove_dir_all(&job);
+        return result;
+    }
     let logged = log.finish(&result, start);
     let output = result.map_err(|e| err(format!("{e}. Inspect {}", job.display())))?;
     logged.map_err(|e| {
@@ -151,8 +208,9 @@ fn render(
     job: &Path,
     override_scene: Option<Scene>,
     settings: &Settings,
+    encoder: Encoder,
     log: &mut JobLog,
-    on_progress: &mut dyn FnMut(ExportProgress),
+    on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
     let take = Take::read(dir).map_err(|e| match e {
         ReadError::Open(e) => err(format!("Opening take.json: {e}")),
@@ -178,7 +236,7 @@ fn render(
     let (w, h) = output_size(src.w, src.h, settings.resolution.bounds());
     let dims = format!("{w}x{h}");
     let fps = rate as f32;
-    let (crf, preset) = settings.quality.export_crf();
+    let encoder_args = encoder.export_args(settings.quality);
     let expected = (src.duration * fps as f64).round() as u64;
     writeln!(
         log.decode,
@@ -187,8 +245,9 @@ fn render(
     )?;
     writeln!(
         log.render,
-        "floe render: size={dims} fps={rate} preset={preset} crf={crf} audio={} expected_frames_approx={expected}",
-        src.audio
+        "floe render: size={dims} fps={rate} audio={} expected_frames_approx={expected} args={}",
+        src.audio,
+        encoder_args.join(" ")
     )?;
     let motion = Motion::new(&take.pointer, &scene, src.duration, src.duration, fps);
     let (dw, dh) = decode_size(src.w, src.h, w, h, &scene);
@@ -199,7 +258,15 @@ fn render(
     let partial = job.join("render.partial.mp4");
     let mut decode = Process(
         program("ffmpeg")
-            .args(["-v", "error", "-xerror", "-nostdin", "-i"])
+            .args(["-v", "error", "-xerror", "-nostdin"])
+            // With a GPU encoder there is a GPU decoder too. ffmpeg falls back to
+            // software decoding by itself when the source has no hardware path.
+            .args(if encoder == Encoder::Cpu {
+                &[][..]
+            } else {
+                &["-hwaccel", "auto"][..]
+            })
+            .arg("-i")
             .current_dir(dir)
             .arg("source.mkv")
             .args([
@@ -236,10 +303,7 @@ fn render(
     }
     let mut encode = Process(
         encoder
-            // `-threads 0` lets x264 use every core. With compose on all cores the encoder
-            // became the slowest stage, and four threads held 1080p60 to ~44 fps.
-            .args(["-c:v", "libx264", "-threads", "0", "-preset", preset])
-            .args(["-crf", &crf.to_string(), "-pix_fmt", "yuv420p"])
+            .args(&encoder_args)
             .args(["-movflags", "+faststart"])
             .current_dir(job)
             .arg("render.partial.mp4")
@@ -270,7 +334,7 @@ fn render(
             on_progress(ExportProgress {
                 frames: index + 1,
                 expected,
-            });
+            })
         },
     );
     log.stream = streamed?;
@@ -331,13 +395,14 @@ impl std::fmt::Display for StreamTimes {
 /// so the decoder, compose (here, on every core) and the encoder work at the same
 /// time; neither pipe waits for compose. Buffers go round through bounded channels,
 /// so at most `IN_FLIGHT` frames of each size exist. When any side fails the others
-/// stop, and the error of the side that failed is returned. On success, returns the
+/// stop, and the error of the side that failed is returned. `compose` returning
+/// `Break` stops the stream with `ErrorKind::Interrupted`. On success, returns the
 /// frame count and where each stage waited.
 pub(super) fn stream(
     decoder: impl Read + Send,
     encoder: impl Write + Send,
     (frame_len, out_len): (usize, usize),
-    mut compose: impl FnMut(u64, &[u8], &mut [u8]),
+    mut compose: impl FnMut(u64, &[u8], &mut [u8]) -> ControlFlow<()>,
 ) -> io::Result<StreamTimes> {
     let (decoded_tx, decoded_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
     let (free_frame_tx, free_frame_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
@@ -378,6 +443,7 @@ pub(super) fn stream(
             Ok(write)
         });
         let mut times = StreamTimes::default();
+        let mut cancelled = false;
         loop {
             let start = Instant::now();
             let Ok(frame) = decoded_rx.recv() else {
@@ -389,7 +455,10 @@ pub(super) fn stream(
                 break;
             };
             times.wait_encode += decoded.elapsed();
-            compose(times.frames, &frame, &mut out);
+            if compose(times.frames, &frame, &mut out).is_break() {
+                cancelled = true;
+                break;
+            }
             times.frames += 1;
             let composed = Instant::now();
             if composed_tx.send(out).is_err() {
@@ -403,6 +472,12 @@ pub(super) fn stream(
         let panicked = |side| err(format!("Frame {side} stopped unexpectedly"));
         let read = reader.join().unwrap_or_else(|_| Err(panicked("reader")));
         let wrote = writer.join().unwrap_or_else(|_| Err(panicked("writer")));
+        if cancelled {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Export cancelled",
+            ));
+        }
         (times.read, times.write) = (read?, wrote?);
         Ok(times)
     })

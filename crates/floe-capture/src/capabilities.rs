@@ -27,6 +27,47 @@ impl Encoder {
             Self::Qsv => "h264_qsv",
         }
     }
+    /// Pixel format an export hands this encoder: libx264 takes planar 4:2:0, the GPU
+    /// encoders take NV12, the layout their hardware reads.
+    pub fn export_pixel_format(self) -> &'static str {
+        match self {
+            Self::Cpu => "yuv420p",
+            Self::Amf | Self::Nvenc | Self::Qsv => "nv12",
+        }
+    }
+    /// Encoder options for an export at `quality`. The GPU encoders use a constant
+    /// quantizer equal to libx264's CRF for that quality and their own quality preset,
+    /// so a file looks alike whichever encoder made it.
+    pub fn export_args(self, quality: Quality) -> Vec<String> {
+        let (crf, preset) = quality.export_crf();
+        let q = crf.to_string();
+        let best = matches!(quality, Quality::Maximum);
+        let codec: &[&str] = &["-c:v", self.name()];
+        let options: Vec<&str> = match self {
+            // `-threads 0` lets x264 use every core; four threads held 1080p60 to ~44 fps.
+            Self::Cpu => vec!["-threads", "0", "-preset", preset, "-crf", &q],
+            Self::Amf => {
+                let mode = if best { "quality" } else { "balanced" };
+                vec![
+                    "-quality", mode, "-rc", "cqp", "-qp_i", &q, "-qp_p", &q, "-qp_b", &q,
+                ]
+            }
+            Self::Nvenc => {
+                let mode = if best { "p6" } else { "p4" };
+                vec!["-preset", mode, "-rc", "constqp", "-qp", &q]
+            }
+            Self::Qsv => {
+                let mode = if best { "slower" } else { "medium" };
+                vec!["-preset", mode, "-global_quality", &q]
+            }
+        };
+        codec
+            .iter()
+            .chain(&options)
+            .chain(&["-pix_fmt", self.export_pixel_format()])
+            .map(|s| (*s).to_owned())
+            .collect()
+    }
     pub fn hardware_args(self, cmd: &mut Command, quality: Quality) {
         let qp = quality.capture_crf().to_string();
         cmd.args(["-c:v", self.name(), "-pix_fmt", "nv12"]);
@@ -212,6 +253,26 @@ mod tests {
         assert_eq!(calls, [Encoder::Amf, Encoder::Nvenc, Encoder::Qsv]);
         assert_eq!(select(&enc, true, |_| panic!()), Encoder::Cpu);
         assert_eq!(select(&enc, false, |_| false), Encoder::Cpu);
+    }
+    #[test]
+    fn export_args_pick_each_encoders_own_quality_controls() {
+        let args = |e: Encoder, q| e.export_args(q).join(" ");
+        assert_eq!(
+            args(Encoder::Cpu, Quality::High),
+            "-c:v libx264 -threads 0 -preset veryfast -crf 18 -pix_fmt yuv420p"
+        );
+        assert_eq!(
+            args(Encoder::Amf, Quality::High),
+            "-c:v h264_amf -quality balanced -rc cqp -qp_i 18 -qp_p 18 -qp_b 18 -pix_fmt nv12"
+        );
+        assert_eq!(
+            args(Encoder::Nvenc, Quality::Maximum),
+            "-c:v h264_nvenc -preset p6 -rc constqp -qp 14 -pix_fmt nv12"
+        );
+        assert_eq!(
+            args(Encoder::Qsv, Quality::Standard),
+            "-c:v h264_qsv -preset medium -global_quality 24 -pix_fmt nv12"
+        );
     }
     #[cfg(unix)]
     #[test]

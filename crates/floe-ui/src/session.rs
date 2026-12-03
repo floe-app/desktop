@@ -2,7 +2,8 @@
 use super::*;
 use floe_capture::{CaptureRate, ExportProgress};
 use std::{
-    sync::atomic::{AtomicU64, Ordering},
+    ops::ControlFlow,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Instant,
 };
 
@@ -14,9 +15,14 @@ const EXPORT_TICK: Duration = Duration::from_millis(250);
 pub(super) struct ExportWatch {
     frames: Arc<AtomicU64>,
     expected: Arc<AtomicU64>,
+    /// Set by Cancel; the exporting thread stops at its next frame.
+    cancel: Arc<AtomicBool>,
     started: Instant,
 }
 impl ExportWatch {
+    pub(super) fn cancelling(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
     pub(super) fn progress(&self) -> ExportProgress {
         ExportProgress {
             frames: self.frames.load(Ordering::Relaxed),
@@ -26,6 +32,9 @@ impl ExportWatch {
     /// The status line while exporting: how far, and how long is left once the pace
     /// is known.
     pub(super) fn summary(&self) -> String {
+        if self.cancelling() {
+            return "Cancelling export…".to_owned();
+        }
         export_summary(
             self.progress(),
             self.progress().remaining(self.started.elapsed()),
@@ -168,15 +177,22 @@ impl Studio {
         self.message = Notice::default();
         let frames = Arc::new(AtomicU64::new(0));
         let expected = Arc::new(AtomicU64::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
         self.export_watch = Some(ExportWatch {
             frames: frames.clone(),
             expected: expected.clone(),
+            cancel: cancel.clone(),
             started: Instant::now(),
         });
         let job = cx.background_executor().spawn(async move {
             floe_capture::export_with(&path, Some(scene), &settings, |p| {
                 frames.store(p.frames, Ordering::Relaxed);
                 expected.store(p.expected, Ordering::Relaxed);
+                if cancel.load(Ordering::Relaxed) {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
             })
         });
         cx.spawn(async move |this, cx| {
@@ -204,6 +220,9 @@ impl Studio {
                         s.output = Some(p);
                         s.message = Notice::info("MP4 exported.")
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                        s.message = Notice::info("Export cancelled.")
+                    }
                     Err(e) => s.message = Notice::error(format!("Export failed: {e}")),
                 }
                 cx.notify()
@@ -211,6 +230,13 @@ impl Studio {
         })
         .detach();
         cx.notify();
+    }
+    /// Stop the running export. It ends at its next frame and leaves no files.
+    pub(super) fn cancel_export(&mut self, cx: &mut Context<Self>) {
+        if let Some(watch) = &self.export_watch {
+            watch.cancel.store(true, Ordering::Relaxed);
+            cx.notify();
+        }
     }
     pub(super) fn reveal(&self, cx: &mut Context<Self>) {
         if let Some(p) = &self.output {

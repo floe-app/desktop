@@ -1,5 +1,6 @@
 use super::*;
-use crate::{Settings, scratch::Scratch};
+use crate::{Settings, capabilities::Encoder, scratch::Scratch};
+use std::ops::ControlFlow;
 
 #[test]
 fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
@@ -387,7 +388,10 @@ fn export_keeps_take_rate_settings_and_a_longer_microphone_track() {
     assert!(text.lines().any(|l| l.starts_with("audio")), "{text}");
     let (_, render) = take.logs(output.parent().unwrap(), "export_status=success");
     assert!(
-        render.contains("fps=60 ") && render.contains("crf=24 ") && render.contains("audio=true"),
+        render.contains("fps=60 ")
+            && render.contains("-c:v libx264 ")
+            && render.contains("-crf 24 ")
+            && render.contains("audio=true"),
         "{render}"
     );
 }
@@ -468,6 +472,7 @@ fn every_frame_streams_through_compose_in_order() {
     let times = render::stream(&input[..], &mut output, (6, 3), |index, frame, out| {
         assert_eq!(frame, &[index as u8; 6]);
         out.fill(frame[0] * 2);
+        ControlFlow::Continue(())
     })
     .unwrap();
     assert_eq!(times.frames, 10);
@@ -486,7 +491,10 @@ fn an_empty_stream_writes_nothing() {
 fn a_cut_off_last_frame_is_an_error() {
     let mut input = raw_frames(4, 8);
     input.truncate(input.len() - 3);
-    let e = render::stream(&input[..], std::io::sink(), (8, 8), |_, _, _| {}).unwrap_err();
+    let e = render::stream(&input[..], std::io::sink(), (8, 8), |_, _, _| {
+        ControlFlow::Continue(())
+    })
+    .unwrap_err();
     assert!(e.to_string().starts_with("Incomplete raw frame"), "{e}");
 }
 
@@ -511,7 +519,10 @@ impl std::io::Write for Failing {
 fn a_failing_encoder_stops_the_stream_without_hanging() {
     // Far more frames than fit in flight, so every side must notice and stop.
     let input = raw_frames(200, 16);
-    let e = render::stream(&input[..], Failing { left: 5 }, (16, 16), |_, _, _| {}).unwrap_err();
+    let e = render::stream(&input[..], Failing { left: 5 }, (16, 16), |_, _, _| {
+        ControlFlow::Continue(())
+    })
+    .unwrap_err();
     assert!(e.to_string().contains("encoder gone"), "{e}");
 }
 
@@ -534,8 +545,10 @@ impl std::io::Read for Broken {
 #[test]
 fn a_failing_decoder_stops_the_stream_with_its_error() {
     let mut output = Vec::new();
-    let e =
-        render::stream(Broken { left: 16 * 3 }, &mut output, (16, 16), |_, _, _| {}).unwrap_err();
+    let e = render::stream(Broken { left: 16 * 3 }, &mut output, (16, 16), |_, _, _| {
+        ControlFlow::Continue(())
+    })
+    .unwrap_err();
     assert!(e.to_string().contains("decoder gone"), "{e}");
     assert_eq!(output.len(), 16 * 3);
 }
@@ -603,7 +616,10 @@ fn a_slow_encoder_shows_as_compose_waiting_on_the_encoder() {
         inner: std::io::sink(),
         delay: Duration::from_millis(15),
     };
-    let times = render::stream(&input[..], slow, (64, 64), |_, _, _| {}).unwrap();
+    let times = render::stream(&input[..], slow, (64, 64), |_, _, _| {
+        ControlFlow::Continue(())
+    })
+    .unwrap();
     assert_eq!(times.frames, 12);
     assert!(times.wait_encode > times.wait_decode * 2, "{times}");
     assert!(times.write >= Duration::from_millis(15 * 12), "{times}");
@@ -618,7 +634,10 @@ fn a_slow_decoder_shows_as_compose_waiting_on_the_decoder() {
         inner: &input[..],
         delay: Duration::from_millis(10),
     };
-    let times = render::stream(slow, std::io::sink(), (64, 64), |_, _, _| {}).unwrap();
+    let times = render::stream(slow, std::io::sink(), (64, 64), |_, _, _| {
+        ControlFlow::Continue(())
+    })
+    .unwrap();
     assert_eq!(times.frames, 12);
     assert!(times.wait_decode > times.wait_encode * 2, "{times}");
     assert!(times.read >= Duration::from_millis(20 * 12), "{times}");
@@ -638,4 +657,88 @@ fn stream_times_read_as_log_fields() {
         times.to_string(),
         "wait_decode_ms=1200 wait_encode_ms=30 read_ms=900 write_ms=5"
     );
+}
+
+#[test]
+fn compose_breaking_cancels_the_stream() {
+    let input = raw_frames(50, 8);
+    let mut output = Vec::new();
+    let e = render::stream(&input[..], &mut output, (8, 8), |index, _, _| {
+        if index == 4 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
+    // Only frames composed before the cancel reach the encoder.
+    assert_eq!(output.len(), 4 * 8);
+}
+
+/// A one-second take with a real source, for exports that need ffmpeg.
+fn ffv1_take(name: &str) -> TestTake {
+    let take = TestTake::new(name);
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x180:rate=30:duration=1")
+            .args(["-c:v", "ffv1", "-threads", "1", "source.mkv"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    take
+}
+
+#[test]
+fn a_cancelled_export_stops_and_leaves_nothing_behind() {
+    let take = ffv1_take("cancel");
+    let mut calls = 0;
+    let e = render::export_using(
+        &take.0,
+        None,
+        &Settings::default(),
+        Encoder::Cpu,
+        &mut |p| {
+            calls += 1;
+            if p.frames == 3 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(calls, 3);
+    let renders = fs::read_dir(take.0.join("renders")).map_or(0, |d| d.count());
+    assert_eq!(renders, 0, "a cancelled export left a job directory");
+}
+
+#[test]
+fn a_gpu_encoder_that_fails_falls_back_to_libx264() {
+    // No GPU here, so every hardware encoder fails at its first frame, as a broken
+    // driver would on a user's machine.
+    let take = ffv1_take("fallback");
+    let mut last = None;
+    let output = render::export_using(
+        &take.0,
+        None,
+        &Settings::default(),
+        Encoder::Nvenc,
+        &mut |p| {
+            last = Some(p);
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    assert!(output.ends_with("Floe.mp4"), "{}", output.display());
+    let (_, render) = take.logs(output.parent().unwrap(), "export_status=success");
+    assert!(render.contains("codec=libx264"), "{render}");
+    assert_eq!(last.map(|p| p.frames), Some(30));
+    // The failed attempt keeps its logs for inspection.
+    let jobs = fs::read_dir(take.0.join("renders")).unwrap().count();
+    assert_eq!(jobs, 2);
 }
