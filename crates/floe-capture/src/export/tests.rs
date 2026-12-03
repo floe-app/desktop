@@ -548,6 +548,10 @@ fn progress_reads_as_a_share_and_a_time_left() {
         expected: 400,
     };
     assert_eq!(at(100).fraction(), 0.25);
+    assert_eq!(
+        (at(100).percent(), at(399).percent(), at(400).percent()),
+        (25, 99, 100)
+    );
     assert_eq!(at(401).fraction(), 1.);
     assert_eq!(
         ExportProgress {

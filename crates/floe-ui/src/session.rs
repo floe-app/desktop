@@ -23,8 +23,24 @@ impl ExportWatch {
             expected: self.expected.load(Ordering::Relaxed),
         }
     }
-    pub(super) fn remaining(&self) -> Option<Duration> {
-        self.progress().remaining(self.started.elapsed())
+    /// The status line while exporting: how far, and how long is left once the pace
+    /// is known.
+    pub(super) fn summary(&self) -> String {
+        export_summary(
+            self.progress(),
+            self.progress().remaining(self.started.elapsed()),
+        )
+    }
+}
+
+fn export_summary(progress: ExportProgress, left: Option<Duration>) -> String {
+    let done = progress.percent();
+    match left {
+        Some(left) => format!(
+            "Exporting · {done}% · {} left",
+            library::clock(left.as_secs().max(1))
+        ),
+        None => format!("Exporting · {done}%"),
     }
 }
 
@@ -196,47 +212,6 @@ impl Studio {
         .detach();
         cx.notify();
     }
-    /// While exporting, the Export button becomes the progress: it fills from the left
-    /// as frames are encoded and reads the percent and the time left. One indicator,
-    /// where the export was started; nothing else in the bar moves.
-    pub(super) fn export_meter(&self) -> Option<Stateful<Div>> {
-        let watch = self.export_watch.as_ref()?;
-        let progress = watch.progress();
-        let done = (progress.fraction() * 100.).floor();
-        let label = match watch.remaining() {
-            Some(left) => format!("{done}% · {}", library::clock(left.as_secs().max(1))),
-            None => format!("{done}%"),
-        };
-        Some(
-            div()
-                .id("export-progress")
-                .role(Role::Status)
-                .aria_label(format!("Exporting, {done}% done"))
-                .relative()
-                .flex_none()
-                .overflow_hidden()
-                .w(px(size::ACTION))
-                .h(px(size::ACTION_BAR))
-                .rounded(px(radius::CONTROL))
-                .border_1()
-                .border_color(Tone::Border)
-                .bg(Tone::Raised)
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .h_full()
-                        .w(relative(progress.fraction()))
-                        .bg(Tone::Accent.hsla().opacity(0.35)),
-                )
-                .child(row().relative().size_full().justify_center().child(mono(
-                    label,
-                    font::SMALL,
-                    Tone::Text,
-                ))),
-        )
-    }
     pub(super) fn reveal(&self, cx: &mut Context<Self>) {
         if let Some(p) = &self.output {
             cx.reveal_path(p)
@@ -248,8 +223,9 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureRate, saved};
+    use super::{CaptureRate, ExportProgress, export_summary, saved};
     use crate::Level;
+    use std::time::Duration;
 
     #[test]
     fn a_slow_take_is_a_warning_with_a_next_step() {
@@ -268,6 +244,24 @@ mod tests {
         assert_eq!(
             n.text,
             "Take saved. Measured FPS unavailable. Fell back to GDI."
+        );
+    }
+
+    #[test]
+    fn the_export_summary_adds_the_time_left_once_it_is_known() {
+        let p = ExportProgress {
+            frames: 62,
+            expected: 100,
+        };
+        assert_eq!(export_summary(p, None), "Exporting · 62%");
+        assert_eq!(
+            export_summary(p, Some(Duration::from_secs(28))),
+            "Exporting · 62% · 0:28 left"
+        );
+        // Under a second still reads as a second, never as nothing left.
+        assert_eq!(
+            export_summary(p, Some(Duration::from_millis(300))),
+            "Exporting · 62% · 0:01 left"
         );
     }
 }

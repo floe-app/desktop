@@ -26,6 +26,10 @@ impl ExportProgress {
             (self.frames as f32 / self.expected as f32).min(1.)
         }
     }
+    /// Whole percent done, rounded down so 100 means finished.
+    pub fn percent(self) -> u32 {
+        (self.fraction() * 100.).floor() as u32
+    }
     /// Time left at the pace so far, once that pace means something: after 2% of the
     /// frames and half a second.
     pub fn remaining(self, elapsed: Duration) -> Option<Duration> {
