@@ -132,6 +132,8 @@ pub mod size {
     pub const STATUS: f32 = 28.;
     /// Width of the take list beside the frame.
     pub const SIDEBAR: f32 = 248.;
+    /// Export progress at the end of the status line.
+    pub const PROGRESS: f32 = 160.;
     /// Window width from which the inspector has its own column beside the frame.
     pub const FULL: f32 = 1100.;
     /// Width of the inspector column.

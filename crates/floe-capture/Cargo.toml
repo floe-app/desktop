@@ -13,6 +13,7 @@ floe-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

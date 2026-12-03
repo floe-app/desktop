@@ -17,7 +17,7 @@ mod ui;
 use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::Scene;
-use gpui::component::slider::SliderState;
+use gpui::component::{Sizable as _, progress::Progress, slider::SliderState};
 use gpui::{
     component::{
         Disableable, WindowExt,
@@ -109,6 +109,8 @@ pub struct Studio {
     reader: still::Latest<review::Ask>,
     /// The still is wanted on screen. P clears this until the playhead or look moves.
     still_on: bool,
+    /// Progress of the running export, shared with the exporting thread.
+    export_watch: Option<session::ExportWatch>,
     /// A look is being written into its take.
     saving: bool,
     /// Looks waiting for that write, the newest per take.
@@ -212,6 +214,7 @@ impl Studio {
             scrub: None,
             reader: still::Latest::default(),
             still_on: false,
+            export_watch: None,
             saving: false,
             unsaved: vec![],
             activity: Activity::Idle,
@@ -422,16 +425,24 @@ impl Studio {
                 )
         }
     }
+    /// The window's last line: what just happened, or how far the export is. Every
+    /// message about an export, from progress to the result, lands here.
     fn status_line(&self) -> Stateful<Div> {
-        let tone = match self.message.level {
-            Level::Info => Tone::TextMuted,
-            Level::Warning => Tone::Warning,
-            Level::Error => Tone::Danger,
+        let (text, tone) = match &self.export_watch {
+            Some(watch) => (watch.summary(), Tone::TextMuted),
+            None => (
+                self.message.text.clone(),
+                match self.message.level {
+                    Level::Info => Tone::TextMuted,
+                    Level::Warning => Tone::Warning,
+                    Level::Error => Tone::Danger,
+                },
+            ),
         };
         row()
             .id("status")
             .role(Role::Status)
-            .aria_label(self.message.text.clone())
+            .aria_label(text.clone())
             .w_full()
             .min_h(px(size::STATUS))
             .flex_none()
@@ -439,7 +450,18 @@ impl Studio {
             .py(px(space::XS))
             .border_t_1()
             .border_color(Tone::Border)
-            .child(small(self.message.text.clone(), tone).min_w_0().flex_1())
+            .gap(px(space::M))
+            .child(small(text, tone).min_w_0().flex_1())
+            .when_some(self.export_watch.as_ref(), |el, watch| {
+                el.child(
+                    Progress::new("export-progress")
+                        .xsmall()
+                        .value(watch.progress().fraction() * 100.)
+                        .accessibility_label("Export progress")
+                        .w(px(size::PROGRESS))
+                        .flex_none(),
+                )
+            })
     }
 }
 impl Render for Studio {
