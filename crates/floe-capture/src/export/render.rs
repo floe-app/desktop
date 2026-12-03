@@ -132,7 +132,10 @@ fn render(
         src.audio
     )?;
     let motion = Motion::new(&take.pointer, &scene, src.duration, src.duration, fps);
-    let layout = FrameLayout::new(w as usize, h as usize, &scene);
+    let (dw, dh) = decode_size(src.w, src.h, w, h, &scene);
+    writeln!(log.decode, "floe decode: decode_size={dw}x{dh}")?;
+    let layout =
+        FrameLayout::new(w as usize, h as usize, &scene).with_source(dw as usize, dh as usize);
     log.stage = "start_decoder";
     let partial = job.join("render.partial.mp4");
     let mut decode = Process(
@@ -145,7 +148,7 @@ fn render(
                 "0:v:0",
                 "-an",
                 "-vf",
-                &format!("setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}"),
+                &format!("setpts=PTS-STARTPTS,fps={rate},scale={dw}:{dh}:flags=area"),
                 "-pix_fmt",
                 "rgba",
                 "-threads",
@@ -185,8 +188,8 @@ fn render(
     );
     let mut frames = BufReader::new(decode.0.stdout.take().unwrap());
     let mut sink = encode.0.stdin.take().unwrap();
-    let mut frame = vec![0; w as usize * h as usize * 4];
-    let mut out = frame.clone();
+    let mut frame = vec![0; dw as usize * dh as usize * 4];
+    let mut out = vec![0; w as usize * h as usize * 4];
     log.stage = "stream";
     while next_frame(&mut frames, &mut frame)? {
         let t = log.decoded as f64 / fps as f64;
@@ -244,6 +247,20 @@ pub(super) fn next_frame(frames: &mut impl Read, frame: &mut [u8]) -> io::Result
         .read_exact(&mut frame[1..])
         .map_err(|e| err(format!("Incomplete raw frame: {e}")))?;
     Ok(true)
+}
+
+/// Size to decode the source at for an `w`×`h` export. With zoom on, zoomed frames
+/// need up to `scale` times the output resolution to show real source detail;
+/// decoding at the output size would upscale an already downscaled frame. Never
+/// larger than the source, and the output size when zoom is off.
+pub(super) fn decode_size(sw: u32, sh: u32, w: u32, h: u32, scene: &Scene) -> (u32, u32) {
+    let zoom = if scene.zoom.enabled {
+        scene.zoom.scale.clamp(1., 4.)
+    } else {
+        1.
+    };
+    let fit = |out: u32, src: u32| ((out as f32 * zoom).ceil() as u32).clamp(out, src.max(out));
+    (fit(w, sw), fit(h, sh))
 }
 
 /// Fit the source inside `bounds` (never upscale) with even dimensions for yuv420p.
