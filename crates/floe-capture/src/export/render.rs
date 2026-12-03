@@ -48,6 +48,8 @@ struct JobLog {
     submitted: u64,
     stage: &'static str,
     compose_time: Duration,
+    /// Where the pipeline waited, to tell which stage holds an export back.
+    stream: StreamTimes,
 }
 impl JobLog {
     fn open(job: &Path) -> io::Result<Self> {
@@ -74,6 +76,7 @@ impl JobLog {
             submitted: 0,
             stage: "metadata",
             compose_time: Duration::ZERO,
+            stream: StreamTimes::default(),
         })
     }
 
@@ -90,9 +93,10 @@ impl JobLog {
         );
         let enc = writeln!(
             self.render,
-            "floe render: {outcome} frames_submitted={} compose_ms={} export_elapsed_ms={elapsed}",
+            "floe render: {outcome} frames_submitted={} compose_ms={} {} export_elapsed_ms={elapsed}",
             self.submitted,
-            self.compose_time.as_millis()
+            self.compose_time.as_millis(),
+            self.stream
         );
         dec.and(enc)
     }
@@ -246,7 +250,7 @@ fn render(
     log.stage = "stream";
     let frame_len = dw as usize * dh as usize * 4;
     let out_len = w as usize * h as usize * 4;
-    stream(
+    let streamed = stream(
         decode.0.stdout.take().unwrap(),
         encode.0.stdin.take().unwrap(),
         (frame_len, out_len),
@@ -268,7 +272,8 @@ fn render(
                 expected,
             });
         },
-    )?;
+    );
+    log.stream = streamed?;
     log.stage = "check_processes";
     let decoded = decode.0.wait()?;
     let encoded = encode.0.wait()?;
@@ -296,18 +301,44 @@ fn render(
 /// Frames each pipeline stage can hold: one being worked on, one ready, one spare.
 const IN_FLIGHT: usize = 3;
 
+/// Where a stream spent its time, as seen from each stage. Compose waiting on the
+/// decoder means decoding (or its pipe) holds the export back; waiting on the encoder
+/// means encoding (or its pipe) does. `read` and `write` are the reader and writer
+/// threads blocked on the pipes themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct StreamTimes {
+    pub frames: u64,
+    pub wait_decode: Duration,
+    pub wait_encode: Duration,
+    pub read: Duration,
+    pub write: Duration,
+}
+impl std::fmt::Display for StreamTimes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "wait_decode_ms={} wait_encode_ms={} read_ms={} write_ms={}",
+            self.wait_decode.as_millis(),
+            self.wait_encode.as_millis(),
+            self.read.as_millis(),
+            self.write.as_millis()
+        )
+    }
+}
+
 /// Run every raw frame of `frame_len` bytes from `decoder` through `compose` into an
 /// `out_len`-byte frame for `encoder`. Reading and writing run on their own threads,
 /// so the decoder, compose (here, on every core) and the encoder work at the same
 /// time; neither pipe waits for compose. Buffers go round through bounded channels,
 /// so at most `IN_FLIGHT` frames of each size exist. When any side fails the others
-/// stop, and the error of the side that failed is returned. Returns the frame count.
+/// stop, and the error of the side that failed is returned. On success, returns the
+/// frame count and where each stage waited.
 pub(super) fn stream(
     decoder: impl Read + Send,
     encoder: impl Write + Send,
     (frame_len, out_len): (usize, usize),
     mut compose: impl FnMut(u64, &[u8], &mut [u8]),
-) -> io::Result<u64> {
+) -> io::Result<StreamTimes> {
     let (decoded_tx, decoded_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
     let (free_frame_tx, free_frame_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
     let (composed_tx, composed_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
@@ -318,36 +349,53 @@ pub(super) fn stream(
         let _ = free_out_tx.send(vec![0; out_len]);
     }
     thread::scope(|scope| {
-        let reader = scope.spawn(move || -> io::Result<()> {
+        let reader = scope.spawn(move || -> io::Result<Duration> {
             let mut decoder = decoder;
+            let mut read = Duration::ZERO;
             for mut frame in free_frame_rx {
-                if !next_frame(&mut decoder, &mut frame)? || decoded_tx.send(frame).is_err() {
+                let start = Instant::now();
+                let more = next_frame(&mut decoder, &mut frame)?;
+                read += start.elapsed();
+                if !more || decoded_tx.send(frame).is_err() {
                     break;
                 }
             }
-            Ok(())
+            Ok(read)
         });
-        let writer = scope.spawn(move || -> io::Result<()> {
+        let writer = scope.spawn(move || -> io::Result<Duration> {
             let mut encoder = encoder;
+            let mut write = Duration::ZERO;
             for out in composed_rx {
+                let start = Instant::now();
                 encoder
                     .write_all(&out)
                     .map_err(|e| err(format!("Writing frame to encoder: {e}")))?;
+                write += start.elapsed();
                 let _ = free_out_tx.send(out);
             }
             // Dropping `encoder` here closes the pipe, which ends the encoder's input.
-            encoder.flush()
+            encoder.flush()?;
+            Ok(write)
         });
-        let mut count = 0;
-        for frame in &decoded_rx {
+        let mut times = StreamTimes::default();
+        loop {
+            let start = Instant::now();
+            let Ok(frame) = decoded_rx.recv() else {
+                break;
+            };
+            let decoded = Instant::now();
+            times.wait_decode += decoded - start;
             let Ok(mut out) = free_out_rx.recv() else {
                 break;
             };
-            compose(count, &frame, &mut out);
-            count += 1;
+            times.wait_encode += decoded.elapsed();
+            compose(times.frames, &frame, &mut out);
+            times.frames += 1;
+            let composed = Instant::now();
             if composed_tx.send(out).is_err() {
                 break;
             }
+            times.wait_encode += composed.elapsed();
             let _ = free_frame_tx.send(frame);
         }
         // Unblock whichever side is still waiting on this one.
@@ -355,7 +403,8 @@ pub(super) fn stream(
         let panicked = |side| err(format!("Frame {side} stopped unexpectedly"));
         let read = reader.join().unwrap_or_else(|_| Err(panicked("reader")));
         let wrote = writer.join().unwrap_or_else(|_| Err(panicked("writer")));
-        read.and(wrote).map(|()| count)
+        (times.read, times.write) = (read?, wrote?);
+        Ok(times)
     })
 }
 
