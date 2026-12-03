@@ -1,6 +1,6 @@
 //! The on-disk take library: where takes live, how a take directory is named and the
 //! `take.json` document next to each recording.
-use crate::err;
+use crate::{atomic, err};
 use floe_core::{CursorTrack, Scene};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -65,6 +65,33 @@ fn checked_rate(fps: u32) -> u32 {
     } else {
         Take::legacy_fps()
     }
+}
+/// The look saved with the take in `dir`. The pointer track is parsed past, not kept.
+pub fn read_scene(dir: &Path) -> io::Result<Scene> {
+    #[derive(Deserialize)]
+    struct Look {
+        version: u32,
+        scene: Scene,
+    }
+    Ok(read(dir, |look: &Look| look.version)?.scene)
+}
+/// Write `scene` into the take in `dir`. Every other field of `take.json`, including
+/// ones this build does not know, is written back as it was.
+pub fn save_scene(dir: &Path, scene: &Scene) -> io::Result<()> {
+    type Document = serde_json::Map<String, serde_json::Value>;
+    let version = |d: &Document| {
+        d.get("version")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(0)
+    };
+    let mut document: Document = read(dir, version)?;
+    document.insert("scene".into(), serde_json::to_value(scene)?);
+    atomic::replace(
+        &dir.join("take.json"),
+        &dir.join("take.scene.json"),
+        |out| Ok(serde_json::to_writer(out, &document)?),
+    )
 }
 /// Length and recorded rate of a take, for listing it. Only `take.json` is read; the
 /// scene and pointer track are skipped and nothing is written.
@@ -132,6 +159,7 @@ pub(crate) fn fresh_dir(root: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
+    use floe_core::{Background, dither::Rgba8};
 
     #[test]
     fn take_start_comes_from_the_directory_name() {
@@ -195,5 +223,75 @@ mod tests {
         );
         write(1);
         assert_eq!(Take::read(&root).ok().unwrap().frame_rate(), 30);
+    }
+
+    fn sample_take() -> Take {
+        Take {
+            version: 1,
+            scene: Scene::default(),
+            pointer: CursorTrack::new(),
+            duration: 12.25,
+            fps: 60,
+        }
+    }
+
+    #[test]
+    fn a_saved_scene_reads_back_and_the_rest_of_the_take_is_kept() {
+        let root = Scratch::new("take-scene");
+        fs::write(
+            root.join("take.json"),
+            serde_json::to_vec(&sample_take()).unwrap(),
+        )
+        .unwrap();
+        let scene = Scene {
+            padding: 0.09,
+            corner_radius: 0.022,
+            shadow: 0.7,
+            background: Background::Gradient {
+                from: Rgba8::rgb(0x4fd1c5),
+                to: Rgba8::rgb(0x3b5bdb),
+                angle: 45.0,
+            },
+            ..Scene::default()
+        };
+        save_scene(&root, &scene).unwrap();
+        assert_eq!(read_scene(&root).unwrap(), scene);
+        assert_eq!(
+            take_info(&root).unwrap(),
+            TakeInfo {
+                duration: 12.25,
+                fps: 60
+            }
+        );
+        assert!(!root.join("take.scene.json").exists());
+    }
+
+    #[test]
+    fn fields_this_build_does_not_know_survive_a_scene_save() {
+        let root = Scratch::new("take-scene-unknown");
+        let mut document = serde_json::to_value(sample_take()).unwrap();
+        document["future"] = serde_json::json!({ "kept": true });
+        fs::write(
+            root.join("take.json"),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+        save_scene(&root, &Scene::default()).unwrap();
+        let after: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("take.json")).unwrap()).unwrap();
+        assert_eq!(after["future"], serde_json::json!({ "kept": true }));
+    }
+
+    #[test]
+    fn a_scene_is_not_written_into_a_take_this_build_cannot_read() {
+        let root = Scratch::new("take-scene-unsupported");
+        let mut take = sample_take();
+        take.version = 2;
+        let bytes = serde_json::to_vec(&take).unwrap();
+        fs::write(root.join("take.json"), &bytes).unwrap();
+        let e = save_scene(&root, &Scene::default()).unwrap_err();
+        assert_eq!(e.to_string(), "Unsupported take format");
+        assert_eq!(fs::read(root.join("take.json")).unwrap(), bytes);
+        assert!(read_scene(&root).is_err());
     }
 }
