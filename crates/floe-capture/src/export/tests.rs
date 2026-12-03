@@ -465,12 +465,12 @@ fn raw_frames(count: u8, len: usize) -> Vec<u8> {
 fn every_frame_streams_through_compose_in_order() {
     let input = raw_frames(10, 6);
     let mut output = Vec::new();
-    let count = render::stream(&input[..], &mut output, (6, 3), |index, frame, out| {
+    let times = render::stream(&input[..], &mut output, (6, 3), |index, frame, out| {
         assert_eq!(frame, &[index as u8; 6]);
         out.fill(frame[0] * 2);
     })
     .unwrap();
-    assert_eq!(count, 10);
+    assert_eq!(times.frames, 10);
     let expected: Vec<u8> = (0..10u8).flat_map(|i| [i * 2; 3]).collect();
     assert_eq!(output, expected);
 }
@@ -478,8 +478,8 @@ fn every_frame_streams_through_compose_in_order() {
 #[test]
 fn an_empty_stream_writes_nothing() {
     let mut output = Vec::new();
-    let count = render::stream(&[][..], &mut output, (4, 4), |_, _, _| unreachable!()).unwrap();
-    assert_eq!((count, output.len()), (0, 0));
+    let times = render::stream(&[][..], &mut output, (4, 4), |_, _, _| unreachable!()).unwrap();
+    assert_eq!((times.frames, output.len()), (0, 0));
 }
 
 #[test]
@@ -570,5 +570,72 @@ fn progress_reads_as_a_share_and_a_time_left() {
     assert_eq!(
         at(400).remaining(Duration::from_secs(9)),
         Some(Duration::ZERO)
+    );
+}
+
+/// An encoder that takes `delay` to accept each frame.
+struct Slow<W> {
+    inner: W,
+    delay: std::time::Duration,
+}
+impl<W: std::io::Write> std::io::Write for Slow<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        std::thread::sleep(self.delay);
+        self.inner.write_all(buf)?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+impl<R: std::io::Read> std::io::Read for Slow<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::thread::sleep(self.delay);
+        self.inner.read(buf)
+    }
+}
+
+#[test]
+fn a_slow_encoder_shows_as_compose_waiting_on_the_encoder() {
+    use std::time::Duration;
+    let input = raw_frames(12, 64);
+    let slow = Slow {
+        inner: std::io::sink(),
+        delay: Duration::from_millis(15),
+    };
+    let times = render::stream(&input[..], slow, (64, 64), |_, _, _| {}).unwrap();
+    assert_eq!(times.frames, 12);
+    assert!(times.wait_encode > times.wait_decode * 2, "{times}");
+    assert!(times.write >= Duration::from_millis(15 * 12), "{times}");
+}
+
+#[test]
+fn a_slow_decoder_shows_as_compose_waiting_on_the_decoder() {
+    use std::time::Duration;
+    let input = raw_frames(12, 64);
+    // Each frame arrives in one read of 1 byte and one of the rest, so two delays.
+    let slow = Slow {
+        inner: &input[..],
+        delay: Duration::from_millis(10),
+    };
+    let times = render::stream(slow, std::io::sink(), (64, 64), |_, _, _| {}).unwrap();
+    assert_eq!(times.frames, 12);
+    assert!(times.wait_decode > times.wait_encode * 2, "{times}");
+    assert!(times.read >= Duration::from_millis(20 * 12), "{times}");
+}
+
+#[test]
+fn stream_times_read_as_log_fields() {
+    use std::time::Duration;
+    let times = render::StreamTimes {
+        frames: 3,
+        wait_decode: Duration::from_millis(1200),
+        wait_encode: Duration::from_millis(30),
+        read: Duration::from_millis(900),
+        write: Duration::from_millis(5),
+    };
+    assert_eq!(
+        times.to_string(),
+        "wait_decode_ms=1200 wait_encode_ms=30 read_ms=900 write_ms=5"
     );
 }
