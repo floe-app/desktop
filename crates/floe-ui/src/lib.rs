@@ -1,8 +1,11 @@
 //! Native, local recording studio. The top bar and status line never scroll.
+mod components;
 mod design;
 mod focus;
+mod inspector;
 mod layout;
 mod library;
+mod look;
 mod review;
 mod session;
 mod settings_panel;
@@ -10,7 +13,7 @@ mod stage;
 mod ui;
 use design::*;
 use floe_capture::{Recording, Settings, State};
-use floe_core::{Scene, Smoothing};
+use floe_core::Scene;
 use gpui::{
     component::{
         Disableable, WindowExt,
@@ -91,8 +94,17 @@ pub struct Studio {
     font: &'static str,
     supported: bool,
     settings: Settings,
-    zoom: bool,
-    smooth: bool,
+    /// The look of the selected take, as saved in it.
+    scene: Scene,
+    /// The take `scene` was loaded from.
+    scene_for: Option<PathBuf>,
+    look: look::Look,
+    /// The look changed while a still was being read; read it again when that lands.
+    restyle: bool,
+    /// A look is being written into its take.
+    saving: bool,
+    /// Looks waiting for that write, the newest per take.
+    unsaved: Vec<(PathBuf, Scene)>,
     activity: Activity,
     elapsed: Entity<Elapsed>,
     takes: Vec<library::TakeEntry>,
@@ -185,8 +197,12 @@ impl Studio {
             font,
             supported: floe_capture::supported(),
             settings: Settings::load(),
-            zoom: true,
-            smooth: true,
+            scene: Scene::default(),
+            scene_for: None,
+            look: look::Look::new(&Scene::default(), cx),
+            restyle: false,
+            saving: false,
+            unsaved: vec![],
             activity: Activity::Idle,
             elapsed: cx.new(|_| Elapsed(0)),
             takes: vec![],
@@ -201,6 +217,7 @@ impl Studio {
             preview_focus: cx.focus_handle(),
             export_focus: cx.focus_handle(),
         };
+        studio.watch_look(w, cx);
         studio.refresh_takes(cx);
         studio
     }
@@ -242,14 +259,7 @@ impl Studio {
         });
     }
     fn scene(&self) -> Scene {
-        let mut s = Scene::default();
-        s.zoom.enabled = self.zoom;
-        s.cursor.smoothing = if self.smooth {
-            Smoothing::Smooth
-        } else {
-            Smoothing::Off
-        };
-        s
+        self.scene.clone()
     }
     fn busy(&self) -> bool {
         !matches!(self.activity, Activity::Idle)
@@ -339,24 +349,27 @@ impl Studio {
     }
     fn workspace(&self, l: layout::Layout, cx: &Context<Self>) -> Stateful<Div> {
         if l.wide {
+            let sidebar = col()
+                .id("takes-scroll")
+                .track_scroll(&self.scroll)
+                .overflow_y_scroll()
+                .w(px(size::SIDEBAR))
+                .h_full()
+                .flex_none()
+                .p(px(space::S))
+                .gap(px(space::XL))
+                .border_r_1()
+                .border_color(Tone::Border)
+                .child(self.take_list(cx))
+                .when(!l.beside, |el| {
+                    el.child(self.inspector(cx).px(px(space::S)).pb(px(space::S)))
+                });
             div()
                 .id("desk")
                 .size_full()
                 .flex()
                 .flex_row()
-                .child(
-                    col()
-                        .id("takes-scroll")
-                        .track_scroll(&self.scroll)
-                        .overflow_y_scroll()
-                        .w(px(size::SIDEBAR))
-                        .h_full()
-                        .flex_none()
-                        .p(px(space::S))
-                        .border_r_1()
-                        .border_color(Tone::Border)
-                        .child(self.take_list(cx)),
-                )
+                .child(sidebar)
                 .child(
                     col()
                         .flex_1()
@@ -367,6 +380,20 @@ impl Studio {
                         .child(self.canvas(l))
                         .children(self.action_bar(None, cx)),
                 )
+                .when(l.beside, |el| {
+                    el.child(
+                        col()
+                            .id("look-scroll")
+                            .overflow_y_scroll()
+                            .w(px(size::INSPECTOR))
+                            .h_full()
+                            .flex_none()
+                            .p(px(space::L))
+                            .border_l_1()
+                            .border_color(Tone::Border)
+                            .child(self.inspector(cx)),
+                    )
+                })
         } else {
             div()
                 .id("desk")
@@ -380,6 +407,7 @@ impl Studio {
                         .gap(px(space::M))
                         .child(self.canvas(l))
                         .children(self.action_bar(Some(&self.scroll), cx))
+                        .child(self.inspector(cx).py(px(space::S)))
                         .child(self.take_list(cx)),
                 )
         }
@@ -406,6 +434,9 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.scene_for != self.take {
+            self.load_scene(w, cx);
+        }
         let size = w.viewport_size();
         let l = layout::Layout::new(size.width.into(), size.height.into());
         let desk = if self.recording().is_some() {

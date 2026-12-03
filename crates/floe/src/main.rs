@@ -39,7 +39,7 @@ fn main() {
                 }
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(1050.), px(710.)), cx);
+            let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(550.), px(430.))),

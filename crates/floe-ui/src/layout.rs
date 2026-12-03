@@ -1,10 +1,14 @@
 //! From `size::WIDE` up, the take list sits beside the frame and only the list
 //! scrolls. Narrower windows stack frame, actions and takes in one scrolling column.
+//! From `size::FULL` up, the inspector gets its own column on the right; below that it
+//! sits under the take list (wide) or under the actions (stacked).
 use crate::design::{size, space};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Layout {
     pub wide: bool,
+    /// The inspector has its own column beside the frame.
+    pub beside: bool,
     /// Frame height in the stacked layout. The wide layout gives the frame what the
     /// window leaves after the action bar.
     pub canvas_h: f32,
@@ -17,6 +21,7 @@ impl Layout {
         let room = body - size::ACTION_BAR - space::M - 2. * space::L;
         Self {
             wide: width >= size::WIDE,
+            beside: width >= size::FULL,
             canvas_h: fit.min(room).max(size::CANVAS_MIN),
         }
     }
@@ -30,6 +35,13 @@ mod tests {
     fn takes_move_beside_the_frame_on_wide_windows() {
         assert!(!Layout::new(size::WIDE - 1., 710.).wide);
         assert!(Layout::new(size::WIDE, 710.).wide);
+    }
+
+    #[test]
+    fn the_inspector_gets_its_own_column_on_full_windows() {
+        assert!(!Layout::new(size::FULL - 1., 710.).beside);
+        let full = Layout::new(size::FULL, 710.);
+        assert!(full.wide && full.beside);
     }
 
     #[test]
