@@ -24,10 +24,17 @@ const FOLLOW_LOOKAHEAD: f64 = 0.3;
 /// movement, which is tiring to watch.
 const FOLLOW_DEAD_ZONE: f32 = 0.45;
 
-/// Distance (surface units) under which a camera spring counts as arrived,
-/// about 0.04 px on a 4K frame. A spring only approaches its target, so
-/// without this the camera would never return exactly to rest after a zoom.
-const REST: f32 = 1e-5;
+/// Viewport edge distance (surface units, about 10 px on a 1080p frame) from a
+/// target that has stopped moving at which the camera leaves the spring and
+/// finishes on a curve that lands exactly. A critically damped spring covers
+/// that last stretch on a long exponential tail: half a second or more of
+/// sub-pixel creep, during which every frame is resampled at a slowly
+/// sweeping fractional offset and fine detail visibly pulses soft and sharp.
+const FINISH_DISTANCE: f32 = 5e-3;
+
+/// Bounds (seconds) on the length of that final approach.
+const FINISH_MIN: f32 = 0.05;
+const FINISH_MAX: f32 = 0.4;
 
 /// A view onto the normalised recording surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,6 +142,11 @@ impl CameraPath {
         // and is reset whenever a different segment becomes active.
         let mut anchor = Vec2::CENTER;
         let mut active_segment: Option<u64> = None;
+        // The final approach in progress, and what the previous frame saw, so
+        // the closing speed and a moving target can be detected.
+        let mut finish: Option<Finish> = None;
+        let mut last_target: Option<Camera> = None;
+        let mut last_gap = 0.0f32;
 
         for frame in 0..frame_count {
             let t = frame as f64 / rate as f64;
@@ -169,10 +181,63 @@ impl CameraPath {
             };
 
             if frame > 0 {
-                step_to_rest(&mut x, target.center.x, spring, dt);
-                step_to_rest(&mut y, target.center.y, spring, dt);
-                step_to_rest(&mut scale, target.scale, spring, dt);
+                let goal = [target.center.x, target.center.y, target.scale];
+                let mut axes = [&mut x, &mut y, &mut scale];
+                match &mut finish {
+                    Some(f) if f.target == target => {
+                        f.elapsed += dt;
+                        let u = (f.elapsed / f.duration).min(1.0);
+                        for (i, axis) in axes.iter_mut().enumerate() {
+                            let (value, slope) = hermite(f.from[i], f.slope[i], goal[i], u);
+                            axis.value = value;
+                            axis.velocity = slope / f.duration;
+                        }
+                        if u >= 1.0 {
+                            for (i, axis) in axes.iter_mut().enumerate() {
+                                **axis = Spring::at(goal[i]);
+                            }
+                            finish = None;
+                        }
+                    }
+                    _ => {
+                        // No finish yet, or the target moved during one: the
+                        // spring carries on from the current value and
+                        // velocity, so the motion stays continuous.
+                        finish = None;
+                        for (i, axis) in axes.iter_mut().enumerate() {
+                            axis.step(goal[i], spring, dt);
+                        }
+                        let now = Camera {
+                            center: Vec2::new(axes[0].value, axes[1].value),
+                            scale: axes[2].value,
+                        }
+                        .clamped();
+                        let gap = edge_gap(now, target);
+                        if gap > 0.0 && gap < FINISH_DISTANCE && last_target == Some(target) {
+                            // How fast the gap closed over the last frame. The
+                            // finish lasts long enough to decelerate evenly
+                            // from that speed (a quadratic ease-out).
+                            let closing = (last_gap - gap) / dt;
+                            if closing > 0.0 {
+                                let duration = (2.0 * gap / closing).clamp(FINISH_MIN, FINISH_MAX);
+                                finish = Some(Finish {
+                                    from: [axes[0].value, axes[1].value, axes[2].value],
+                                    slope: [
+                                        axes[0].velocity * duration,
+                                        axes[1].velocity * duration,
+                                        axes[2].velocity * duration,
+                                    ],
+                                    target,
+                                    duration,
+                                    elapsed: 0.0,
+                                });
+                            }
+                        }
+                        last_gap = gap;
+                    }
+                }
             }
+            last_target = Some(target);
             frames.push(
                 Camera {
                     center: Vec2::new(x.value, y.value),
@@ -191,12 +256,37 @@ impl CameraPath {
     }
 }
 
-/// Advances `spring` and lands it on `target` once it is close and nearly still.
-fn step_to_rest(spring: &mut Spring, target: f32, params: &SpringParams, dt: f32) {
-    spring.step(target, params, dt);
-    if (spring.value - target).abs() < REST && (spring.velocity * dt).abs() < REST {
-        *spring = Spring::at(target);
-    }
+/// The last stretch of a camera move: x, y and scale follow cubic curves that
+/// start at the spring's position and velocity and land on `target` at rest
+/// after `duration` seconds, all at the same moment.
+#[derive(Clone, Copy, Debug)]
+struct Finish {
+    /// x, y and scale when the finish started.
+    from: [f32; 3],
+    /// Starting velocities scaled by `duration` (Hermite tangents).
+    slope: [f32; 3],
+    target: Camera,
+    duration: f32,
+    elapsed: f32,
+}
+
+/// Largest distance between the matching edges of two viewports (surface units).
+fn edge_gap(a: Camera, b: Camera) -> f32 {
+    let (va, vb) = (a.viewport(), b.viewport());
+    (va.x - vb.x)
+        .abs()
+        .max((va.y - vb.y).abs())
+        .max((va.x + va.w - vb.x - vb.w).abs())
+        .max((va.y + va.h - vb.y - vb.h).abs())
+}
+
+/// Cubic Hermite curve from `p0` (tangent `m0`) to `p1` (tangent 0) at
+/// `u` in `0..=1`. Returns the value and its derivative with respect to `u`.
+fn hermite(p0: f32, m0: f32, p1: f32, u: f32) -> (f32, f32) {
+    let (u2, u3) = (u * u, u * u * u);
+    let value = (2. * u3 - 3. * u2 + 1.) * p0 + (u3 - 2. * u2 + u) * m0 + (-2. * u3 + 3. * u2) * p1;
+    let slope = (6. * u2 - 6. * u) * p0 + (3. * u2 - 4. * u + 1.) * m0 + (-6. * u2 + 6. * u) * p1;
+    (value, slope)
 }
 
 /// Moves `anchor` just enough to keep `cursor` inside the dead zone.
@@ -308,6 +398,88 @@ mod tests {
             .expect("the camera never settled");
         assert!(settled < 330, "settled only at frame {settled}");
         assert!((settled..600).all(|i| path.at(i as f64 / 60.0) == Camera::IDENTITY));
+    }
+
+    #[test]
+    fn zoom_out_lands_without_a_long_sub_pixel_creep() {
+        // The export resamples every frame that is not exactly at rest, so the
+        // stretch where the camera is nearly still but not yet at rest must be
+        // short, and the camera must decelerate into rest instead of popping.
+        let point = Vec2::new(0.3, 0.4);
+        let segments = [segment(0.0, 0.5, ZoomFocus::Fixed { point })];
+        let path = CameraPath::build(
+            6.0,
+            &segments,
+            &SmoothedCursor::resting(),
+            &default_camera_spring(),
+            60.0,
+        );
+        let frames: Vec<Camera> = (0..360).map(|i| path.at(i as f64 / 60.0)).collect();
+        // Edge drift from rest in 1080p pixels.
+        let drift = |c: Camera| edge_gap(c, Camera::IDENTITY) * 1920.0;
+        let rest = (31..360)
+            .find(|&i| frames[i] == Camera::IDENTITY)
+            .expect("the camera never came to rest");
+        let near = (31..360)
+            .find(|&i| drift(frames[i]) < 4.0)
+            .expect("the camera never got close");
+        assert!(
+            rest - near <= 20,
+            "{} frames between 4 px from rest and rest",
+            rest - near
+        );
+        assert!((rest..360).all(|i| frames[i] == Camera::IDENTITY));
+        // Speed never jumps up on the way in: each frame moves no further than
+        // the one before it (plus rounding), right up to the landing.
+        let steps: Vec<f32> = (near.saturating_sub(10)..rest)
+            .map(|i| (drift(frames[i]) - drift(frames[i + 1])).abs())
+            .collect();
+        for pair in steps.windows(2) {
+            assert!(pair[1] <= pair[0] + 0.02, "speed jumped: {steps:?}");
+        }
+    }
+
+    #[test]
+    fn a_target_that_moves_during_the_finish_hands_back_to_the_spring() {
+        // Two segments back to back with different focus points: the second
+        // starts while the camera is finishing its move to the first.
+        let mut first = segment(
+            0.0,
+            1.25,
+            ZoomFocus::Fixed {
+                point: Vec2::new(0.3, 0.3),
+            },
+        );
+        first.id = 1;
+        let mut second = segment(
+            1.25,
+            4.0,
+            ZoomFocus::Fixed {
+                point: Vec2::new(0.7, 0.7),
+            },
+        );
+        second.id = 2;
+        let path = CameraPath::build(
+            4.0,
+            &[first, second],
+            &SmoothedCursor::resting(),
+            &default_camera_spring(),
+            60.0,
+        );
+        // Velocity stays continuous through the hand-over: the per-frame step
+        // changes by no more than the spring's own acceleration allows.
+        let steps: Vec<Vec2> = (0..240)
+            .map(|i| path.at((i + 1) as f64 / 60.0).center - path.at(i as f64 / 60.0).center)
+            .collect();
+        let biggest_change = steps
+            .windows(2)
+            .map(|pair| pair[1].distance(pair[0]))
+            .fold(0.0f32, f32::max);
+        assert!(
+            biggest_change < 0.01,
+            "velocity jumped by {biggest_change} per frame"
+        );
+        assert!(path.at(3.9).center.distance(Vec2::new(0.7, 0.7)) < 1e-3);
     }
 
     #[test]
