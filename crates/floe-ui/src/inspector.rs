@@ -132,7 +132,7 @@ impl Studio {
         .detach();
     }
 
-    fn toggle(&self, toggle: Toggle, locked: bool, cx: &Context<Self>) -> Switch {
+    fn switch_for(&self, toggle: Toggle, locked: bool, cx: &Context<Self>) -> Switch {
         let (id, name, on) = match toggle {
             Toggle::Zoom => ("zoom", "Zoom on clicks", self.scene.zoom.enabled),
             Toggle::Smooth => (
@@ -196,12 +196,12 @@ impl Studio {
                 el.child(
                     section("Cursor")
                         .child(dial(Dial::Cursor))
-                        .child(self.toggle(Toggle::Smooth, locked, cx))
-                        .child(self.toggle(Toggle::Ripple, locked, cx)),
+                        .child(self.switch_for(Toggle::Smooth, locked, cx))
+                        .child(self.switch_for(Toggle::Ripple, locked, cx)),
                 )
                 .child(
                     section("Zoom")
-                        .child(self.toggle(Toggle::Zoom, locked, cx))
+                        .child(self.switch_for(Toggle::Zoom, locked, cx))
                         .child(dial(Dial::Zoom)),
                 )
             })
