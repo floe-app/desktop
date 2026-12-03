@@ -146,7 +146,7 @@ pub mod size {
     pub const CANVAS_MIN: f32 = 160.;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.
     pub const RECORD: f32 = 96.;
-    /// Fixed width of the take actions, so Show MP4, Reading…, Clear frame and
+    /// Fixed width of the take actions, so Show MP4, Show frame, Hide frame and
     /// Exporting… do not move the controls beside them.
     pub const ACTION: f32 = 112.;
     /// The recording mark.

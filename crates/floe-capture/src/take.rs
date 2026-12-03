@@ -66,14 +66,30 @@ fn checked_rate(fps: u32) -> u32 {
         Take::legacy_fps()
     }
 }
-/// The look saved with the take in `dir`. The pointer track is parsed past, not kept.
-pub fn read_scene(dir: &Path) -> io::Result<Scene> {
+/// What the studio needs to open a take: its look, length and rate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeHead {
+    pub scene: Scene,
+    pub info: TakeInfo,
+}
+/// Read the head of the take in `dir`. The pointer track is parsed past, not kept.
+pub fn read_head(dir: &Path) -> io::Result<TakeHead> {
     #[derive(Deserialize)]
-    struct Look {
+    struct Head {
         version: u32,
         scene: Scene,
+        duration: f64,
+        #[serde(default = "Take::legacy_fps")]
+        fps: u32,
     }
-    Ok(read(dir, |look: &Look| look.version)?.scene)
+    let head = read(dir, |head: &Head| head.version)?;
+    Ok(TakeHead {
+        scene: head.scene,
+        info: TakeInfo {
+            duration: head.duration,
+            fps: checked_rate(head.fps),
+        },
+    })
 }
 /// Write `scene` into the take in `dir`. Every other field of `take.json`, including
 /// ones this build does not know, is written back as it was.
@@ -255,14 +271,12 @@ mod tests {
             ..Scene::default()
         };
         save_scene(&root, &scene).unwrap();
-        assert_eq!(read_scene(&root).unwrap(), scene);
-        assert_eq!(
-            take_info(&root).unwrap(),
-            TakeInfo {
-                duration: 12.25,
-                fps: 60
-            }
-        );
+        let info = TakeInfo {
+            duration: 12.25,
+            fps: 60,
+        };
+        assert_eq!(read_head(&root).unwrap(), TakeHead { scene, info });
+        assert_eq!(take_info(&root).unwrap(), info);
         assert!(!root.join("take.scene.json").exists());
     }
 
@@ -292,6 +306,6 @@ mod tests {
         let e = save_scene(&root, &Scene::default()).unwrap_err();
         assert_eq!(e.to_string(), "Unsupported take format");
         assert_eq!(fs::read(root.join("take.json")).unwrap(), bytes);
-        assert!(read_scene(&root).is_err());
+        assert!(read_head(&root).is_err());
     }
 }
