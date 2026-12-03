@@ -198,6 +198,27 @@ impl Studio {
         cx.notify()
     }
 
+    /// Open the selected take: its look, the playhead and the still. `render` calls this
+    /// whenever the selection has moved, so every way a take becomes selected is
+    /// covered, including a new recording and a take that disappeared.
+    pub(super) fn open_take(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.opened = self.take.clone();
+        self.reader.forget();
+        self.clear_review(w, cx);
+        let head = match self.take.as_deref().map(floe_capture::read_head) {
+            None => None,
+            Some(Ok(head)) => Some(head),
+            Some(Err(e)) => {
+                self.message = Notice::warning(format!("Take unavailable: {e}"));
+                None
+            }
+        };
+        let info = head.as_ref().map(|head| head.info);
+        self.apply_look(head.map_or_else(Scene::default, |head| head.scene), w, cx);
+        self.place_playhead(info, w, cx);
+        self.show_still(cx);
+    }
+
     /// Up, Down, Home and End move the selection and keyboard focus together.
     fn step(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let n = self.takes.len();

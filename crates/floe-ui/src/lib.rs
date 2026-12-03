@@ -6,14 +6,18 @@ mod inspector;
 mod layout;
 mod library;
 mod look;
+mod playhead;
 mod review;
 mod session;
 mod settings_panel;
 mod stage;
+mod still;
+mod timeline;
 mod ui;
 use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::Scene;
+use gpui::component::slider::SliderState;
 use gpui::{
     component::{
         Disableable, WindowExt,
@@ -74,8 +78,6 @@ enum Activity {
     /// A recording, with the phase last polled from it.
     Recording(Recording, Phase),
     Exporting,
-    /// Decoding a preview frame.
-    Reading,
 }
 /// The elapsed time is its own view: a tick repaints these digits and nothing else.
 struct Elapsed(u64);
@@ -96,11 +98,17 @@ pub struct Studio {
     settings: Settings,
     /// The look of the selected take, as saved in it.
     scene: Scene,
-    /// The take `scene` was loaded from.
-    scene_for: Option<PathBuf>,
+    /// The take the look, playhead and still were opened for.
+    opened: Option<PathBuf>,
     look: look::Look,
-    /// The look changed while a still was being read; read it again when that lands.
-    restyle: bool,
+    /// Where in the selected take the still is taken.
+    playhead: Option<playhead::Playhead>,
+    /// The scrubber for `playhead`, with its subscription; none for a one-frame take.
+    scrub: Option<(Entity<SliderState>, Subscription)>,
+    /// The one decoder behind the still.
+    reader: still::Latest<review::Ask>,
+    /// The still is wanted on screen. P clears this until the playhead or look moves.
+    still_on: bool,
     /// A look is being written into its take.
     saving: bool,
     /// Looks waiting for that write, the newest per take.
@@ -198,9 +206,12 @@ impl Studio {
             supported: floe_capture::supported(),
             settings: Settings::load(),
             scene: Scene::default(),
-            scene_for: None,
+            opened: None,
             look: look::Look::new(&Scene::default(), cx),
-            restyle: false,
+            playhead: None,
+            scrub: None,
+            reader: still::Latest::default(),
+            still_on: false,
             saving: false,
             unsaved: vec![],
             activity: Activity::Idle,
@@ -279,9 +290,6 @@ impl Studio {
     fn exporting(&self) -> bool {
         matches!(self.activity, Activity::Exporting)
     }
-    fn reading(&self) -> bool {
-        matches!(self.activity, Activity::Reading)
-    }
     /// Recording state on the left; Settings and the one Record/Stop control on the right.
     fn top_bar(&self, cx: &Context<Self>) -> Div {
         let state = row().flex_1().min_w_0().gap(px(space::S)).map(|el| {
@@ -310,7 +318,7 @@ impl Studio {
             None => (
                 "Record",
                 "Start recording",
-                self.supported && !self.exporting() && !self.reading(),
+                self.supported && !self.exporting(),
             ),
         };
         let button = Button::new("record")
@@ -378,6 +386,7 @@ impl Studio {
                         .p(px(space::L))
                         .gap(px(space::M))
                         .child(self.canvas(l))
+                        .children(self.scrub_bar())
                         .children(self.action_bar(None, cx)),
                 )
                 .when(l.beside, |el| {
@@ -406,6 +415,7 @@ impl Studio {
                         .p(px(space::L))
                         .gap(px(space::M))
                         .child(self.canvas(l))
+                        .children(self.scrub_bar())
                         .children(self.action_bar(Some(&self.scroll), cx))
                         .child(self.inspector(cx).py(px(space::S)))
                         .child(self.take_list(cx)),
@@ -434,8 +444,8 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.scene_for != self.take {
-            self.load_scene(w, cx);
+        if self.opened != self.take {
+            self.open_take(w, cx);
         }
         let size = w.viewport_size();
         let l = layout::Layout::new(size.width.into(), size.height.into());
@@ -467,6 +477,14 @@ impl Render for Studio {
                     } else {
                         w.focus_next(cx)
                     }
+                    cx.stop_propagation();
+                    return;
+                }
+                // Arrows move the playhead, held too, so holding one scrubs. A focused
+                // slider takes them first and stops them here.
+                let plain = !m.control && !m.alt && !m.platform && !m.function;
+                if plain && matches!(k.key.as_str(), "left" | "right") && !w.has_active_dialog(cx) {
+                    s.nudge(k.key == "right", m.shift, w, cx);
                     cx.stop_propagation();
                     return;
                 }

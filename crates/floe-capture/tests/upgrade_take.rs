@@ -50,9 +50,9 @@ fn alpha_take_opens_and_exports_without_rewriting_the_original() {
         }
     );
     assert_eq!(source_size(&dir.0).unwrap(), (160, 90));
-    let old_frame = preview(&dir.0, &old.scene).unwrap();
+    let old_frame = preview(&dir.0, &old.scene, 1.).unwrap();
     let clean = Scene::default();
-    let new_frame = preview(&dir.0, &clean).unwrap();
+    let new_frame = preview(&dir.0, &clean, 1.).unwrap();
     assert!(
         old_frame.rgba[0] < 245,
         "old padding is visible when rendering the original scene"
