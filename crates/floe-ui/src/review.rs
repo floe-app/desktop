@@ -1,5 +1,6 @@
-//! One user-requested still, never a live view. While the decoder owns a take,
-//! capture, export, selection and motion edits cannot start.
+//! One still of the selected take, never a live view. It is read when asked for and
+//! again whenever the look changes. While the decoder owns a take, capture, export and
+//! selection cannot start; a look changed meanwhile is read again once it lands.
 use super::*;
 
 pub(super) struct ReviewImage {
@@ -36,6 +37,20 @@ impl Studio {
             cx.notify();
             return;
         }
+        self.read_frame(cx);
+    }
+    /// Read the still again with the current look, replacing the one on screen.
+    pub(super) fn refresh_frame(&mut self, cx: &mut Context<Self>) {
+        if self.reading() {
+            self.restyle = true;
+            return;
+        }
+        if self.busy() {
+            return;
+        }
+        self.read_frame(cx);
+    }
+    fn read_frame(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.take.clone() else { return };
         let scene = self.scene();
         self.activity = Activity::Reading;
@@ -54,8 +69,15 @@ impl Studio {
                     s.activity = Activity::Idle;
                 }
                 match result {
-                    Ok(frame) => s.review = Some(frame),
+                    Ok(frame) => {
+                        if let Some(old) = s.review.replace(frame) {
+                            cx.drop_image(old.image, None)
+                        }
+                    }
                     Err(e) => s.message = Notice::error(format!("Preview unavailable: {e}")),
+                }
+                if std::mem::take(&mut s.restyle) {
+                    s.refresh_frame(cx);
                 }
                 cx.notify()
             });

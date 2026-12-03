@@ -20,7 +20,7 @@ pub use export::{PreviewFrame, export, preview, source_size};
 pub use monitor::{Monitor, monitors};
 pub use recording::{CaptureRate, Recording, State, supported};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
-pub use take::{Take, TakeInfo, default_library, take_info, take_started};
+pub use take::{Take, TakeInfo, default_library, read_scene, save_scene, take_info, take_started};
 
 use std::io;
 
