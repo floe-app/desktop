@@ -1,4 +1,5 @@
-//! A single real frame for the studio. This does not write a file or start a capture.
+//! A single real frame for the studio, composed as export would compose it. This does
+//! not write a file or start a capture.
 use super::*;
 
 pub struct PreviewFrame {
@@ -8,15 +9,17 @@ pub struct PreviewFrame {
     pub rgba: Vec<u8>,
 }
 
-pub fn preview(dir: &Path, scene: &Scene) -> io::Result<PreviewFrame> {
+/// The frame shown at `at` seconds into the take in `dir`, with `scene` applied. Times
+/// outside the take land on its first or last frame; `PreviewFrame::time` is the start
+/// of the frame that was decoded.
+pub fn preview(dir: &Path, scene: &Scene, at: f64) -> io::Result<PreviewFrame> {
     let take = Take::read(dir)?;
     let input = dir.join("source.mkv");
     let source = probe(&input)?;
     let (width, height) = render::output_size(source.w, source.h, Some((960, 540)));
-    // Use a bounded, frame-aligned point early in the take (including one-frame takes).
     // Unlike a thumbnail of the raw source, this shows the exported crop and pointer.
     let fps = take.frame_rate() as f64;
-    let time = ((source.duration / 2.).min(1.) * fps).floor() / fps;
+    let time = frame_time(at, source.duration, fps);
     let result = program("ffmpeg")
         .args([
             "-v",
@@ -63,4 +66,43 @@ pub fn preview(dir: &Path, scene: &Scene) -> io::Result<PreviewFrame> {
         time,
         rgba,
     })
+}
+
+/// Start of the frame shown at `at`: frame `k` covers `[k / fps, (k + 1) / fps)`, and
+/// the last frame is the one that starts before `duration` ends. The tolerance keeps a
+/// time computed as `k / fps` on frame `k` despite rounding.
+fn frame_time(at: f64, duration: f64, fps: f64) -> f64 {
+    const TOLERANCE: f64 = 1e-6;
+    let last = ((duration * fps - TOLERANCE).ceil() - 1.).max(0.);
+    let frame = (at.max(0.) * fps + TOLERANCE).floor().min(last);
+    frame / fps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_time;
+
+    #[test]
+    fn a_frame_time_lands_on_that_frame() {
+        for k in 0..600 {
+            let at = k as f64 / 60.;
+            assert_eq!(frame_time(at, 10., 60.), at, "frame {k}");
+        }
+    }
+
+    #[test]
+    fn times_between_frames_show_the_frame_that_started() {
+        assert_eq!(frame_time(0.999, 10., 60.), 59. / 60.);
+        assert_eq!(frame_time(1.0 + 0.5 / 60., 10., 60.), 1.);
+    }
+
+    #[test]
+    fn times_outside_the_take_land_on_its_ends() {
+        assert_eq!(frame_time(-3., 10., 60.), 0.);
+        assert_eq!(frame_time(99., 10., 60.), 599. / 60.);
+        assert_eq!(frame_time(10., 10., 60.), 599. / 60.);
+        // A take shorter than a frame still has its one frame.
+        assert_eq!(frame_time(5., 0.004, 60.), 0.);
+        assert_eq!(frame_time(5., 0., 30.), 0.);
+    }
 }

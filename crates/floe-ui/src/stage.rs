@@ -23,7 +23,7 @@ impl Studio {
                 div()
                     .id("frame")
                     .role(Role::Image)
-                    .aria_label(format!("Frame at {:.2} s", frame.time))
+                    .aria_label(format!("Frame at {}", playhead::timecode(frame.time)))
                     .size_full()
                     .child(
                         img(frame.image.clone())
@@ -35,7 +35,7 @@ impl Studio {
         // Hints only for what the keyboard can do right now.
         well.when(!self.busy(), |el| {
             if self.take.is_some() {
-                el.child(key_hint("p", "to preview a frame"))
+                el.child(key_hint("p", "to show the frame"))
             } else if self.supported && !self.unreadable {
                 el.child(key_hint("r", "to record"))
             } else {
@@ -61,18 +61,11 @@ impl Studio {
         if let Some((w, h)) = take.size {
             facts.push(format!("{w}×{h}"));
         }
-        let facts = row()
-            .flex_1()
-            .min_w_0()
-            .gap(px(space::S))
-            .when_some(self.review.as_ref(), |el, frame| {
-                el.child(text(format!("Frame at {:.2} s", frame.time), Tone::Text).flex_none())
-            })
-            .child(
-                text(facts.join(" · "), Tone::TextMuted)
-                    .min_w_0()
-                    .truncate(),
-            );
+        let facts = row().flex_1().min_w_0().gap(px(space::S)).child(
+            text(facts.join(" · "), Tone::TextMuted)
+                .min_w_0()
+                .truncate(),
+        );
         let keep_in_view = |focus: &FocusHandle, control: AnyElement| match scroll {
             Some(scroll) => focus::reveal(scroll, focus, control).into_any_element(),
             None => control,
@@ -91,24 +84,21 @@ impl Studio {
         let preview = shortcut(
             "preview-tip",
             if self.review.is_some() {
-                "Clear the frame"
+                "Hide the frame"
             } else {
-                "Preview a frame"
+                "Show the frame at the playhead"
             },
             Some("p"),
             Button::new("preview")
                 .ghost()
-                .label(if self.reading() {
-                    "Reading…"
-                } else if self.review.is_some() {
-                    "Clear frame"
+                .label(if self.review.is_some() {
+                    "Hide frame"
                 } else {
-                    "Preview frame"
+                    "Show frame"
                 })
-                .loading(self.reading())
                 .w(px(size::ACTION))
                 .track_focus(&self.preview_focus)
-                .disabled(busy)
+                .disabled(self.recording().is_some())
                 .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx))),
         );
         // Record is the window's commit action; without capture, Export takes its place.
