@@ -1,7 +1,6 @@
 //! The frame and the bar under it. The frame holds one decoded still or a hint for
 //! the next step; it is never a fabricated desktop.
 use super::*;
-use gpui::component::switch::Switch;
 
 impl Studio {
     pub(super) fn canvas(&self, l: layout::Layout) -> Div {
@@ -43,30 +42,6 @@ impl Studio {
                 el
             }
         })
-    }
-
-    fn motion_option(&self, zoom: bool, cx: &Context<Self>) -> Switch {
-        let (id, name, on) = if zoom {
-            ("zoom", "Click to zoom", self.zoom)
-        } else {
-            ("smooth", "Smooth cursor", self.smooth)
-        };
-        Switch::new(id)
-            .label(name)
-            .accessibility_label(name)
-            .checked(on)
-            .disabled(self.busy())
-            .on_click(cx.listener(move |s, checked: &bool, w, cx| {
-                if !s.busy() {
-                    s.clear_review(w, cx);
-                    if zoom {
-                        s.zoom = *checked
-                    } else {
-                        s.smooth = *checked
-                    }
-                    cx.notify()
-                }
-            }))
     }
 
     /// Facts about the selected take and what can be done with it. `scroll` is the
@@ -168,10 +143,6 @@ impl Studio {
                 .flex_wrap()
                 .gap(px(space::S))
                 .child(facts)
-                .when(cfg!(windows), |el| {
-                    el.child(self.motion_option(true, cx))
-                        .child(self.motion_option(false, cx))
-                })
                 .child(keep_in_view(&self.show_focus, show.into_any_element()))
                 .child(keep_in_view(
                     &self.preview_focus,

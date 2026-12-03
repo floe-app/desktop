@@ -120,6 +120,7 @@ pub mod space {
     pub const S: f32 = 8.;
     pub const M: f32 = 12.;
     pub const L: f32 = 16.;
+    pub const XL: f32 = 24.;
 }
 
 /// Fixed sizes of chrome and controls in pixels.
@@ -131,6 +132,12 @@ pub mod size {
     pub const STATUS: f32 = 28.;
     /// Width of the take list beside the frame.
     pub const SIDEBAR: f32 = 248.;
+    /// Window width from which the inspector has its own column beside the frame.
+    pub const FULL: f32 = 1100.;
+    /// Width of the inspector column.
+    pub const INSPECTOR: f32 = 272.;
+    /// One background swatch in the inspector.
+    pub const SWATCH: f32 = 32.;
     /// One take in the list.
     pub const ROW: f32 = 32.;
     /// Minimum height of the bar under the frame.
