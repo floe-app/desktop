@@ -1,6 +1,32 @@
 //! Workers own capture and encoding. A state poll is not a request to paint.
 use super::*;
-use floe_capture::CaptureRate;
+use floe_capture::{CaptureRate, ExportProgress};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
+
+/// How often the studio repaints while exporting, to show progress.
+const EXPORT_TICK: Duration = Duration::from_millis(250);
+
+/// A running export as the studio sees it: the exporting thread stores its progress
+/// here, and the studio reads it when it repaints.
+pub(super) struct ExportWatch {
+    frames: Arc<AtomicU64>,
+    expected: Arc<AtomicU64>,
+    started: Instant,
+}
+impl ExportWatch {
+    pub(super) fn progress(&self) -> ExportProgress {
+        ExportProgress {
+            frames: self.frames.load(Ordering::Relaxed),
+            expected: self.expected.load(Ordering::Relaxed),
+        }
+    }
+    pub(super) fn remaining(&self) -> Option<Duration> {
+        self.progress().remaining(self.started.elapsed())
+    }
+}
 
 /// What the status line says when a take is saved: the measured rate, and a warning
 /// with a next step when it fell below the target.
@@ -124,15 +150,39 @@ impl Studio {
         self.activity = Activity::Exporting;
         self.output = None;
         self.message = Notice::default();
-        let job = cx
-            .background_executor()
-            .spawn(async move { floe_capture::export(&path, Some(scene), &settings) });
+        let frames = Arc::new(AtomicU64::new(0));
+        let expected = Arc::new(AtomicU64::new(0));
+        self.export_watch = Some(ExportWatch {
+            frames: frames.clone(),
+            expected: expected.clone(),
+            started: Instant::now(),
+        });
+        let job = cx.background_executor().spawn(async move {
+            floe_capture::export_with(&path, Some(scene), &settings, |p| {
+                frames.store(p.frames, Ordering::Relaxed);
+                expected.store(p.expected, Ordering::Relaxed);
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EXPORT_TICK).await;
+                let running = this.update(cx, |s, cx| {
+                    cx.notify();
+                    s.exporting()
+                });
+                if !running.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {
                 if s.exporting() {
                     s.activity = Activity::Idle;
                 }
+                s.export_watch = None;
                 match result {
                     Ok(p) => {
                         s.output = Some(p);
@@ -145,6 +195,35 @@ impl Studio {
         })
         .detach();
         cx.notify();
+    }
+    /// While exporting, a bar and the time left take the place of the take facts.
+    pub(super) fn export_status(&self) -> Option<Div> {
+        let watch = self.export_watch.as_ref()?;
+        let label = match watch.remaining() {
+            Some(left) => format!("Exporting · {} left", library::clock(left.as_secs().max(1))),
+            None => "Exporting…".to_owned(),
+        };
+        let bar = div()
+            .flex_none()
+            .w(px(size::PROGRESS))
+            .h(px(size::BAR))
+            .rounded_full()
+            .bg(Tone::Border)
+            .child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .w(relative(watch.progress().fraction()))
+                    .bg(Tone::Accent),
+            );
+        Some(
+            row()
+                .flex_1()
+                .min_w_0()
+                .gap(px(space::S))
+                .child(bar)
+                .child(text(label, Tone::TextMuted).min_w_0().truncate()),
+        )
     }
     pub(super) fn reveal(&self, cx: &mut Context<Self>) {
         if let Some(p) = &self.output {

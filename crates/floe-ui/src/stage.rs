@@ -114,10 +114,12 @@ impl Studio {
                         b.primary()
                     }
                 })
-                .label(if self.exporting() {
-                    "Exporting…"
-                } else {
-                    "Export MP4"
+                .label(match &self.export_watch {
+                    Some(watch) => {
+                        let done = (watch.progress().fraction() * 100.).floor();
+                        SharedString::from(format!("{done}%"))
+                    }
+                    None => SharedString::from("Export MP4"),
                 })
                 .loading(self.exporting())
                 .w(px(size::ACTION))
@@ -132,7 +134,7 @@ impl Studio {
                 .flex_none()
                 .flex_wrap()
                 .gap(px(space::S))
-                .child(facts)
+                .child(self.export_status().unwrap_or(facts))
                 .child(keep_in_view(&self.show_focus, show.into_any_element()))
                 .child(keep_in_view(
                     &self.preview_focus,

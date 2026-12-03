@@ -3,7 +3,39 @@ use crate::{
     settings::Settings,
     take::{ReadError, fresh_dir},
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// How far an export is: frames handed to the encoder out of the frames the take
+/// should have. `expected` comes from the probed duration, so the count can end one
+/// frame off it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportProgress {
+    pub frames: u64,
+    pub expected: u64,
+}
+impl ExportProgress {
+    /// Share done, from 0 to 1.
+    pub fn fraction(self) -> f32 {
+        if self.expected == 0 {
+            0.
+        } else {
+            (self.frames as f32 / self.expected as f32).min(1.)
+        }
+    }
+    /// Time left at the pace so far, once that pace means something: after 2% of the
+    /// frames and half a second.
+    pub fn remaining(self, elapsed: Duration) -> Option<Duration> {
+        let done = f64::from(self.fraction());
+        if done < 0.02 || elapsed < Duration::from_millis(500) {
+            return None;
+        }
+        Some(elapsed.mul_f64((1. - done) / done))
+    }
+}
 
 struct JobLog {
     decode: fs::File,
@@ -70,6 +102,17 @@ pub fn export(
     override_scene: Option<Scene>,
     settings: &Settings,
 ) -> io::Result<PathBuf> {
+    export_with(dir, override_scene, settings, |_| {})
+}
+
+/// `export`, reporting progress after every frame. `on_progress` runs on the thread
+/// that called this.
+pub fn export_with(
+    dir: &Path,
+    override_scene: Option<Scene>,
+    settings: &Settings,
+    mut on_progress: impl FnMut(ExportProgress),
+) -> io::Result<PathBuf> {
     // Do not let fresh_dir create an absent take just to log the error.
     if !fs::metadata(dir)?.is_dir() {
         return Err(err("Take must be a directory"));
@@ -77,7 +120,14 @@ pub fn export(
     let start = Instant::now();
     let job = fresh_dir(&dir.join("renders"))?;
     let mut log = JobLog::open(&job)?;
-    let result = render(dir, &job, override_scene, settings, &mut log);
+    let result = render(
+        dir,
+        &job,
+        override_scene,
+        settings,
+        &mut log,
+        &mut on_progress,
+    );
     let logged = log.finish(&result, start);
     let output = result.map_err(|e| err(format!("{e}. Inspect {}", job.display())))?;
     logged.map_err(|e| {
@@ -94,6 +144,7 @@ fn render(
     override_scene: Option<Scene>,
     settings: &Settings,
     log: &mut JobLog,
+    on_progress: &mut dyn FnMut(ExportProgress),
 ) -> io::Result<PathBuf> {
     let take = Take::read(dir).map_err(|e| match e {
         ReadError::Open(e) => err(format!("Opening take.json: {e}")),
@@ -186,28 +237,32 @@ fn render(
             .stderr(log.render.try_clone()?)
             .spawn()?,
     );
-    let mut frames = BufReader::new(decode.0.stdout.take().unwrap());
-    let mut sink = encode.0.stdin.take().unwrap();
-    let mut frame = vec![0; dw as usize * dh as usize * 4];
-    let mut out = vec![0; w as usize * h as usize * 4];
     log.stage = "stream";
-    while next_frame(&mut frames, &mut frame)? {
-        let t = log.decoded as f64 / fps as f64;
-        log.decoded += 1;
-        let start = Instant::now();
-        layout.compose(
-            &frame,
-            motion.camera(t),
-            motion.cursor(t),
-            scene.cursor.size,
-            &mut out,
-        );
-        log.compose_time += start.elapsed();
-        sink.write_all(&out)
-            .map_err(|e| err(format!("Writing frame to encoder: {e}")))?;
-        log.submitted += 1;
-    }
-    drop(sink);
+    let frame_len = dw as usize * dh as usize * 4;
+    let out_len = w as usize * h as usize * 4;
+    stream(
+        decode.0.stdout.take().unwrap(),
+        encode.0.stdin.take().unwrap(),
+        (frame_len, out_len),
+        |index, frame, out| {
+            let t = index as f64 / fps as f64;
+            let start = Instant::now();
+            layout.compose(
+                frame,
+                motion.camera(t),
+                motion.cursor(t),
+                scene.cursor.size,
+                out,
+            );
+            log.compose_time += start.elapsed();
+            log.decoded = index + 1;
+            log.submitted = index + 1;
+            on_progress(ExportProgress {
+                frames: index + 1,
+                expected,
+            });
+        },
+    )?;
     log.stage = "check_processes";
     let decoded = decode.0.wait()?;
     let encoded = encode.0.wait()?;
@@ -230,6 +285,72 @@ fn render(
     let result = job.join("Floe.mp4");
     fs::rename(partial, &result)?;
     Ok(result)
+}
+
+/// Frames each pipeline stage can hold: one being worked on, one ready, one spare.
+const IN_FLIGHT: usize = 3;
+
+/// Run every raw frame of `frame_len` bytes from `decoder` through `compose` into an
+/// `out_len`-byte frame for `encoder`. Reading and writing run on their own threads,
+/// so the decoder, compose (here, on every core) and the encoder work at the same
+/// time; neither pipe waits for compose. Buffers go round through bounded channels,
+/// so at most `IN_FLIGHT` frames of each size exist. When any side fails the others
+/// stop, and the error of the side that failed is returned. Returns the frame count.
+pub(super) fn stream(
+    decoder: impl Read + Send,
+    encoder: impl Write + Send,
+    (frame_len, out_len): (usize, usize),
+    mut compose: impl FnMut(u64, &[u8], &mut [u8]),
+) -> io::Result<u64> {
+    let (decoded_tx, decoded_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
+    let (free_frame_tx, free_frame_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
+    let (composed_tx, composed_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
+    let (free_out_tx, free_out_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
+    for _ in 0..IN_FLIGHT {
+        // Both receivers are alive and the channels have room for these.
+        let _ = free_frame_tx.send(vec![0; frame_len]);
+        let _ = free_out_tx.send(vec![0; out_len]);
+    }
+    thread::scope(|scope| {
+        let reader = scope.spawn(move || -> io::Result<()> {
+            let mut decoder = decoder;
+            for mut frame in free_frame_rx {
+                if !next_frame(&mut decoder, &mut frame)? || decoded_tx.send(frame).is_err() {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let writer = scope.spawn(move || -> io::Result<()> {
+            let mut encoder = encoder;
+            for out in composed_rx {
+                encoder
+                    .write_all(&out)
+                    .map_err(|e| err(format!("Writing frame to encoder: {e}")))?;
+                let _ = free_out_tx.send(out);
+            }
+            // Dropping `encoder` here closes the pipe, which ends the encoder's input.
+            encoder.flush()
+        });
+        let mut count = 0;
+        for frame in &decoded_rx {
+            let Ok(mut out) = free_out_rx.recv() else {
+                break;
+            };
+            compose(count, &frame, &mut out);
+            count += 1;
+            if composed_tx.send(out).is_err() {
+                break;
+            }
+            let _ = free_frame_tx.send(frame);
+        }
+        // Unblock whichever side is still waiting on this one.
+        drop((composed_tx, free_frame_tx, decoded_rx));
+        let panicked = |side| err(format!("Frame {side} stopped unexpectedly"));
+        let read = reader.join().unwrap_or_else(|_| Err(panicked("reader")));
+        let wrote = writer.join().unwrap_or_else(|_| Err(panicked("writer")));
+        read.and(wrote).map(|()| count)
+    })
 }
 
 /// Read the next raw frame into `frame`, or return `false` at the end of the stream.

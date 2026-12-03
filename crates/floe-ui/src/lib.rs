@@ -109,6 +109,8 @@ pub struct Studio {
     reader: still::Latest<review::Ask>,
     /// The still is wanted on screen. P clears this until the playhead or look moves.
     still_on: bool,
+    /// Progress of the running export, shared with the exporting thread.
+    export_watch: Option<session::ExportWatch>,
     /// A look is being written into its take.
     saving: bool,
     /// Looks waiting for that write, the newest per take.
@@ -212,6 +214,7 @@ impl Studio {
             scrub: None,
             reader: still::Latest::default(),
             still_on: false,
+            export_watch: None,
             saving: false,
             unsaved: vec![],
             activity: Activity::Idle,

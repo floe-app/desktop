@@ -8,10 +8,11 @@ use floe_core::{
     Camera, CameraPath, CursorTrack, Rect, Scene, SmoothedCursor, Vec2, auto_zoom_segments,
     camera::default_camera_spring,
 };
+use rayon::prelude::*;
 use serde::Deserialize;
 use std::{
     fs,
-    io::{self, BufReader, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -254,14 +255,24 @@ impl FrameLayout {
         if drift < 0.25 { Camera::IDENTITY } else { cam }
     }
     fn compose(&self, src: &[u8], cam: Camera, cursor: Option<Vec2>, size: f32, out: &mut [u8]) {
+        self.compose_in_bands(src, cam, cursor, size, out, BAND_ROWS);
+    }
+    /// `compose`, with the output split into bands of `band_rows` rows that render in
+    /// parallel. The result does not depend on the split.
+    fn compose_in_bands(
+        &self,
+        src: &[u8],
+        cam: Camera,
+        cursor: Option<Vec2>,
+        size: f32,
+        out: &mut [u8],
+        band_rows: usize,
+    ) {
         let cam = self.settled(cam);
         let same_size = (self.sw, self.sh) == (self.w, self.h);
         if self.base.is_none() && cam == Camera::IDENTITY && same_size {
             out.copy_from_slice(src);
         } else {
-            if let Some(base) = &self.base {
-                out.copy_from_slice(base);
-            }
             // Separable Catmull-Rom resampling, widened by the footprint when the
             // output is smaller than the source. Bilinear blurs fine detail by an
             // amount that depends on the sub-pixel offset, so during slow camera
@@ -270,36 +281,10 @@ impl FrameLayout {
             let view = cam.viewport();
             let xs = taps(view.x, view.w, self.iw, self.sw);
             let ys = taps(view.y, view.h, self.ih, self.sh);
-            let stride = self.sw * 4;
-            // Source columns the viewport reads, blended vertically once per row.
-            let first = xs.span.0 * 4;
-            let end = xs.span.1 * 4;
-            let mut blend = vec![0i32; end - first];
-            for (y, &(a, b)) in self.rows.iter().enumerate() {
-                let (top, weights) = ys.tap(y);
-                blend.fill(0);
-                for (k, &wy) in weights.iter().enumerate() {
-                    let line = &src[(top + k) * stride + first..(top + k) * stride + end];
-                    for (v, &s) in blend.iter_mut().zip(line) {
-                        *v += s as i32 * wy;
-                    }
-                }
-                let row = &mut out[((self.y + y) * self.w + self.x) * 4..][..self.iw * 4];
-                for x in a..b {
-                    let (left, weights) = xs.tap(x);
-                    let base = left * 4 - first;
-                    let mut sum = [0i64; 4];
-                    for (k, &wx) in weights.iter().enumerate() {
-                        for (c, s) in sum.iter_mut().enumerate() {
-                            *s += blend[base + k * 4 + c] as i64 * wx as i64;
-                        }
-                    }
-                    for (c, s) in sum.iter().enumerate() {
-                        row[x * 4 + c] =
-                            ((s + (1 << (2 * ONE_BITS - 1))) >> (2 * ONE_BITS)).clamp(0, 255) as u8;
-                    }
-                }
-            }
+            let line = self.w * 4;
+            out.par_chunks_mut(band_rows.max(1) * line)
+                .enumerate()
+                .for_each(|(i, band)| self.compose_band(src, &xs, &ys, i * band_rows.max(1), band));
         }
         if let Some(p) = cursor {
             let p = cam.project(p);
@@ -338,7 +323,57 @@ impl FrameLayout {
             }
         }
     }
+    /// Output rows `top..` of a frame, as many as `out` holds: the backdrop, then the
+    /// resampled source where the matte is open. A band reads only `src` and the
+    /// layout, so bands render at the same time on different cores.
+    fn compose_band(&self, src: &[u8], xs: &Filter, ys: &Filter, top: usize, out: &mut [u8]) {
+        let line = self.w * 4;
+        let rows = out.len() / line;
+        if let Some(base) = &self.base {
+            out.copy_from_slice(&base[top * line..(top + rows) * line]);
+        }
+        let inner = top.saturating_sub(self.y).min(self.ih)
+            ..(top + rows).saturating_sub(self.y).min(self.ih);
+        if inner.is_empty() {
+            return;
+        }
+        let stride = self.sw * 4;
+        // Source columns the viewport reads, blended vertically once per row.
+        let first = xs.span.0 * 4;
+        let end = xs.span.1 * 4;
+        let mut blend = vec![0i32; end - first];
+        for y in inner {
+            let (a, b) = self.rows[y];
+            let (src_top, weights) = ys.tap(y);
+            blend.fill(0);
+            for (k, &wy) in weights.iter().enumerate() {
+                let at = (src_top + k) * stride;
+                for (v, &s) in blend.iter_mut().zip(&src[at + first..at + end]) {
+                    *v += s as i32 * wy;
+                }
+            }
+            let row = &mut out[((self.y + y - top) * self.w + self.x) * 4..][..self.iw * 4];
+            for x in a..b {
+                let (left, weights) = xs.tap(x);
+                let base = left * 4 - first;
+                let mut sum = [0i64; 4];
+                for (k, &wx) in weights.iter().enumerate() {
+                    for (c, s) in sum.iter_mut().enumerate() {
+                        *s += blend[base + k * 4 + c] as i64 * wx as i64;
+                    }
+                }
+                for (c, s) in sum.iter().enumerate() {
+                    row[x * 4 + c] =
+                        ((s + (1 << (2 * ONE_BITS - 1))) >> (2 * ONE_BITS)).clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
 }
+/// Rows per parallel band in `compose`: small enough that a 1080p frame splits into
+/// dozens of tasks for every core to share, large enough that a band amortizes its
+/// task and its blend buffer.
+const BAND_ROWS: usize = 16;
 /// Fixed-point precision of filter weights: a weight of 1.0 is `1 << ONE_BITS`.
 const ONE_BITS: u32 = 14;
 
@@ -428,7 +463,7 @@ fn taps(start: f32, span: f32, out: usize, src: usize) -> Filter {
 }
 
 mod render;
-pub use render::export;
+pub use render::{ExportProgress, export, export_with};
 
 #[cfg(test)]
 mod tests;
