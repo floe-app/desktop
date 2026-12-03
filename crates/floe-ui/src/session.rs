@@ -196,33 +196,45 @@ impl Studio {
         .detach();
         cx.notify();
     }
-    /// While exporting, a bar and the time left take the place of the take facts.
-    pub(super) fn export_status(&self) -> Option<Div> {
+    /// While exporting, the Export button becomes the progress: it fills from the left
+    /// as frames are encoded and reads the percent and the time left. One indicator,
+    /// where the export was started; nothing else in the bar moves.
+    pub(super) fn export_meter(&self) -> Option<Stateful<Div>> {
         let watch = self.export_watch.as_ref()?;
+        let progress = watch.progress();
+        let done = (progress.fraction() * 100.).floor();
         let label = match watch.remaining() {
-            Some(left) => format!("Exporting · {} left", library::clock(left.as_secs().max(1))),
-            None => "Exporting…".to_owned(),
+            Some(left) => format!("{done}% · {}", library::clock(left.as_secs().max(1))),
+            None => format!("{done}%"),
         };
-        let bar = div()
-            .flex_none()
-            .w(px(size::PROGRESS))
-            .h(px(size::BAR))
-            .rounded_full()
-            .bg(Tone::Border)
-            .child(
-                div()
-                    .h_full()
-                    .rounded_full()
-                    .w(relative(watch.progress().fraction()))
-                    .bg(Tone::Accent),
-            );
         Some(
-            row()
-                .flex_1()
-                .min_w_0()
-                .gap(px(space::S))
-                .child(bar)
-                .child(text(label, Tone::TextMuted).min_w_0().truncate()),
+            div()
+                .id("export-progress")
+                .role(Role::Status)
+                .aria_label(format!("Exporting, {done}% done"))
+                .relative()
+                .flex_none()
+                .overflow_hidden()
+                .w(px(size::ACTION))
+                .h(px(size::ACTION_BAR))
+                .rounded(px(radius::CONTROL))
+                .border_1()
+                .border_color(Tone::Border)
+                .bg(Tone::Raised)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(relative(progress.fraction()))
+                        .bg(Tone::Accent.hsla().opacity(0.35)),
+                )
+                .child(row().relative().size_full().justify_center().child(mono(
+                    label,
+                    font::SMALL,
+                    Tone::Text,
+                ))),
         )
     }
     pub(super) fn reveal(&self, cx: &mut Context<Self>) {

@@ -228,7 +228,9 @@ fn render(
     }
     let mut encode = Process(
         encoder
-            .args(["-c:v", "libx264", "-threads", "4", "-preset", preset])
+            // `-threads 0` lets x264 use every core. With compose on all cores the encoder
+            // became the slowest stage, and four threads held 1080p60 to ~44 fps.
+            .args(["-c:v", "libx264", "-threads", "0", "-preset", preset])
             .args(["-crf", &crf.to_string(), "-pix_fmt", "yuv420p"])
             .args(["-movflags", "+faststart"])
             .current_dir(job)

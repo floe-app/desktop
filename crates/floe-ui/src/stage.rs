@@ -114,14 +114,7 @@ impl Studio {
                         b.primary()
                     }
                 })
-                .label(match &self.export_watch {
-                    Some(watch) => {
-                        let done = (watch.progress().fraction() * 100.).floor();
-                        SharedString::from(format!("{done}%"))
-                    }
-                    None => SharedString::from("Export MP4"),
-                })
-                .loading(self.exporting())
+                .label("Export MP4")
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
                 .disabled(busy)
@@ -134,13 +127,16 @@ impl Studio {
                 .flex_none()
                 .flex_wrap()
                 .gap(px(space::S))
-                .child(self.export_status().unwrap_or(facts))
+                .child(facts)
                 .child(keep_in_view(&self.show_focus, show.into_any_element()))
                 .child(keep_in_view(
                     &self.preview_focus,
                     preview.into_any_element(),
                 ))
-                .child(keep_in_view(&self.export_focus, export.into_any_element())),
+                .child(match self.export_meter() {
+                    Some(meter) => meter.into_any_element(),
+                    None => keep_in_view(&self.export_focus, export.into_any_element()),
+                }),
         )
     }
 }
