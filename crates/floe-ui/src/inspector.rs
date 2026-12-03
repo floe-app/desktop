@@ -17,8 +17,8 @@ enum Toggle {
 }
 
 impl Studio {
-    /// Recording and export read the look, so it cannot change under them. Reading a
-    /// still does not lock it: a change made meanwhile is read again afterwards.
+    /// Recording and export read the look, so it cannot change under them. Reading the
+    /// still does not lock it: a change made meanwhile is read once that frame lands.
     fn style_locked(&self) -> bool {
         self.recording().is_some() || self.exporting()
     }
@@ -35,18 +35,9 @@ impl Studio {
         }
     }
 
-    /// Load the look of the selected take into the dials. `render` calls this whenever
-    /// the selection has moved, so every way a take becomes selected is covered.
-    pub(super) fn load_scene(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.scene_for = self.take.clone();
-        self.scene = match self.take.as_deref().map(floe_capture::read_scene) {
-            None => Scene::default(),
-            Some(Ok(scene)) => scene,
-            Some(Err(e)) => {
-                self.message = Notice::warning(format!("Look unavailable: {e}"));
-                Scene::default()
-            }
-        };
+    /// Show `scene` as the look of the take just opened.
+    pub(super) fn apply_look(&mut self, scene: Scene, w: &mut Window, cx: &mut Context<Self>) {
+        self.scene = scene;
         self.look.sync(&self.scene, w, cx);
     }
 
@@ -100,7 +91,7 @@ impl Studio {
         if let Some(dir) = self.take.clone() {
             self.save_scene(dir, self.scene.clone(), cx);
         }
-        self.refresh_frame(cx);
+        self.show_still(cx);
     }
 
     /// One save at a time. Looks changed meanwhile wait, the newest per take only, and

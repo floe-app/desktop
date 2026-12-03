@@ -1,11 +1,20 @@
-//! One still of the selected take, never a live view. It is read when asked for and
-//! again whenever the look changes. While the decoder owns a take, capture, export and
-//! selection cannot start; a look changed meanwhile is read again once it lands.
+//! The still: one composed frame of the selected take at the playhead, never a live
+//! view. It is read when a take opens, when the playhead moves and when the look
+//! changes, by one decoder that keeps only the newest ask waiting. Reading never blocks
+//! recording, export or selection: a frame that lands for a take no longer selected,
+//! or after the still was hidden, is dropped.
 use super::*;
 
 pub(super) struct ReviewImage {
     pub time: f64,
     pub image: Arc<RenderImage>,
+}
+/// One frame to read: which take, where, and with which look.
+#[derive(Clone, PartialEq)]
+pub(super) struct Ask {
+    dir: PathBuf,
+    at: f64,
+    scene: Scene,
 }
 /// RenderImage expects BGRA bytes in an RgbaImage container. A buffer that does not
 /// hold `w` x `h` pixels is reported as an error rather than a panic.
@@ -28,34 +37,41 @@ impl Studio {
             cx.drop_image(old.image, Some(w))
         }
     }
+    /// P: hide the still, or show it at the playhead.
     pub(super) fn request_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() {
-            return;
-        }
         if self.review.is_some() {
+            self.still_on = false;
+            self.reader.forget();
             self.clear_review(w, cx);
             cx.notify();
             return;
         }
-        self.read_frame(cx);
+        self.show_still(cx);
     }
-    /// Read the still again with the current look, replacing the one on screen.
-    pub(super) fn refresh_frame(&mut self, cx: &mut Context<Self>) {
-        if self.reading() {
-            self.restyle = true;
+    /// Read the still at the playhead with the current look; it replaces the one on
+    /// screen when it lands.
+    pub(super) fn show_still(&mut self, cx: &mut Context<Self>) {
+        let (Some(dir), Some(playhead)) = (self.take.clone(), self.playhead) else {
+            return;
+        };
+        if self.recording().is_some() {
             return;
         }
-        if self.busy() {
-            return;
+        self.still_on = true;
+        let ask = Ask {
+            dir,
+            at: playhead.time(),
+            scene: self.scene(),
+        };
+        if let Some(ask) = self.reader.ask(ask) {
+            self.read(ask, cx);
         }
-        self.read_frame(cx);
+        cx.notify();
     }
-    fn read_frame(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.take.clone() else { return };
-        let scene = self.scene();
-        self.activity = Activity::Reading;
+    fn read(&mut self, ask: Ask, cx: &mut Context<Self>) {
+        let job = ask.clone();
         let decode = cx.background_executor().spawn(async move {
-            floe_capture::preview(&dir, &scene).and_then(|frame| {
+            floe_capture::preview(&job.dir, &job.scene, job.at).and_then(|frame| {
                 Ok(ReviewImage {
                     time: frame.time,
                     image: from_rgba(frame.rgba, frame.width, frame.height)?,
@@ -65,25 +81,26 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             let result = decode.await;
             let _ = this.update(cx, |s, cx| {
-                if s.reading() {
-                    s.activity = Activity::Idle;
-                }
+                let wanted =
+                    s.still_on && s.recording().is_none() && s.take.as_ref() == Some(&ask.dir);
                 match result {
-                    Ok(frame) => {
+                    Ok(frame) if wanted => {
                         if let Some(old) = s.review.replace(frame) {
                             cx.drop_image(old.image, None)
                         }
                     }
-                    Err(e) => s.message = Notice::error(format!("Preview unavailable: {e}")),
+                    Err(e) if wanted => {
+                        s.message = Notice::error(format!("Preview unavailable: {e}"))
+                    }
+                    _ => {}
                 }
-                if std::mem::take(&mut s.restyle) {
-                    s.refresh_frame(cx);
+                if let Some(next) = s.reader.done() {
+                    s.read(next, cx);
                 }
                 cx.notify()
             });
         })
         .detach();
-        cx.notify();
     }
 }
 
