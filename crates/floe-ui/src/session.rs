@@ -1,6 +1,48 @@
 //! Workers own capture and encoding. A state poll is not a request to paint.
 use super::*;
-use floe_capture::CaptureRate;
+use floe_capture::{CaptureRate, ExportProgress};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
+
+/// How often the studio repaints while exporting, to show progress.
+const EXPORT_TICK: Duration = Duration::from_millis(250);
+
+/// A running export as the studio sees it: the exporting thread stores its progress
+/// here, and the studio reads it when it repaints.
+pub(super) struct ExportWatch {
+    frames: Arc<AtomicU64>,
+    expected: Arc<AtomicU64>,
+    started: Instant,
+}
+impl ExportWatch {
+    pub(super) fn progress(&self) -> ExportProgress {
+        ExportProgress {
+            frames: self.frames.load(Ordering::Relaxed),
+            expected: self.expected.load(Ordering::Relaxed),
+        }
+    }
+    /// The status line while exporting: how far, and how long is left once the pace
+    /// is known.
+    pub(super) fn summary(&self) -> String {
+        export_summary(
+            self.progress(),
+            self.progress().remaining(self.started.elapsed()),
+        )
+    }
+}
+
+fn export_summary(progress: ExportProgress, left: Option<Duration>) -> String {
+    let done = progress.percent();
+    match left {
+        Some(left) => format!(
+            "Exporting · {done}% · {} left",
+            library::clock(left.as_secs().max(1))
+        ),
+        None => format!("Exporting · {done}%"),
+    }
+}
 
 /// What the status line says when a take is saved: the measured rate, and a warning
 /// with a next step when it fell below the target.
@@ -124,15 +166,39 @@ impl Studio {
         self.activity = Activity::Exporting;
         self.output = None;
         self.message = Notice::default();
-        let job = cx
-            .background_executor()
-            .spawn(async move { floe_capture::export(&path, Some(scene), &settings) });
+        let frames = Arc::new(AtomicU64::new(0));
+        let expected = Arc::new(AtomicU64::new(0));
+        self.export_watch = Some(ExportWatch {
+            frames: frames.clone(),
+            expected: expected.clone(),
+            started: Instant::now(),
+        });
+        let job = cx.background_executor().spawn(async move {
+            floe_capture::export_with(&path, Some(scene), &settings, |p| {
+                frames.store(p.frames, Ordering::Relaxed);
+                expected.store(p.expected, Ordering::Relaxed);
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EXPORT_TICK).await;
+                let running = this.update(cx, |s, cx| {
+                    cx.notify();
+                    s.exporting()
+                });
+                if !running.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {
                 if s.exporting() {
                     s.activity = Activity::Idle;
                 }
+                s.export_watch = None;
                 match result {
                     Ok(p) => {
                         s.output = Some(p);
@@ -157,8 +223,9 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureRate, saved};
+    use super::{CaptureRate, ExportProgress, export_summary, saved};
     use crate::Level;
+    use std::time::Duration;
 
     #[test]
     fn a_slow_take_is_a_warning_with_a_next_step() {
@@ -177,6 +244,24 @@ mod tests {
         assert_eq!(
             n.text,
             "Take saved. Measured FPS unavailable. Fell back to GDI."
+        );
+    }
+
+    #[test]
+    fn the_export_summary_adds_the_time_left_once_it_is_known() {
+        let p = ExportProgress {
+            frames: 62,
+            expected: 100,
+        };
+        assert_eq!(export_summary(p, None), "Exporting · 62%");
+        assert_eq!(
+            export_summary(p, Some(Duration::from_secs(28))),
+            "Exporting · 62% · 0:28 left"
+        );
+        // Under a second still reads as a second, never as nothing left.
+        assert_eq!(
+            export_summary(p, Some(Duration::from_millis(300))),
+            "Exporting · 62% · 0:01 left"
         );
     }
 }

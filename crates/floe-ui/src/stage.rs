@@ -114,15 +114,16 @@ impl Studio {
                         b.primary()
                     }
                 })
-                .label(if self.exporting() {
-                    "Exporting…"
-                } else {
-                    "Export MP4"
+                // While exporting, the same button keeps its place, size and look:
+                // a spinner and the percent, inert like any loading button.
+                .label(match &self.export_watch {
+                    Some(watch) => SharedString::from(format!("{}%", watch.progress().percent())),
+                    None => SharedString::from("Export MP4"),
                 })
-                .loading(self.exporting())
+                .loading(self.export_watch.is_some())
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
-                .disabled(busy)
+                .disabled(self.recording().is_some())
                 .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
         );
         Some(

@@ -16,7 +16,7 @@ mod windows_pointer;
 #[cfg(windows)]
 mod windows_timing;
 
-pub use export::{PreviewFrame, export, preview, source_size};
+pub use export::{ExportProgress, PreviewFrame, export, export_with, preview, source_size};
 pub use monitor::{Monitor, monitors};
 pub use recording::{CaptureRate, Recording, State, supported};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};

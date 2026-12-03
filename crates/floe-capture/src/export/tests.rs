@@ -417,3 +417,158 @@ fn frames_are_read_whole_and_interrupted_reads_are_retried() {
         "{error}"
     );
 }
+
+#[test]
+fn bands_render_the_same_frame_however_rows_are_split() {
+    let scene = Scene {
+        padding: 0.09,
+        corner_radius: 0.05,
+        shadow: 0.7,
+        background: floe_core::Background::Gradient {
+            from: floe_core::dither::Rgba8::rgb(0x4fd1c5),
+            to: floe_core::dither::Rgba8::rgb(0x3b5bdb),
+            angle: 45.,
+        },
+        ..Scene::default()
+    };
+    let (w, h) = (97, 61);
+    let source: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 253) as u8).collect();
+    for layout in [
+        FrameLayout::new(w, h, &scene),
+        FrameLayout::new(w, h, &Scene::default()),
+    ] {
+        for cam in [
+            Camera::IDENTITY,
+            Camera {
+                center: Vec2::new(0.37, 0.61),
+                scale: 2.3,
+            },
+        ] {
+            let cursor = Some(Vec2::new(0.4, 0.5));
+            let mut whole = vec![0; w * h * 4];
+            layout.compose_in_bands(&source, cam, cursor, 1.5, &mut whole, h);
+            for rows in [1, 2, 7, 16, h - 1, h + 5] {
+                let mut split = vec![0; w * h * 4];
+                layout.compose_in_bands(&source, cam, cursor, 1.5, &mut split, rows);
+                assert!(whole == split, "{rows} rows per band differ");
+            }
+        }
+    }
+}
+
+/// `count` raw frames of `len` bytes; frame `i` is filled with `i`.
+fn raw_frames(count: u8, len: usize) -> Vec<u8> {
+    (0..count).flat_map(|i| vec![i; len]).collect()
+}
+
+#[test]
+fn every_frame_streams_through_compose_in_order() {
+    let input = raw_frames(10, 6);
+    let mut output = Vec::new();
+    let count = render::stream(&input[..], &mut output, (6, 3), |index, frame, out| {
+        assert_eq!(frame, &[index as u8; 6]);
+        out.fill(frame[0] * 2);
+    })
+    .unwrap();
+    assert_eq!(count, 10);
+    let expected: Vec<u8> = (0..10u8).flat_map(|i| [i * 2; 3]).collect();
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn an_empty_stream_writes_nothing() {
+    let mut output = Vec::new();
+    let count = render::stream(&[][..], &mut output, (4, 4), |_, _, _| unreachable!()).unwrap();
+    assert_eq!((count, output.len()), (0, 0));
+}
+
+#[test]
+fn a_cut_off_last_frame_is_an_error() {
+    let mut input = raw_frames(4, 8);
+    input.truncate(input.len() - 3);
+    let e = render::stream(&input[..], std::io::sink(), (8, 8), |_, _, _| {}).unwrap_err();
+    assert!(e.to_string().starts_with("Incomplete raw frame"), "{e}");
+}
+
+/// An encoder that accepts `left` writes, then fails.
+struct Failing {
+    left: usize,
+}
+impl std::io::Write for Failing {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            return Err(std::io::Error::other("encoder gone"));
+        }
+        self.left -= 1;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_failing_encoder_stops_the_stream_without_hanging() {
+    // Far more frames than fit in flight, so every side must notice and stop.
+    let input = raw_frames(200, 16);
+    let e = render::stream(&input[..], Failing { left: 5 }, (16, 16), |_, _, _| {}).unwrap_err();
+    assert!(e.to_string().contains("encoder gone"), "{e}");
+}
+
+/// A decoder that yields `left` bytes of frames, then fails.
+struct Broken {
+    left: usize,
+}
+impl std::io::Read for Broken {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            return Err(std::io::Error::other("decoder gone"));
+        }
+        let n = buf.len().min(self.left);
+        buf[..n].fill(1);
+        self.left -= n;
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_failing_decoder_stops_the_stream_with_its_error() {
+    let mut output = Vec::new();
+    let e =
+        render::stream(Broken { left: 16 * 3 }, &mut output, (16, 16), |_, _, _| {}).unwrap_err();
+    assert!(e.to_string().contains("decoder gone"), "{e}");
+    assert_eq!(output.len(), 16 * 3);
+}
+
+#[test]
+fn progress_reads_as_a_share_and_a_time_left() {
+    use std::time::Duration;
+    let at = |frames| ExportProgress {
+        frames,
+        expected: 400,
+    };
+    assert_eq!(at(100).fraction(), 0.25);
+    assert_eq!(
+        (at(100).percent(), at(399).percent(), at(400).percent()),
+        (25, 99, 100)
+    );
+    assert_eq!(at(401).fraction(), 1.);
+    assert_eq!(
+        ExportProgress {
+            frames: 3,
+            expected: 0
+        }
+        .fraction(),
+        0.
+    );
+    assert_eq!(at(4).remaining(Duration::from_secs(1)), None);
+    assert_eq!(at(100).remaining(Duration::from_millis(100)), None);
+    assert_eq!(
+        at(100).remaining(Duration::from_secs(5)),
+        Some(Duration::from_secs(15))
+    );
+    assert_eq!(
+        at(400).remaining(Duration::from_secs(9)),
+        Some(Duration::ZERO)
+    );
+}
