@@ -525,6 +525,7 @@ impl Render for Studio {
                     "r" if s.supported => s.toggle(w, cx),
                     "p" => s.request_review(w, cx),
                     "e" => s.render_take(cx),
+                    "escape" if s.exporting() => s.cancel_export(cx),
                     _ => return,
                 }
                 cx.stop_propagation();

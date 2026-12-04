@@ -230,10 +230,12 @@ impl Render for SettingsPanel {
             .when(cfg!(windows), |el| {
                 el.child(setting_row(
                     "Encoder",
-                    Some("Auto tests available hardware; CPU uses x264."),
+                    Some(
+                        "For recording. Auto uses the GPU when it works; CPU uses x264. Exports always use x264.",
+                    ),
                     Select::new(&self.encoder)
                         .id("encoder")
-                        .accessibility_label("Capture encoder"),
+                        .accessibility_label("Encoder"),
                 ))
                 .child(setting_row(
                     "Monitor",
