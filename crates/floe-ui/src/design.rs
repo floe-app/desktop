@@ -130,8 +130,6 @@ pub mod size {
     pub const TOP_BAR: f32 = 48.;
     /// Width of the take list beside the frame.
     pub const SIDEBAR: f32 = 248.;
-    /// Export progress in its toast.
-    pub const PROGRESS: f32 = 160.;
     /// Widest a toast grows before its message wraps.
     pub const TOAST: f32 = 480.;
     /// Window width from which the inspector has its own column beside the frame.
@@ -150,13 +148,8 @@ pub mod size {
     pub const ACTION_BAR: f32 = 32.;
     /// Height of the timeline across the bottom of the window: its padding, the
     /// scrubber row and the lanes. Fixed, so the frame area is known before layout.
-    pub const TIMELINE: f32 = super::space::M
-        + RULER
-        + super::space::XS
-        + CLIP
-        + super::space::XS
-        + LANE
-        + super::space::M;
+    pub const TIMELINE: f32 =
+        super::space::M + RULER + super::space::S + CLIP + super::space::S + LANE + super::space::L;
     /// Time labels and ticks along the top of the timeline.
     pub const RULER: f32 = 20.;
     /// The take as one clip on the timeline.

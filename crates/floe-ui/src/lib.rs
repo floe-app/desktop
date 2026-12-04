@@ -21,7 +21,7 @@ use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::Scene;
 use gpui::assets::IconName;
-use gpui::component::{Sizable as _, progress::Progress};
+use gpui::component::Sizable as _;
 use gpui::{
     component::{
         Disableable, WindowExt,
@@ -489,8 +489,7 @@ impl Studio {
                 .p(px(space::L))
                 .gap(px(space::M))
                 .child(self.canvas(l, cx))
-                .children(self.transport_row(cx))
-                .children(self.toast_layer(self.toast_lift(), cx));
+                .children(self.transport_row(cx));
             let inspector = l.beside.then(|| {
                 col()
                     .id("look-scroll")
@@ -540,22 +539,14 @@ impl Studio {
     /// The toast over the frame: how far the export is, or what just happened.
     /// Every message about an export, from progress to the result, lands here.
     fn toast(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let (text, tone, progress) = match &self.export_watch {
-            Some(watch) => (
-                watch.summary(),
-                Tone::Text,
-                Some(watch.progress().fraction()),
-            ),
-            None if self.message.visible() => (
-                self.message.text.clone(),
-                match self.message.level {
-                    Level::Info => Tone::Text,
-                    Level::Warning => Tone::Warning,
-                    Level::Error => Tone::Danger,
-                },
-                None,
-            ),
-            None => return None,
+        if !self.message.visible() {
+            return None;
+        }
+        let text = self.message.text.clone();
+        let tone = match self.message.level {
+            Level::Info => Tone::Text,
+            Level::Warning => Tone::Warning,
+            Level::Error => Tone::Danger,
         };
         Some(
             row()
@@ -564,7 +555,8 @@ impl Studio {
                 .aria_label(text.clone())
                 .max_w(px(size::TOAST))
                 .min_w_0()
-                .px(px(space::M))
+                .pl(px(space::L))
+                .pr(px(space::S))
                 .py(px(space::S))
                 .gap(px(space::M))
                 .rounded(px(radius::LARGE))
@@ -572,32 +564,22 @@ impl Studio {
                 .border_1()
                 .border_color(Tone::BorderStrong)
                 .shadow_md()
-                .child(small(text, tone).min_w_0().flex_1())
-                .map(|el| match progress {
-                    Some(fraction) => el.child(
-                        Progress::new("export-progress")
-                            .xsmall()
-                            .value(fraction * 100.)
-                            .accessibility_label("Export progress")
-                            .w(px(size::PROGRESS))
-                            .flex_none(),
-                    ),
-                    None => el.child(
-                        Button::new("toast-close")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
-                            .accessibility_label("Dismiss")
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.message = Notice::default();
-                                cx.notify();
-                            })),
-                    ),
-                }),
+                .child(ui::text(text, tone).min_w_0().flex_1())
+                .child(
+                    Button::new("toast-close")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .accessibility_label("Dismiss")
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.message = Notice::default();
+                            cx.notify();
+                        })),
+                ),
         )
     }
     /// The toast centred over the bottom of its container, `lift` above the bottom.
-    fn toast_layer(&self, lift: f32, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn toast_layer(&self, lift: f32, cx: &Context<Self>) -> Option<Div> {
         self.toast(cx).map(|toast| {
             div()
                 .absolute()
@@ -609,16 +591,6 @@ impl Studio {
                 .justify_center()
                 .child(toast)
         })
-    }
-    /// How far above the bottom of the frame's column the toast sits: over the frame,
-    /// clear of the transport row when there is one.
-    fn toast_lift(&self) -> f32 {
-        let transport = if self.playhead.is_some() {
-            size::ACTION_BAR + space::M
-        } else {
-            0.
-        };
-        space::L + transport + space::S
     }
     /// Wake the window when the toast is due to fade, so it leaves without input.
     fn arm_toast(&mut self, cx: &mut Context<Self>) {
@@ -719,9 +691,9 @@ impl Render for Studio {
             }))
             .child(self.top_bar(l, cx))
             .child(div().flex_1().min_h_0().w_full().child(desk))
-            // In the wide layout the toast sits in the frame's column; while recording,
-            // and in the stacked column, it floats at the bottom of the window.
-            .when(!l.wide || self.recording().is_some(), |el| {
+            // With a take's frame on screen the toast sits inside it; otherwise it
+            // floats at the bottom of the window.
+            .when(self.take.is_none() || self.recording().is_some(), |el| {
                 el.children(self.toast_layer(space::L, cx))
             })
     }

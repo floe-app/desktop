@@ -40,7 +40,7 @@ impl Studio {
                 }
             });
         if self.take.is_some() && self.recording().is_none() {
-            return well.child(self.frame_view());
+            return well.child(self.frame_view(cx));
         }
         // Without a take, the well says how to start.
         well.when(
@@ -57,7 +57,7 @@ impl Studio {
     /// would then replace one picture with another. The still is drawn one image pixel
     /// per screen pixel: it is composed for the frame area, and scaling it again on
     /// screen, even by a percent, blurs text.
-    fn frame_view(&self) -> Stateful<Div> {
+    fn frame_view(&self, cx: &Context<Self>) -> Stateful<Div> {
         let scale = self.still_scale.max(0.5);
         let take = self.selected();
         let thumb = take.and_then(|t| t.thumb.clone());
@@ -158,6 +158,8 @@ impl Studio {
             .max_h_full()
             .child(placeholder)
             .children(still)
+            // Messages sit inside the frame, clear of its bottom edge.
+            .children(self.toast_layer(space::L, cx))
     }
 
     /// Show the MP4 in its folder, or the take's source before any export. Beside the
@@ -191,31 +193,65 @@ impl Studio {
     /// progress is in a toast over the frame.
     pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         self.selected()?;
-        let exporting = self.export_watch.is_some();
+        // While exporting, the button itself is the progress, with a quiet Cancel
+        // beside it: the one thing that stands out is how far the export is.
+        if let Some(watch) = &self.export_watch {
+            let fraction = watch.progress().fraction().clamp(0., 1.);
+            let meter = div()
+                .id("export-progress")
+                .role(Role::ProgressIndicator)
+                .aria_label(watch.summary())
+                .relative()
+                .w(px(size::ACTION))
+                .h(px(size::ACTION_BAR))
+                .flex_none()
+                .rounded(px(radius::CONTROL))
+                .overflow_hidden()
+                .bg(Tone::Raised)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .bottom_0()
+                        .w(relative(fraction))
+                        .bg(Tone::Accent.hsla().opacity(0.45)),
+                )
+                .child(row().relative().size_full().justify_center().child(mono(
+                    watch.short(),
+                    font::SMALL,
+                    Tone::Text,
+                )));
+            let cancel = shortcut(
+                "export-cancel-tip",
+                "Stop the export. Nothing is saved.",
+                Some("escape"),
+                Button::new("export-cancel")
+                    .ghost()
+                    .label("Cancel")
+                    .track_focus(&self.export_focus)
+                    .disabled(watch.cancelling())
+                    .on_click(cx.listener(|s, _, _, cx| s.cancel_export(cx))),
+            );
+            return Some(
+                row()
+                    .id("export")
+                    .gap(px(space::XS))
+                    .child(meter)
+                    .child(cancel),
+            );
+        }
         Some(shortcut(
             "export-tip",
-            if exporting {
-                "Stop the export. Nothing is saved."
-            } else {
-                "Export a new MP4. The take is not changed."
-            },
-            Some(if exporting { "escape" } else { "e" }),
+            "Export a new MP4. The take is not changed.",
+            Some("e"),
             Button::new("export")
                 .primary()
-                .label(if exporting { "Cancel" } else { "Export MP4" })
+                .label("Export MP4")
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
-                .disabled(
-                    self.recording().is_some()
-                        || self.export_watch.as_ref().is_some_and(|w| w.cancelling()),
-                )
-                .on_click(cx.listener(|s, _, _, cx| {
-                    if s.exporting() {
-                        s.cancel_export(cx)
-                    } else {
-                        s.render_take(cx)
-                    }
-                })),
+                .disabled(self.recording().is_some())
+                .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
         ))
     }
 }
