@@ -147,7 +147,7 @@ pub mod size {
     pub const ACTION_BAR: f32 = 32.;
     /// Height of the timeline across the bottom of the window: its padding, the
     /// scrubber row and the lanes. Fixed, so the frame area is known before layout.
-    pub const TIMELINE: f32 = space::M + SCRUB + space::S + LANE + space::M;
+    pub const TIMELINE: f32 = super::space::M + SCRUB + super::space::S + LANE + super::space::M;
     /// Height of the scrubber row. The slider control is taller than its track, so it
     /// is centred in this row instead of setting the timeline's height.
     pub const SCRUB: f32 = 20.;
