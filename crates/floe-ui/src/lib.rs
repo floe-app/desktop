@@ -130,6 +130,8 @@ pub struct Studio {
     track: Option<Bounds<Pixels>>,
     /// The mouse is held on the timeline.
     scrubbing: bool,
+    /// The end of the kept span a drag on the clip moves.
+    trimming: Option<timeline::TrimEdge>,
     /// The one decoder behind the still.
     reader: still::Latest<review::Ask>,
     /// The still is wanted on screen: set once a take's frame is first asked for.
@@ -266,6 +268,7 @@ impl Studio {
             playhead: None,
             track: None,
             scrubbing: false,
+            trimming: None,
             reader: still::Latest::default(),
             still_on: false,
             still_size: (960, 540),
@@ -707,6 +710,8 @@ impl Render for Studio {
                     "space" => s.toggle_play(cx),
                     "home" => s.seek_to(0., cx),
                     "end" => s.seek_to_end(cx),
+                    "i" => s.trim_at_playhead(timeline::TrimEdge::Start, cx),
+                    "o" => s.trim_at_playhead(timeline::TrimEdge::End, cx),
                     "escape" if s.exporting() => s.cancel_export(cx),
                     _ => return,
                 }

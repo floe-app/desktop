@@ -228,10 +228,22 @@ fn render(
     let dims = format!("{w}x{h}");
     let fps = rate as f32;
     let encoder_args = x264_args(settings.quality);
-    let expected = (src.duration * fps as f64).round() as u64;
+    // A trimmed take keeps only its span of the source; the camera and pointer are
+    // still planned over the whole take, so a zoom that crosses a cut looks the
+    // same as in the studio.
+    let (kept_from, kept_to) = scene.kept(src.duration);
+    let cut = scene.trim.map(|_| {
+        [
+            "-ss".to_string(),
+            format!("{kept_from:.6}"),
+            "-t".to_string(),
+            format!("{:.6}", kept_to - kept_from),
+        ]
+    });
+    let expected = ((kept_to - kept_from) * fps as f64).round() as u64;
     writeln!(
         log.decode,
-        "floe decode: input_size={}x{} duration_s={:.6} output_size={dims} expected_frames_approx={expected}",
+        "floe decode: input_size={}x{} duration_s={:.6} kept_s={kept_from:.6}..{kept_to:.6} output_size={dims} expected_frames_approx={expected}",
         src.w, src.h, src.duration
     )?;
     writeln!(
@@ -263,6 +275,7 @@ fn render(
     let mut decode = Process(
         decoder
             .args(["-v", "error", "-xerror", "-nostdin"])
+            .args(cut.iter().flatten())
             .arg("-i")
             .current_dir(dir)
             .arg("source.mkv")
@@ -294,6 +307,7 @@ fn render(
     if src.audio {
         // The microphone track is re-encoded from the untouched source next to the take.
         encoder
+            .args(cut.iter().flatten())
             .args(["-i", "../../source.mkv", "-map", "0:v:0", "-map", "1:a:0"])
             .args(["-c:a", "aac", "-b:a", "160k"]);
     } else {
@@ -318,7 +332,7 @@ fn render(
         encode.0.stdin.take().unwrap(),
         (dw * dh * 4, yuv::frame_len(w, h)),
         |index, frame, out| {
-            let t = index as f64 / fps as f64;
+            let t = kept_from + index as f64 / fps as f64;
             let start = Instant::now();
             layout.compose(
                 frame,

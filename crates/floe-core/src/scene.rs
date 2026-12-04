@@ -89,11 +89,38 @@ pub struct Scene {
     pub cursor: CursorStyle,
     #[serde(default)]
     pub zoom: ZoomConfig,
+    /// The part of the take that is kept, in seconds of the source. `None` keeps all
+    /// of it; the source itself is never cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<Trim>,
+}
+
+/// Where a trimmed take starts and ends, in seconds of the source.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Trim {
+    pub start: f64,
+    pub end: f64,
 }
 
 impl Scene {
     pub const MAX_PADDING: f32 = 0.25;
     pub const MAX_CORNER_RADIUS: f32 = 0.08;
+    /// Shortest span a trim keeps, in seconds.
+    pub const MIN_KEPT: f64 = 0.2;
+
+    /// The span of a take `duration` seconds long that playback and export use: the
+    /// trim kept inside the take and at least [`Self::MIN_KEPT`] long, or the whole
+    /// take.
+    pub fn kept(&self, duration: f64) -> (f64, f64) {
+        let duration = duration.max(0.);
+        let Some(trim) = self.trim else {
+            return (0., duration);
+        };
+        let min = Self::MIN_KEPT.min(duration);
+        let start = trim.start.clamp(0., duration - min);
+        let end = trim.end.clamp(start + min, duration);
+        (start, end)
+    }
 }
 
 impl Default for Scene {
@@ -108,6 +135,7 @@ impl Default for Scene {
             shadow: 0.0,
             cursor: CursorStyle::default(),
             zoom: ZoomConfig::default(),
+            trim: None,
         }
     }
 }
@@ -169,5 +197,35 @@ mod tests {
         let scene: Scene = serde_json::from_str(json).unwrap();
         assert_eq!(scene.cursor, CursorStyle::default());
         assert_eq!(scene.zoom, ZoomConfig::default());
+    }
+
+    #[test]
+    fn the_kept_span_stays_inside_the_take_and_is_never_empty() {
+        let mut scene = Scene::default();
+        assert_eq!(scene.kept(10.), (0., 10.));
+        scene.trim = Some(Trim { start: 2., end: 7. });
+        assert_eq!(scene.kept(10.), (2., 7.));
+        scene.trim = Some(Trim {
+            start: -1.,
+            end: 12.,
+        });
+        assert_eq!(scene.kept(10.), (0., 10.));
+        scene.trim = Some(Trim { start: 5., end: 5. });
+        let (start, end) = scene.kept(10.);
+        assert!((end - start - Scene::MIN_KEPT).abs() < 1e-9);
+        scene.trim = Some(Trim {
+            start: 9.95,
+            end: 10.,
+        });
+        let (start, end) = scene.kept(10.);
+        assert!(end <= 10. && (end - start - Scene::MIN_KEPT).abs() < 1e-9);
+    }
+
+    #[test]
+    fn untrimmed_scenes_save_without_a_trim() {
+        let json = serde_json::to_string(&Scene::default()).unwrap();
+        assert!(!json.contains("trim"));
+        let back: Scene = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.trim, None);
     }
 }

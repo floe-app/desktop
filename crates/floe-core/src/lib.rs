@@ -29,6 +29,6 @@ pub mod zoom;
 pub use camera::{Camera, CameraPath};
 pub use cursor::{ClickEvent, CursorSample, CursorTrack, MouseButton, SmoothedCursor, Smoothing};
 pub use geometry::{Rect, Vec2};
-pub use scene::{Background, CursorStyle, Scene};
+pub use scene::{Background, CursorStyle, Scene, Trim};
 pub use spring::{Spring, SpringParams};
 pub use zoom::{ZoomConfig, ZoomFocus, ZoomOrigin, ZoomSegment, auto_zoom_segments};

@@ -97,7 +97,7 @@ impl Studio {
 
     /// One save at a time. Looks changed meanwhile wait, the newest per take only, and
     /// are written in turn.
-    fn save_scene(&mut self, dir: PathBuf, scene: Scene, cx: &mut Context<Self>) {
+    pub(super) fn save_scene(&mut self, dir: PathBuf, scene: Scene, cx: &mut Context<Self>) {
         if self.saving {
             self.unsaved.retain(|(d, _)| *d != dir);
             self.unsaved.push((dir, scene));

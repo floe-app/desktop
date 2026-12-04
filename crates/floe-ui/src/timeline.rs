@@ -3,7 +3,7 @@
 //! playhead running through all of them. The position itself lives in `Playhead`.
 use super::playhead::{Playhead, timecode};
 use super::*;
-use gpui::component::tooltip::Tooltip;
+use gpui::component::{Sizable as _, tooltip::Tooltip};
 
 /// Spacing between labelled ticks on the ruler, in seconds; the first that leaves
 /// enough room for a label is used.
@@ -12,6 +12,16 @@ const TICK_STEPS: [f64; 11] = [0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 
 const TICK_GAP: f32 = 72.;
 /// Unlabelled ticks between two labelled ones, plus one.
 const TICK_DIVISIONS: usize = 5;
+
+/// Which end of the kept span a drag on the clip moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TrimEdge {
+    Start,
+    End,
+}
+
+/// Width of the grips on the clip's ends.
+const GRIP: f32 = 8.;
 
 /// The ruler's labelled step for a take `duration` seconds long drawn `width` pixels
 /// wide.
@@ -67,6 +77,7 @@ impl Studio {
             1
         };
         let moved = playhead.step(if forward { frames } else { -frames });
+        let moved = self.clamp_to_kept() || moved;
         if moved || self.review.is_none() {
             self.show_still(cx);
         }
@@ -80,9 +91,114 @@ impl Studio {
         }
         if let Some(playhead) = self.playhead.as_mut() {
             playhead.seek(time);
+            self.clamp_to_kept();
             self.show_still(cx);
             cx.notify();
         }
+    }
+
+    /// The span of the open take that plays and exports, in seconds.
+    pub(super) fn kept(&self) -> Option<(f64, f64)> {
+        self.playhead.map(|p| self.scene().kept(p.duration()))
+    }
+
+    /// Keep the playhead inside the kept span; `true` when it had to move.
+    pub(super) fn clamp_to_kept(&mut self) -> bool {
+        let Some((from, to)) = self.kept() else {
+            return false;
+        };
+        let Some(playhead) = self.playhead.as_mut() else {
+            return false;
+        };
+        let last = (to - 1. / f64::from(playhead.fps())).max(from);
+        let t = playhead.time();
+        if t < from - 1e-6 {
+            playhead.seek(from)
+        } else if t > last + 1e-6 {
+            playhead.seek(last)
+        } else {
+            false
+        }
+    }
+
+    /// Set the kept span to `start..end` seconds; a span that covers the whole take
+    /// clears the trim. The playhead moves inside it.
+    fn set_trim(&mut self, start: f64, end: f64) {
+        let Some(playhead) = self.playhead else {
+            return;
+        };
+        let duration = playhead.duration();
+        let frame = 1. / f64::from(playhead.fps());
+        self.scene.trim = if start <= frame && end >= duration - frame {
+            None
+        } else {
+            Some(floe_core::Trim { start, end })
+        };
+        // Clamp through the scene's own rules, so what is shown is what exports.
+        if self.scene.trim.is_some() {
+            let (start, end) = self.scene.kept(duration);
+            self.scene.trim = Some(floe_core::Trim { start, end });
+        }
+    }
+
+    /// Save the trim with the rest of the look.
+    fn save_trim(&mut self, cx: &mut Context<Self>) {
+        if let Some(dir) = self.take.clone() {
+            self.save_scene(dir, self.scene.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// I and O: start or end the kept span at the playhead.
+    pub(super) fn trim_at_playhead(&mut self, edge: TrimEdge, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let (Some(playhead), Some((from, to))) = (self.playhead, self.kept()) else {
+            return;
+        };
+        let t = playhead.time();
+        match edge {
+            TrimEdge::Start => self.set_trim(t, to),
+            TrimEdge::End => self.set_trim(from, t),
+        }
+        self.clamp_to_kept();
+        self.save_trim(cx);
+    }
+
+    /// Keep the whole take again.
+    fn reset_trim(&mut self, cx: &mut Context<Self>) {
+        self.scene.trim = None;
+        self.save_trim(cx);
+    }
+
+    /// Move the dragged end of the kept span to the window position `x`, and show
+    /// the frame at the cut.
+    fn trim_to(&mut self, edge: TrimEdge, x: Pixels, cx: &mut Context<Self>) {
+        let (Some(track), Some(playhead), Some((from, to))) =
+            (self.track, self.playhead, self.kept())
+        else {
+            return;
+        };
+        let width: f32 = track.size.width.into();
+        if width <= 0. {
+            return;
+        }
+        let offset: f32 = (x - track.origin.x).into();
+        let t = f64::from((offset / width).clamp(0., 1.)) * playhead.duration();
+        match edge {
+            TrimEdge::Start => self.set_trim(t, to),
+            TrimEdge::End => self.set_trim(from, t),
+        }
+        if let (Some((from, to)), Some(playhead)) = (self.kept(), self.playhead.as_mut()) {
+            let at = match edge {
+                TrimEdge::Start => from,
+                TrimEdge::End => (to - 1. / f64::from(playhead.fps())).max(from),
+            };
+            playhead.seek(at);
+        }
+        self.show_still(cx);
+        cx.notify();
     }
 
     /// End: the last frame.
@@ -106,6 +222,7 @@ impl Studio {
         let offset: f32 = (x - track.origin.x).into();
         let fraction = (offset / width).clamp(0., 1.);
         let moved = playhead.go((fraction * playhead.last() as f32).round() as u64);
+        self.clamp_to_kept();
         if moved || self.review.is_none() {
             self.show_still(cx);
         }
@@ -127,6 +244,10 @@ impl Studio {
     }
 
     fn end_scrub(&mut self, cx: &mut Context<Self>) {
+        if self.trimming.take().is_some() {
+            self.save_trim(cx);
+            return;
+        }
         if !std::mem::take(&mut self.scrubbing) {
             return;
         }
@@ -286,15 +407,18 @@ impl Studio {
             .gap(px(space::XS))
             .child(probe)
             .child(self.ruler(duration))
-            .child(self.clip_lane(duration))
+            .child(self.clip_lane(duration, cx))
             .child(self.zoom_lane(duration, cx))
+            .children(self.trimmed_shades(duration))
             .child(playhead_line)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, _, cx| s.start_scrub(e.position.x, cx)),
             )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                if s.scrubbing {
+                if let Some(edge) = s.trimming {
+                    s.trim_to(edge, e.position.x, cx);
+                } else if s.scrubbing {
                     s.scrub_to(e.position.x, cx);
                 }
             }))
@@ -355,24 +479,108 @@ impl Studio {
         ruler
     }
 
-    /// The take as one clip across the whole timeline. Trimming will shorten it here.
-    fn clip_lane(&self, duration: f64) -> Div {
-        row()
-            .w_full()
-            .h(px(size::CLIP))
-            .flex_none()
+    /// The kept span of the take as one clip, with a grip on each end: drag a grip to
+    /// trim, I and O trim at the playhead. The source is never cut; the trim is saved
+    /// with the look, and Reset keeps the whole take again.
+    fn clip_lane(&self, duration: f64, cx: &Context<Self>) -> Div {
+        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
+        let (from, to) = self.kept().unwrap_or((0., duration));
+        let trimmed = self.scene.trim.is_some();
+        let grip = |edge: TrimEdge| {
+            div()
+                .id(match edge {
+                    TrimEdge::Start => "trim-start",
+                    TrimEdge::End => "trim-end",
+                })
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(px(GRIP))
+                // The clip's rounded, clipped corners shape the grips.
+                .map(|el| match edge {
+                    TrimEdge::Start => el.left_0(),
+                    TrimEdge::End => el.right_0(),
+                })
+                .bg(Tone::BorderStrong)
+                .hover(|style| style.bg(Tone::Accent))
+                .cursor(CursorStyle::ResizeLeftRight)
+                .tooltip(move |w, cx| {
+                    Tooltip::new(match edge {
+                        TrimEdge::Start => "Drag to trim the start (I)",
+                        TrimEdge::End => "Drag to trim the end (O)",
+                    })
+                    .build(w, cx)
+                })
+                // The grip answers the press itself, so the timeline under it does
+                // not start a scrub.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if s.busy() {
+                            return;
+                        }
+                        if s.playing() {
+                            s.pause();
+                        }
+                        s.trimming = Some(edge);
+                    }),
+                )
+        };
+        let clip = row()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(at(from))
+            .w(at(to - from))
+            .min_w(px(2. * GRIP + 4.))
             .justify_center()
             .gap(px(space::S))
+            .overflow_hidden()
             .rounded(px(radius::CONTROL))
             .bg(Tone::Raised)
             .border_1()
             .border_color(Tone::BorderStrong)
             .child(small("Clip", Tone::Text))
             .child(mono(
-                library::clock(duration.round() as u64),
+                library::clock((to - from).round() as u64),
                 font::SMALL,
                 Tone::TextMuted,
             ))
+            .when(trimmed, |el| {
+                el.child(
+                    Button::new("trim-reset")
+                        .ghost()
+                        .xsmall()
+                        .label("Reset")
+                        .accessibility_label("Keep the whole take")
+                        .on_click(cx.listener(|s, _, _, cx| s.reset_trim(cx))),
+                )
+            })
+            .child(grip(TrimEdge::Start))
+            .child(grip(TrimEdge::End));
+        div()
+            .relative()
+            .w_full()
+            .h(px(size::CLIP))
+            .flex_none()
+            .child(clip)
+    }
+
+    /// The trimmed-off ends of the take, shaded across the ruler and every lane.
+    fn trimmed_shades(&self, duration: f64) -> Vec<Div> {
+        let Some((from, to)) = self.kept().filter(|_| self.scene.trim.is_some()) else {
+            return Vec::new();
+        };
+        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
+        let shade = || {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .bg(Tone::Surface.hsla().opacity(0.7))
+        };
+        vec![shade().left_0().w(at(from)), shade().left(at(to)).right_0()]
     }
 
     /// Read the open take's zoom segments again, after it opens or its look changes.
