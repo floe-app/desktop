@@ -4,7 +4,7 @@
 
 # Floe
 
-**Screen recordings that zoom in on what you click and keep the cursor smooth.**
+**A free, open-source screen recorder that zooms in on what you click and keeps the cursor smooth.**
 
 [![CI](https://github.com/floe-app/desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/floe-app/desktop/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/floe-app/desktop?label=release&color=4c8bf5)](https://github.com/floe-app/desktop/releases/latest)
@@ -33,6 +33,7 @@ Floe records your screen for product demos, tutorials and bug reports. It zooms 
 - **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export.
 - **Non-destructive.** The original capture is kept. Every export is a new MP4, so you can change the look and export again.
 - **Local.** Recordings stay in a folder on your computer. Nothing is uploaded.
+- **Free and open source.** MIT licensed. No account and no subscription.
 - **Microphone.** Record your voice with the screen.
 
 ## Download
@@ -59,7 +60,7 @@ On Linux the pointer is part of the captured video for now, so Floe cannot smoot
 
 ## Roadmap
 
-Next: system audio on Windows, recording a single window, trimming and editing zooms on the timeline, and signed builds. See the full [roadmap](docs/ROADMAP.md).
+Next: trimming and editing zooms on the timeline, system audio on Windows, recording a single window, and square and vertical formats. See the full [roadmap](docs/ROADMAP.md).
 
 ## Contributing
 
