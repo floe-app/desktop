@@ -5,8 +5,8 @@ use crate::{
     tools::{Process, program},
 };
 use floe_core::{
-    Camera, CameraPath, CursorTrack, Rect, Scene, SmoothedCursor, Vec2, auto_zoom_segments,
-    camera::default_camera_spring,
+    Camera, CameraPath, CursorTrack, Rect, Scene, SmoothedCursor, Vec2, ZoomSegment,
+    auto_zoom_segments, camera::default_camera_spring,
 };
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -128,6 +128,18 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
             .filter(|v| v.is_finite()),
         audio: r.streams.iter().any(|s| s.codec_type == "audio"),
     })
+}
+
+/// The zoom segments the camera follows in the take in `dir` with `scene` applied:
+/// one per group of clicks, none when zoom is off. Export plans the same ones.
+pub fn zoom_segments(dir: &Path, scene: &Scene) -> io::Result<Vec<ZoomSegment>> {
+    let take = Take::read(dir)?;
+    Ok(auto_zoom_segments(
+        &take.pointer,
+        &scene.zoom,
+        take.duration,
+        1,
+    ))
 }
 
 /// The planned camera and pointer for a take: the smoothed pointer path, the zoom
