@@ -226,6 +226,7 @@ impl Studio {
         let info = head.as_ref().map(|head| head.info);
         self.apply_look(head.map_or_else(Scene::default, |head| head.scene), w, cx);
         self.place_playhead(info, w, cx);
+        self.refresh_zooms();
         self.show_still(cx);
     }
 

@@ -91,6 +91,7 @@ impl Studio {
         if let Some(dir) = self.take.clone() {
             self.save_scene(dir, self.scene.clone(), cx);
         }
+        self.refresh_zooms();
         self.show_still(cx);
     }
 

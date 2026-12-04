@@ -2,7 +2,10 @@
 //! The timeline grows from here; the position itself lives in `Playhead`.
 use super::playhead::{Playhead, timecode};
 use super::*;
-use gpui::component::slider::{Slider, SliderEvent};
+use gpui::component::{
+    slider::{Slider, SliderEvent},
+    tooltip::Tooltip,
+};
 
 impl Studio {
     /// Put the playhead on a take just opened and build its scrubber. A one-frame take
@@ -125,13 +128,110 @@ impl Studio {
                 .child(mono(time, font::SMALL, Tone::TextMuted).flex_none())
                 .when_some(self.scrub.as_ref(), |el, (state, _)| {
                     el.child(
-                        div().flex_1().min_w_0().child(
-                            Slider::new(state)
-                                .disabled(self.recording().is_some())
-                                .accessibility_label("Playhead"),
-                        ),
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(space::XS))
+                            .child(
+                                Slider::new(state)
+                                    .disabled(self.recording().is_some())
+                                    .accessibility_label("Playhead"),
+                            )
+                            .child(self.zoom_lane(playhead.time(), playhead.duration(), cx)),
                     )
                 }),
+        )
+    }
+
+    /// Read the open take's zoom segments again, after it opens or its look changes.
+    pub(super) fn refresh_zooms(&mut self) {
+        self.zooms = self
+            .take
+            .as_deref()
+            .and_then(|dir| floe_capture::zoom_segments(dir, &self.scene()).ok())
+            .unwrap_or_default();
+    }
+
+    /// Estimate the lanes' width from the window: the bottom bar runs under the frame
+    /// and the inspector, beside the take list when it shows.
+    pub(super) fn fit_lane(&mut self, l: layout::Layout, width: f32) {
+        let list = if l.wide && (self.takes_open || !l.beside) {
+            size::SIDEBAR
+        } else {
+            0.
+        };
+        self.lane_px = (width - list - 2. * space::L - size::TRANSPORT).max(0.);
+    }
+
+    /// Move the playhead to `time` seconds, as a click on the timeline does.
+    fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
+        if let Some(playhead) = self.playhead.as_mut() {
+            playhead.seek(time);
+            self.show_still(cx);
+            cx.notify();
+        }
+    }
+
+    /// The zoom lane under the scrubber, on the same time scale: a block for each
+    /// segment the camera zooms in for, and a line at the playhead. A click on a
+    /// block moves the playhead to where the camera starts moving in.
+    fn zoom_lane(&self, now: f64, duration: f64, cx: &Context<Self>) -> Div {
+        let duration = duration.max(f64::EPSILON);
+        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
+        let lane = div()
+            .relative()
+            .w_full()
+            .h(px(size::LANE))
+            .rounded(px(radius::CONTROL))
+            .bg(Tone::Hover.hsla());
+        if self.zooms.is_empty() {
+            let note = if self.scene().zoom.enabled {
+                "No clicks to zoom in on"
+            } else {
+                "Zoom on clicks is off"
+            };
+            return lane
+                .flex()
+                .items_center()
+                .px(px(space::S))
+                .child(small(note, Tone::TextMuted));
+        }
+        let segments = self.zooms.iter().enumerate().map(|(i, zoom)| {
+            let start = zoom.start.clamp(0., duration);
+            let end = zoom.end.clamp(start, duration);
+            let label = format!("{}\u{00d7}", zoom.scale);
+            let tip = format!("{label} zoom, {} to {}", timecode(start), timecode(end));
+            // A block too narrow for its label, such as a zoom cut short by the end of
+            // the take, shows only its colour; the tooltip still names it.
+            let fits = ((end - start) / duration) as f32 * self.lane_px >= size::LANE_LABEL;
+            div()
+                .id(("zoom", i))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(at(start))
+                .w(at(end - start))
+                .min_w(px(4.))
+                .flex()
+                .items_center()
+                .px(px(space::XS))
+                .overflow_hidden()
+                .rounded(px(radius::CONTROL))
+                .bg(Tone::Accent.hsla().opacity(0.35))
+                .hover(|style| style.bg(Tone::Accent.hsla().opacity(0.6)))
+                .cursor_pointer()
+                .when(fits, |el| el.child(small(label, Tone::Text)))
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .on_click(cx.listener(move |s, _, _, cx| s.seek_to(start, cx)))
+        });
+        lane.children(segments).child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(at(now))
+                .w(px(2.))
+                .bg(Tone::Text.hsla()),
         )
     }
 }
