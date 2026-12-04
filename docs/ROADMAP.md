@@ -12,8 +12,8 @@ What we plan to work on next, roughly in order. Plans change; the [issues](https
 
 ## Editing and export
 
-- A timeline with trimming and manual zoom editing.
-- Export progress and cancellation.
+- Trimming on the timeline.
+- Editing zooms on the timeline: moving, resizing, adding and removing them.
 
 ## Distribution
 
