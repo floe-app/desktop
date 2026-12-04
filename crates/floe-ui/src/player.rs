@@ -30,9 +30,13 @@ impl Studio {
     /// Space and the Play button. At the last frame, playing starts over.
     pub(super) fn toggle_play(&mut self, cx: &mut Context<Self>) {
         if self.play.take().is_none() {
-            if let Some(playhead) = self.playhead.as_mut().filter(|p| p.frame() == p.last()) {
-                playhead.go(0);
+            // At the end of the kept span, play from its start again.
+            if let (Some((from, to)), Some(playhead)) = (self.kept(), self.playhead.as_mut())
+                && playhead.time() + 1.5 / f64::from(playhead.fps()) >= to
+            {
+                playhead.seek(from);
             }
+            self.clamp_to_kept();
             self.play_from_playhead(cx);
         }
         cx.notify();

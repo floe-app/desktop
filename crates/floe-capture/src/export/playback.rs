@@ -81,7 +81,9 @@ fn play<T>(
     let (dw, dh) = render::decode_size(source.w, source.h, width, height, scene);
     let rate = take.frame_rate();
     let fps = f64::from(rate);
-    let start = frame_time(from, source.duration, fps);
+    // Playback stays inside the kept span of a trimmed take.
+    let (kept_from, kept_to) = scene.kept(source.duration);
+    let start = frame_time(from.clamp(kept_from, kept_to), source.duration, fps);
     let motion = Motion::new(
         &take.pointer,
         scene,
@@ -125,7 +127,7 @@ fn play<T>(
     let mut delivered = 0u64;
     loop {
         let time = start + delivered as f64 / fps;
-        if time >= source.duration || !read_frame(&mut stdout, &mut decoded)? {
+        if time >= kept_to || !read_frame(&mut stdout, &mut decoded)? {
             break;
         }
         let mut rgba = vec![0; width as usize * height as usize * 4];

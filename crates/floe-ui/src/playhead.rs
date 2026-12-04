@@ -31,6 +31,8 @@ impl Playhead {
         playhead
     }
 
+    /// The frame the playhead is on; the studio works in seconds, the tests in frames.
+    #[cfg(test)]
     pub fn frame(self) -> u64 {
         self.frame
     }
