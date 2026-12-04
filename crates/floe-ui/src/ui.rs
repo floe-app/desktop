@@ -88,11 +88,11 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .h(px(size::ROW))
         .flex_none()
         .px(px(space::S))
-        .gap(px(space::S))
+        .gap(px(space::M))
         .rounded(px(radius::CONTROL))
         .border_1()
         .border_color(transparent_black())
-        .when(selected, |el| el.bg(Tone::Raised))
+        .when(selected, |el| el.bg(Tone::Accent.hsla().opacity(0.16)))
 }
 
 /// A setting: its name and an optional note on the left, the control on the right.

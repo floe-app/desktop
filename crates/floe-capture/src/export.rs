@@ -482,7 +482,7 @@ pub use render::{ExportProgress, export, export_with};
 mod tests;
 
 mod preview;
-pub use preview::{PreviewFrame, preview};
+pub use preview::{PreviewFrame, preview, thumbnail};
 mod playback;
 pub use playback::{Next, Playback};
 use preview::frame_time;
