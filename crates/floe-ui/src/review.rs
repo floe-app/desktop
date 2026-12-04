@@ -2,7 +2,7 @@
 //! view. It is read when a take opens, when the playhead moves and when the look
 //! changes, by one decoder that keeps only the newest ask waiting. Reading never blocks
 //! recording, export or selection: a frame that lands for a take no longer selected,
-//! or after the still was hidden, is dropped.
+//! or once recording starts, is dropped.
 use super::*;
 
 pub(super) struct ReviewImage {
@@ -15,6 +15,8 @@ pub(super) struct Ask {
     dir: PathBuf,
     at: f64,
     scene: Scene,
+    /// Physical pixels the frame is shown at.
+    size: (u32, u32),
 }
 /// RenderImage expects BGRA bytes in an RgbaImage container. A buffer that does not
 /// hold `w` x `h` pixels is reported as an error rather than a panic.
@@ -37,16 +39,42 @@ impl Studio {
             cx.drop_image(old.image, Some(w))
         }
     }
-    /// P: hide the still, or show it at the playhead.
-    pub(super) fn request_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.review.is_some() {
-            self.still_on = false;
-            self.reader.forget();
-            self.clear_review(w, cx);
-            cx.notify();
-            return;
+    /// Size the still for the frame area in physical pixels, read again when the
+    /// window or the layout around the frame changes. Sizes snap down to 16 px, so a
+    /// resize asks for a handful of frames and the still never exceeds the area: it is
+    /// drawn one image pixel per screen pixel, since any scaling on screen softens
+    /// text. The reader keeps only the newest ask.
+    pub(super) fn fit_still(
+        &mut self,
+        l: layout::Layout,
+        width: f32,
+        height: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let (w, h) = if l.wide {
+            let sidebar = if self.takes_open || !l.beside {
+                size::SIDEBAR
+            } else {
+                0.
+            };
+            let inspector = if l.beside { size::INSPECTOR } else { 0. };
+            (
+                width - sidebar - inspector - 2. * space::L,
+                height - size::TOP_BAR - size::STATUS - size::BOTTOM - 2. * space::L,
+            )
+        } else {
+            (width - 2. * space::L, l.canvas_h)
+        };
+        let snap = |v: f32| ((v * scale).max(64.) as u32) / 16 * 16;
+        let fit = (snap(w), snap(h));
+        if fit != self.still_size || scale != self.still_scale {
+            self.still_size = fit;
+            self.still_scale = scale;
+            if self.still_on {
+                self.show_still(cx);
+            }
         }
-        self.show_still(cx);
     }
     /// Read the still at the playhead with the current look; it replaces the one on
     /// screen when it lands.
@@ -62,6 +90,7 @@ impl Studio {
             dir,
             at: playhead.time(),
             scene: self.scene(),
+            size: self.still_size,
         };
         if let Some(ask) = self.reader.ask(ask) {
             self.read(ask, cx);
@@ -71,7 +100,7 @@ impl Studio {
     fn read(&mut self, ask: Ask, cx: &mut Context<Self>) {
         let job = ask.clone();
         let decode = cx.background_executor().spawn(async move {
-            floe_capture::preview(&job.dir, &job.scene, job.at).and_then(|frame| {
+            floe_capture::preview(&job.dir, &job.scene, job.at, job.size).and_then(|frame| {
                 Ok(ReviewImage {
                     time: frame.time,
                     image: from_rgba(frame.rgba, frame.width, frame.height)?,

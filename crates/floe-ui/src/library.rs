@@ -179,6 +179,16 @@ impl Studio {
         .detach();
     }
 
+    /// The selected take as the top bar names it: "Today 17:39 · 0:33".
+    pub(super) fn heading(&self) -> Option<String> {
+        let take = self.selected()?;
+        let title = take.title(Local::now());
+        Some(match take.length() {
+            Some(length) => format!("{title} · {length}"),
+            None => title,
+        })
+    }
+
     pub(super) fn selected(&self) -> Option<&TakeEntry> {
         let p = self.take.as_ref()?;
         self.takes.iter().find(|t| &t.path == p)
