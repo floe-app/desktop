@@ -21,7 +21,7 @@ use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::Scene;
 use gpui::assets::IconName;
-use gpui::component::{Sizable as _, progress::Progress, slider::SliderState};
+use gpui::component::{Sizable as _, progress::Progress};
 use gpui::{
     component::{
         Disableable, WindowExt,
@@ -126,8 +126,10 @@ pub struct Studio {
     look: look::Look,
     /// Where in the selected take the still is taken.
     playhead: Option<playhead::Playhead>,
-    /// The scrubber for `playhead`, with its subscription; none for a one-frame take.
-    scrub: Option<(Entity<SliderState>, Subscription)>,
+    /// The timeline's laid-out bounds, to map a drag on it to a time.
+    track: Option<Bounds<Pixels>>,
+    /// The mouse is held on the timeline.
+    scrubbing: bool,
     /// The one decoder behind the still.
     reader: still::Latest<review::Ask>,
     /// The still is wanted on screen: set once a take's frame is first asked for.
@@ -148,7 +150,7 @@ pub struct Studio {
     play: Option<player::Play>,
     /// Playback runs started, so a tick of a replaced run stops itself.
     plays: u64,
-    /// Playback paused for a drag on the scrubber, to carry on when it ends.
+    /// Playback paused for a drag on the timeline, to carry on when it ends.
     resume_after_scrub: bool,
     /// The take list is shown beside the frame (wide layout). Ctrl/Cmd+B folds it.
     takes_open: bool,
@@ -255,7 +257,8 @@ impl Studio {
             opened: None,
             look: look::Look::new(&Scene::default(), cx),
             playhead: None,
-            scrub: None,
+            track: None,
+            scrubbing: false,
             reader: still::Latest::default(),
             still_on: false,
             still_size: (960, 540),
@@ -635,7 +638,6 @@ impl Render for Studio {
         let l = layout::Layout::new(vw, vh);
         self.arm_toast(cx);
         self.load_thumbs(w.scale_factor(), cx);
-        self.sync_scrub(w, cx);
         let desk = if self.recording().is_some() {
             self.desk
                 .clone()
@@ -696,6 +698,8 @@ impl Render for Studio {
                     "r" if s.supported => s.toggle(w, cx),
                     "e" => s.render_take(cx),
                     "space" => s.toggle_play(cx),
+                    "home" => s.seek_to(0., cx),
+                    "end" => s.seek_to_end(cx),
                     "escape" if s.exporting() => s.cancel_export(cx),
                     _ => return,
                 }

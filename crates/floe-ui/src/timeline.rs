@@ -1,67 +1,50 @@
-//! The playhead under the frame: the time it points at, a scrubber, and the arrow keys.
-//! The timeline grows from here; the position itself lives in `Playhead`.
+//! The playhead and the timeline: the transport row under the frame, and across the
+//! bottom of the window a ruler, the clip and the zooms on one time scale, with the
+//! playhead running through all of them. The position itself lives in `Playhead`.
 use super::playhead::{Playhead, timecode};
 use super::*;
-use gpui::component::{
-    slider::{Slider, SliderEvent},
-    tooltip::Tooltip,
-};
+use gpui::component::tooltip::Tooltip;
+
+/// Spacing between labelled ticks on the ruler, in seconds; the first that leaves
+/// enough room for a label is used.
+const TICK_STEPS: [f64; 11] = [0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600.];
+/// Narrowest gap between two labelled ticks, in pixels.
+const TICK_GAP: f32 = 72.;
+/// Unlabelled ticks between two labelled ones, plus one.
+const TICK_DIVISIONS: usize = 5;
+
+/// The ruler's labelled step for a take `duration` seconds long drawn `width` pixels
+/// wide.
+fn tick_step(duration: f64, width: f32) -> f64 {
+    let per_second = f64::from(width) / duration.max(0.001);
+    TICK_STEPS
+        .into_iter()
+        .find(|step| step * per_second >= f64::from(TICK_GAP))
+        .unwrap_or(TICK_STEPS[TICK_STEPS.len() - 1])
+}
+
+/// "0.5s" below a second's step, "12s" within the first minute, then "1:30".
+fn tick_label(time: f64, step: f64) -> String {
+    if step < 1. {
+        return format!("{time:.1}s");
+    }
+    let seconds = time.round() as u64;
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
 
 impl Studio {
-    /// Put the playhead on a take just opened and build its scrubber. A one-frame take
-    /// has a playhead but nothing to scrub.
+    /// Put the playhead on a take just opened.
     pub(super) fn place_playhead(
         &mut self,
         info: Option<floe_capture::TakeInfo>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
+        _w: &mut Window,
+        _cx: &mut Context<Self>,
     ) {
         self.playhead = info.map(Playhead::open);
-        self.scrub = self.playhead.filter(|p| p.last() > 0).map(|p| {
-            let state = cx.new(|_| {
-                SliderState::new()
-                    .min(0.)
-                    .max(p.last() as f32)
-                    .step(1.)
-                    .default_value(p.frame() as f32)
-            });
-            let watch = cx.subscribe_in(&state, w, |s: &mut Self, _, e: &SliderEvent, _, cx| {
-                s.scrubbed(e, cx)
-            });
-            (state, watch)
-        });
-    }
-
-    /// Dragging reads frames as fast as the decoder allows; the newest position wins.
-    /// Playback pauses for the drag and carries on from where it ends.
-    fn scrubbed(&mut self, e: &SliderEvent, cx: &mut Context<Self>) {
-        let (SliderEvent::Change(value) | SliderEvent::Release(value)) = e;
-        if matches!(e, SliderEvent::Change(_)) && self.playing() {
-            self.pause();
-            self.resume_after_scrub = true;
-        }
-        let Some(playhead) = self.playhead.as_mut() else {
-            return;
-        };
-        let moved = playhead.go(value.start().max(0.).round() as u64);
-        if matches!(e, SliderEvent::Release(_)) && std::mem::take(&mut self.resume_after_scrub) {
-            self.play_from_playhead(cx);
-        } else if moved || self.review.is_none() {
-            self.show_still(cx);
-        }
-        cx.notify();
-    }
-
-    /// Keep the scrubber on the playhead when something other than a drag moves it:
-    /// playback, the arrow keys, or playing again from the start.
-    pub(super) fn sync_scrub(&self, w: &mut Window, cx: &mut Context<Self>) {
-        let (Some(playhead), Some((state, _))) = (self.playhead, &self.scrub) else {
-            return;
-        };
-        let frame = playhead.frame() as f32;
-        if (state.read(cx).value().start() - frame).abs() > 0.5 {
-            state.update(cx, |state, cx| state.set_value(frame, w, cx));
-        }
     }
 
     /// Left and Right: one frame, or one second with Shift.
@@ -69,7 +52,7 @@ impl Studio {
         &mut self,
         forward: bool,
         by_second: bool,
-        w: &mut Window,
+        _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.recording().is_some() {
@@ -84,19 +67,94 @@ impl Studio {
             1
         };
         let moved = playhead.step(if forward { frames } else { -frames });
-        self.sync_scrub(w, cx);
         if moved || self.review.is_none() {
             self.show_still(cx);
         }
         cx.notify();
     }
 
-    /// The transport row under the frame: the time on the left, Play in the middle and
-    /// the take's facts on the right. The sides share the width, so Play stays centred.
+    /// Move the playhead to `time` seconds, as Home or a click on a zoom does.
+    pub(super) fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
+        if self.recording().is_some() {
+            return;
+        }
+        if let Some(playhead) = self.playhead.as_mut() {
+            playhead.seek(time);
+            self.show_still(cx);
+            cx.notify();
+        }
+    }
+
+    /// End: the last frame.
+    pub(super) fn seek_to_end(&mut self, cx: &mut Context<Self>) {
+        if let Some(duration) = self.playhead.map(Playhead::duration) {
+            self.seek_to(duration, cx);
+        }
+    }
+
+    /// Move the playhead to the window position `x` over the timeline. While the
+    /// mouse is held this runs on every move; the still reader keeps only the newest
+    /// position.
+    fn scrub_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let (Some(track), Some(playhead)) = (self.track, self.playhead.as_mut()) else {
+            return;
+        };
+        let width: f32 = track.size.width.into();
+        if width <= 0. {
+            return;
+        }
+        let offset: f32 = (x - track.origin.x).into();
+        let fraction = (offset / width).clamp(0., 1.);
+        let moved = playhead.go((fraction * playhead.last() as f32).round() as u64);
+        if moved || self.review.is_none() {
+            self.show_still(cx);
+        }
+        cx.notify();
+    }
+
+    /// A press on the timeline: playback pauses for the drag and carries on from
+    /// where it ends.
+    fn start_scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if self.recording().is_some() || self.playhead.is_none() {
+            return;
+        }
+        if self.playing() {
+            self.pause();
+            self.resume_after_scrub = true;
+        }
+        self.scrubbing = true;
+        self.scrub_to(x, cx);
+    }
+
+    fn end_scrub(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.scrubbing) {
+            return;
+        }
+        if std::mem::take(&mut self.resume_after_scrub) {
+            self.play_from_playhead(cx);
+        }
+        cx.notify();
+    }
+
+    /// The transport row under the frame: the time on the left, Go to start, Play and
+    /// Go to end in the middle, the take's facts on the right. The sides share the
+    /// width, so the controls stay centred.
     pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
         let take = self.selected()?;
         let playing = self.playing();
+        let still = self.busy() || playhead.last() == 0;
+        let to_start = shortcut(
+            "start-tip",
+            "Go to the start",
+            Some("home"),
+            Button::new("to-start")
+                .ghost()
+                .icon(IconName::SkipBack)
+                .accessibility_label("Go to the start")
+                .disabled(still)
+                .on_click(cx.listener(|s, _, _, cx| s.seek_to(0., cx))),
+        );
         let play = shortcut(
             "play-tip",
             if playing {
@@ -113,8 +171,19 @@ impl Studio {
                     IconName::Play
                 })
                 .accessibility_label(if playing { "Pause" } else { "Play" })
-                .disabled(self.busy() || self.scrub.is_none())
+                .disabled(still)
                 .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx))),
+        );
+        let to_end = shortcut(
+            "end-tip",
+            "Go to the end",
+            Some("end"),
+            Button::new("to-end")
+                .ghost()
+                .icon(IconName::SkipForward)
+                .accessibility_label("Go to the end")
+                .disabled(still)
+                .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx))),
         );
         let time = format!(
             "{} / {}",
@@ -140,7 +209,14 @@ impl Studio {
                         .min_w_0()
                         .child(mono(time, font::SMALL, Tone::TextMuted).flex_none()),
                 )
-                .child(play)
+                .child(
+                    row()
+                        .flex_none()
+                        .gap(px(space::XS))
+                        .child(to_start)
+                        .child(play)
+                        .child(to_end),
+                )
                 .child(
                     row().flex_1().min_w_0().justify_end().child(
                         small(facts.join(" \u{00b7} "), Tone::TextMuted)
@@ -151,67 +227,26 @@ impl Studio {
         )
     }
 
-    /// The timeline across the bottom of the window: the scrubber over its lanes, on
-    /// one time scale. Its height is fixed so the frame area is known before layout.
+    /// The timeline across the bottom of the window: the ruler, the clip and the
+    /// zooms on one time scale, and the playhead through all three. Press anywhere on
+    /// it (outside a zoom) and drag to move the playhead. Its height is fixed so the
+    /// frame area is known before layout.
+    ///
     /// `inset` is the wide layout, where the timeline is its own band with a margin
     /// and a rule above; in the stacked column it lines up with the frame instead.
     pub(super) fn timeline_panel(&self, inset: bool, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
-        let (state, _) = self.scrub.as_ref()?;
-        Some(
-            col()
-                .w_full()
-                .h(px(size::TIMELINE))
-                .flex_none()
-                .py(px(space::M))
-                .gap(px(space::S))
-                .when(inset, |el| {
-                    el.px(px(space::L)).border_t_1().border_color(Tone::Border)
-                })
-                .child(
-                    row().w_full().h(px(size::SCRUB)).flex_none().child(
-                        div().w_full().child(
-                            Slider::new(state)
-                                .disabled(self.recording().is_some())
-                                .accessibility_label("Playhead"),
-                        ),
-                    ),
-                )
-                .child(self.zoom_lane(playhead.time(), playhead.duration(), cx)),
-        )
-    }
-
-    /// Read the open take's zoom segments again, after it opens or its look changes.
-    pub(super) fn refresh_zooms(&mut self) {
-        self.zooms = self
-            .take
-            .as_deref()
-            .and_then(|dir| floe_capture::zoom_segments(dir, &self.scene()).ok())
-            .unwrap_or_default();
-    }
-
-    /// Move the playhead to `time` seconds, as a click on the timeline does.
-    fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
-        if let Some(playhead) = self.playhead.as_mut() {
-            playhead.seek(time);
-            self.show_still(cx);
-            cx.notify();
-        }
-    }
-
-    /// The zoom lane under the scrubber, on the same time scale: a block for each
-    /// segment the camera zooms in for, and a line at the playhead. A click on a
-    /// block moves the playhead to where the camera starts moving in.
-    fn zoom_lane(&self, now: f64, duration: f64, cx: &Context<Self>) -> Div {
-        let duration = duration.max(f64::EPSILON);
-        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
-        // Reports the lane's laid-out width, which decides which blocks fit a label.
+        let duration = playhead.duration().max(f64::EPSILON);
+        let at = move |t: f64| relative((t / duration).clamp(0., 1.) as f32);
+        // Reports the track's laid-out bounds: the drag maps window positions through
+        // them, and the zoom blocks decide from the width which fit a label.
         let this = cx.entity().downgrade();
         let probe = gpui::canvas(
             move |bounds, _, cx| {
-                let width: f32 = bounds.size.width.into();
                 this.update(cx, |s, cx| {
-                    if (s.lane_px - width).abs() > 0.5 {
+                    let width: f32 = bounds.size.width.into();
+                    if s.track != Some(bounds) {
+                        s.track = Some(bounds);
                         s.lane_px = width;
                         cx.notify();
                     }
@@ -224,9 +259,137 @@ impl Studio {
         .top_0()
         .left_0()
         .size_full();
+        let playhead_line = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(at(playhead.time()))
+            .ml(px(-1.))
+            .w(px(2.))
+            .bg(Tone::Accent)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(-4.))
+                    .w(px(10.))
+                    .h(px(10.))
+                    .rounded(px(radius::THUMB))
+                    .bg(Tone::Accent),
+            );
+        let track = col()
+            .id("timeline")
+            .role(Role::Slider)
+            .aria_label(format!("Playhead, {}", timecode(playhead.time())))
+            .relative()
+            .w_full()
+            .gap(px(space::XS))
+            .child(probe)
+            .child(self.ruler(duration))
+            .child(self.clip_lane(duration))
+            .child(self.zoom_lane(duration, cx))
+            .child(playhead_line)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| s.start_scrub(e.position.x, cx)),
+            )
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                if s.scrubbing {
+                    s.scrub_to(e.position.x, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| s.end_scrub(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| s.end_scrub(cx)),
+            );
+        Some(
+            col()
+                .w_full()
+                .h(px(size::TIMELINE))
+                .flex_none()
+                .py(px(space::M))
+                .when(inset, |el| {
+                    el.px(px(space::L)).border_t_1().border_color(Tone::Border)
+                })
+                .child(track),
+        )
+    }
+
+    /// Time labels every step that leaves room for one, with unlabelled ticks between.
+    fn ruler(&self, duration: f64) -> Div {
+        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
+        let step = tick_step(duration, self.lane_px.max(1.));
+        let minor = step / TICK_DIVISIONS as f64;
+        let count = (duration / minor).floor() as usize;
+        let mut ruler = div().relative().w_full().h(px(size::RULER)).flex_none();
+        for k in 0..=count {
+            let t = k as f64 * minor;
+            let major = k % TICK_DIVISIONS == 0;
+            ruler = ruler.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(at(t))
+                    .w(px(1.))
+                    .h(px(if major { 6. } else { 3. }))
+                    .bg(if major {
+                        Tone::BorderStrong
+                    } else {
+                        Tone::Border
+                    }),
+            );
+            if major {
+                ruler = ruler.child(
+                    mono(tick_label(t, step), font::SMALL, Tone::TextMuted)
+                        .absolute()
+                        .top_0()
+                        .left(at(t))
+                        .ml(px(space::XS)),
+                );
+            }
+        }
+        ruler
+    }
+
+    /// The take as one clip across the whole timeline. Trimming will shorten it here.
+    fn clip_lane(&self, duration: f64) -> Div {
+        row()
+            .w_full()
+            .h(px(size::CLIP))
+            .flex_none()
+            .justify_center()
+            .gap(px(space::S))
+            .rounded(px(radius::CONTROL))
+            .bg(Tone::Raised)
+            .border_1()
+            .border_color(Tone::BorderStrong)
+            .child(small("Clip", Tone::Text))
+            .child(mono(
+                library::clock(duration.round() as u64),
+                font::SMALL,
+                Tone::TextMuted,
+            ))
+    }
+
+    /// Read the open take's zoom segments again, after it opens or its look changes.
+    pub(super) fn refresh_zooms(&mut self) {
+        self.zooms = self
+            .take
+            .as_deref()
+            .and_then(|dir| floe_capture::zoom_segments(dir, &self.scene()).ok())
+            .unwrap_or_default();
+    }
+
+    /// The zoom lane: a block for each segment the camera zooms in for. Pressing a
+    /// block moves the playhead to where the camera starts moving in.
+    fn zoom_lane(&self, duration: f64, cx: &Context<Self>) -> Div {
+        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
         let lane = div()
             .relative()
-            .child(probe)
             .w_full()
             .h(px(size::LANE))
             .flex_none()
@@ -270,16 +433,39 @@ impl Studio {
                 .cursor_pointer()
                 .when(fits, |el| el.child(small(label, Tone::Text)))
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(move |s, _, _, cx| s.seek_to(start, cx)))
+                // The block answers the press itself, so the timeline under it does
+                // not start a drag.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.seek_to(start, cx);
+                    }),
+                )
         });
-        lane.children(segments).child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(at(now))
-                .w(px(2.))
-                .bg(Tone::Text.hsla()),
-        )
+        lane.children(segments)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{tick_label, tick_step};
+
+    #[test]
+    fn ruler_labels_leave_room_for_each_other() {
+        // 30 s over 1200 px: 40 px a second, so 2 s steps (80 px) are the first wide enough.
+        assert_eq!(tick_step(30., 1200.), 2.);
+        // A short take on a wide window ticks every half second.
+        assert_eq!(tick_step(3., 1200.), 0.5);
+        // An hour on a narrow window falls back to ten minutes.
+        assert_eq!(tick_step(3600., 300.), 600.);
+    }
+
+    #[test]
+    fn ruler_labels_read_as_seconds_then_minutes() {
+        assert_eq!(tick_label(1.5, 0.5), "1.5s");
+        assert_eq!(tick_label(12., 2.), "12s");
+        assert_eq!(tick_label(90., 30.), "1:30");
+        assert_eq!(tick_label(600., 300.), "10:00");
     }
 }
