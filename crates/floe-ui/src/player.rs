@@ -31,10 +31,10 @@ impl Studio {
     pub(super) fn toggle_play(&mut self, cx: &mut Context<Self>) {
         if self.play.take().is_none() {
             // At the end of the kept span, play from its start again.
-            if let (Some((from, to)), Some(playhead)) = (self.kept(), self.playhead.as_mut()) {
-                if playhead.time() + 1.5 / f64::from(playhead.fps()) >= to {
-                    playhead.seek(from);
-                }
+            if let (Some((from, to)), Some(playhead)) = (self.kept(), self.playhead.as_mut())
+                && playhead.time() + 1.5 / f64::from(playhead.fps()) >= to
+            {
+                playhead.seek(from);
             }
             self.clamp_to_kept();
             self.play_from_playhead(cx);
