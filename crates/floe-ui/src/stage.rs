@@ -34,16 +34,12 @@ impl Studio {
                     ),
             );
         }
-        // Hints only for what the keyboard can do right now.
-        well.when(!self.busy(), |el| {
-            if self.take.is_some() {
-                el.child(key_hint("p", "to show the frame"))
-            } else if self.supported && !self.unreadable {
-                el.child(key_hint("r", "to record"))
-            } else {
-                el
-            }
-        })
+        // While a take's frame is being read the well stays empty; a hint there would
+        // only flash. Without a take, it says how to start.
+        well.when(
+            !self.busy() && self.take.is_none() && self.supported && !self.unreadable,
+            |el| el.child(key_hint("r", "to record")),
+        )
     }
 
     /// Facts about the selected take and what can be done with it. `scroll` is the
@@ -83,26 +79,6 @@ impl Studio {
             .track_focus(&self.show_focus)
             .disabled(busy)
             .on_click(cx.listener(|s, _, _, cx| s.reveal(cx)));
-        let preview = shortcut(
-            "preview-tip",
-            if self.review.is_some() {
-                "Hide the frame"
-            } else {
-                "Show the frame at the playhead"
-            },
-            Some("p"),
-            Button::new("preview")
-                .ghost()
-                .label(if self.review.is_some() {
-                    "Hide frame"
-                } else {
-                    "Show frame"
-                })
-                .w(px(size::ACTION))
-                .track_focus(&self.preview_focus)
-                .disabled(self.recording().is_some())
-                .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx))),
-        );
         Some(
             row()
                 .w_full()
@@ -111,11 +87,7 @@ impl Studio {
                 .flex_wrap()
                 .gap(px(space::S))
                 .child(facts)
-                .child(keep_in_view(&self.show_focus, show.into_any_element()))
-                .child(keep_in_view(
-                    &self.preview_focus,
-                    preview.into_any_element(),
-                )),
+                .child(keep_in_view(&self.show_focus, show.into_any_element())),
         )
     }
 

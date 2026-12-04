@@ -2,7 +2,7 @@
 //! view. It is read when a take opens, when the playhead moves and when the look
 //! changes, by one decoder that keeps only the newest ask waiting. Reading never blocks
 //! recording, export or selection: a frame that lands for a take no longer selected,
-//! or after the still was hidden, is dropped.
+//! or once recording starts, is dropped.
 use super::*;
 
 pub(super) struct ReviewImage {
@@ -68,21 +68,10 @@ impl Studio {
         let fit = (snap(w), snap(h));
         if fit != self.still_size {
             self.still_size = fit;
-            if self.still_on && self.review.is_some() {
+            if self.still_on {
                 self.show_still(cx);
             }
         }
-    }
-    /// P: hide the still, or show it at the playhead.
-    pub(super) fn request_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.review.is_some() {
-            self.still_on = false;
-            self.reader.forget();
-            self.clear_review(w, cx);
-            cx.notify();
-            return;
-        }
-        self.show_still(cx);
     }
     /// Read the still at the playhead with the current look; it replaces the one on
     /// screen when it lands.

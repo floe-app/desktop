@@ -133,7 +133,6 @@ pub struct Studio {
     /// The take list beside the frame, or the whole column when stacked.
     scroll: ScrollHandle,
     show_focus: FocusHandle,
-    preview_focus: FocusHandle,
     export_focus: FocusHandle,
 }
 /// In capture mode this subtree is cached. It neither reads the clock nor allocates images.
@@ -235,7 +234,6 @@ impl Studio {
             desk,
             scroll: ScrollHandle::new(),
             show_focus: cx.focus_handle(),
-            preview_focus: cx.focus_handle(),
             export_focus: cx.focus_handle(),
         };
         studio.watch_look(w, cx);
@@ -595,7 +593,6 @@ impl Render for Studio {
                 }
                 match k.key.as_str() {
                     "r" if s.supported => s.toggle(w, cx),
-                    "p" => s.request_review(w, cx),
                     "e" => s.render_take(cx),
                     "escape" if s.exporting() => s.cancel_export(cx),
                     _ => return,
