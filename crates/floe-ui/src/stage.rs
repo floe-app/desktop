@@ -64,8 +64,8 @@ impl Studio {
         let take = self.selected()?;
         let busy = self.busy();
         let mut facts = Vec::new();
+        // The length is in the top bar beside the take's name.
         if let Some(info) = take.info {
-            facts.push(library::clock(info.duration.max(0.).round() as u64));
             facts.push(format!("{} fps", info.fps));
         }
         if let Some((w, h)) = take.size {
