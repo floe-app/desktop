@@ -18,7 +18,8 @@ impl Layout {
         let body = height - size::TOP_BAR;
         // 16:9 across the column, but short enough to leave the actions in view.
         let fit = (width - 2. * space::L) * 9. / 16.;
-        let room = body - size::ACTION_BAR - space::M - 2. * space::L;
+        // The transport row and the timeline stay in view under the frame.
+        let room = body - size::ACTION_BAR - size::TIMELINE - 2. * space::M - 2. * space::L;
         Self {
             wide: width >= size::WIDE,
             beside: width >= size::FULL,
@@ -45,14 +46,17 @@ mod tests {
     }
 
     #[test]
-    fn stacked_frame_keeps_16_9_and_leaves_the_actions_in_view() {
+    fn stacked_frame_keeps_16_9_and_leaves_transport_and_timeline_in_view() {
         // The smallest window Floe opens is 550 × 430.
         for (w, h) in [(550., 430.), (600., 900.), (819., 710.)] {
             let l = Layout::new(w, h);
             assert!(l.canvas_h >= size::CANVAS_MIN);
             assert!(l.canvas_h <= (w - 2. * space::L) * 9. / 16.);
             let below = h - size::TOP_BAR - l.canvas_h;
-            assert!(below >= size::ACTION_BAR + space::M, "{w}×{h}");
+            assert!(
+                below >= size::ACTION_BAR + size::TIMELINE + 2. * space::M,
+                "{w}×{h}"
+            );
         }
         assert!(Layout::new(550., 430.).canvas_h < Layout::new(550., 900.).canvas_h);
     }
