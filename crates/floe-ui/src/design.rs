@@ -146,7 +146,9 @@ pub mod size {
     pub const ACTION_BAR: f32 = 32.;
     /// Height of the bar under the frame and inspector in the wide layout: the
     /// playhead row and the take's facts and actions. The timeline grows here.
-    pub const BOTTOM: f32 = 96.;
+    pub const BOTTOM: f32 = 120.;
+    /// Height of a timeline lane under the scrubber.
+    pub const LANE: f32 = 20.;
     /// The frame never gets shorter than this.
     pub const CANVAS_MIN: f32 = 160.;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.

@@ -119,6 +119,8 @@ pub struct Studio {
     /// Window scale the still was sized for, so it is drawn one image pixel per
     /// screen pixel.
     still_scale: f32,
+    /// The open take's zoom segments, as export plans them from its clicks.
+    zooms: Vec<floe_core::ZoomSegment>,
     /// The take playing, if it is.
     play: Option<player::Play>,
     /// Playback runs started, so a tick of a replaced run stops itself.
@@ -233,6 +235,7 @@ impl Studio {
             still_on: false,
             still_size: (960, 540),
             still_scale: 1.,
+            zooms: Vec::new(),
             play: None,
             plays: 0,
             resume_after_scrub: false,
