@@ -18,7 +18,7 @@
 
 <br>
 
-<img src="docs/assets/studio.png" alt="The Floe studio: the takes list, a frame from the selected take and the record and export controls" width="860">
+<img src="docs/assets/studio.png" alt="The Floe studio: the takes list, a framed frame from the selected take with its scrubber, and the inspector for background, frame, cursor and zoom" width="860">
 
 </div>
 
