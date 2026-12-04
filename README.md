@@ -32,7 +32,6 @@ Floe records your screen for product demos, tutorials and bug reports. It zooms 
 - **Smooth cursor.** The pointer is recorded apart from the video and redrawn without jitter, at the size you choose.
 - **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export.
 - **Non-destructive.** The original capture is kept. Every export is a new MP4, so you can change the look and export again.
-- **Fast export.** H.264 MP4 on every CPU core, with progress and Cancel.
 - **Local.** Recordings stay in a folder on your computer. Nothing is uploaded.
 - **Microphone.** Record your voice with the screen.
 
