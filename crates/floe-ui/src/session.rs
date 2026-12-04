@@ -170,6 +170,7 @@ impl Studio {
         let Some(path) = self.take.clone() else {
             return;
         };
+        self.pause();
         let scene = self.scene();
         let settings = self.settings.clone();
         self.activity = Activity::Exporting;

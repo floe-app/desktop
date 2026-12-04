@@ -154,6 +154,8 @@ pub mod size {
     /// Fixed width of the take actions, so Show MP4, Show source, Export MP4 and
     /// Cancel do not move the controls beside them.
     pub const ACTION: f32 = 112.;
+    /// Fixed width of Play, so Pause does not move the time beside it.
+    pub const PLAY: f32 = 72.;
     /// The recording mark.
     pub const DOT: f32 = 8.;
     pub const DIALOG: f32 = 480.;
