@@ -231,7 +231,7 @@ impl Render for SettingsPanel {
                 el.child(setting_row(
                     "Encoder",
                     Some(
-                        "For recording and export. Auto uses the GPU when it works; CPU uses x264.",
+                        "For recording. Auto uses the GPU when it works; CPU uses x264. Exports always use x264.",
                     ),
                     Select::new(&self.encoder)
                         .id("encoder")

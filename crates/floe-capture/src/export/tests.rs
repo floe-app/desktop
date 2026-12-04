@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Settings, capabilities::Encoder, scratch::Scratch};
+use crate::{Settings, scratch::Scratch};
 use std::ops::ControlFlow;
 
 #[test]
@@ -696,49 +696,17 @@ fn ffv1_take(name: &str) -> TestTake {
 fn a_cancelled_export_stops_and_leaves_nothing_behind() {
     let take = ffv1_take("cancel");
     let mut calls = 0;
-    let e = render::export_using(
-        &take.0,
-        None,
-        &Settings::default(),
-        Encoder::Cpu,
-        &mut |p| {
-            calls += 1;
-            if p.frames == 3 {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        },
-    )
+    let e = render::export_with(&take.0, None, &Settings::default(), |p| {
+        calls += 1;
+        if p.frames == 3 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
     .unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
     assert_eq!(calls, 3);
     let renders = fs::read_dir(take.0.join("renders")).map_or(0, |d| d.count());
     assert_eq!(renders, 0, "a cancelled export left a job directory");
-}
-
-#[test]
-fn a_gpu_encoder_that_fails_falls_back_to_libx264() {
-    // No GPU here, so every hardware encoder fails at its first frame, as a broken
-    // driver would on a user's machine.
-    let take = ffv1_take("fallback");
-    let mut last = None;
-    let output = render::export_using(
-        &take.0,
-        None,
-        &Settings::default(),
-        Encoder::Nvenc,
-        &mut |p| {
-            last = Some(p);
-            ControlFlow::Continue(())
-        },
-    )
-    .unwrap();
-    assert!(output.ends_with("Floe.mp4"), "{}", output.display());
-    let (_, render) = take.logs(output.parent().unwrap(), "export_status=success");
-    assert!(render.contains("codec=libx264"), "{render}");
-    assert_eq!(last.map(|p| p.frames), Some(30));
-    // The failed attempt keeps its logs for inspection.
-    let jobs = fs::read_dir(take.0.join("renders")).unwrap().count();
-    assert_eq!(jobs, 2);
 }
