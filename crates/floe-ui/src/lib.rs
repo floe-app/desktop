@@ -188,18 +188,20 @@ impl Render for Desk {
             .unwrap_or_else(|_| div().id("closed"))
     }
 }
-/// Interface font: the platform face, or Inter on Linux when it is installed.
+/// Interface font: the platform face, or Inter on Linux when it is installed. On
+/// Windows 11 that is Segoe UI Variable, whose Text optical size is drawn for small
+/// interface type; Windows 10 has only Segoe UI.
 fn ui_font(cx: &App) -> &'static str {
+    let installed = |name: &str| cx.text_system().all_font_names().iter().any(|f| f == name);
     if cfg!(windows) {
-        "Segoe UI"
+        if installed("Segoe UI Variable Text") {
+            "Segoe UI Variable Text"
+        } else {
+            "Segoe UI"
+        }
     } else if cfg!(target_os = "macos") {
         ".SystemUIFont"
-    } else if cx
-        .text_system()
-        .all_font_names()
-        .iter()
-        .any(|f| f == "Inter")
-    {
+    } else if installed("Inter") {
         "Inter"
     } else {
         ".SystemUIFont"
@@ -207,6 +209,11 @@ fn ui_font(cx: &App) -> &'static str {
 }
 /// Install the Floe theme. Call after `gpui::init` and before opening the studio.
 pub fn init(cx: &mut App) {
+    // GPUI draws text in greyscale on Windows unless asked otherwise, which looks
+    // softer than every other Windows app; ClearType-style subpixel text matches them.
+    if cfg!(windows) {
+        cx.set_text_rendering_mode(TextRenderingMode::Subpixel);
+    }
     install_theme(ui_font(cx), cx);
 }
 fn name(p: &Path) -> String {
