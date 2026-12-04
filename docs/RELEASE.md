@@ -41,9 +41,11 @@ This produces the `.tar.gz`. Add `--appimagetool`, `--runtime` and `--nfpm` to a
 Merge the tested changes into `main`, then push an annotated tag. The tag message becomes the change list at the top of the release notes, followed by a download table and the checksums:
 
 ```bash
-git tag -a v<version> -F changes.md   # or -m "..." for a one-line note
+git tag -a v<version> --cleanup=verbatim -F changes.md   # or -m "..." for a one-line note
 git push origin v<version>
 ```
+
+`--cleanup=verbatim` keeps Markdown headings: without it git drops every line that starts with `#` as a comment.
 
 The Release workflow rejects a tag that doesn't match the Cargo version or isn't reachable from `main`. It then runs the Package workflow and publishes only if every package passed. Only the publish job has write permission.
 
