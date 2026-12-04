@@ -579,7 +579,7 @@ impl Studio {
         )
     }
     /// The toast centred over the bottom of its container, `lift` above the bottom.
-    pub(super) fn toast_layer(&self, lift: f32, cx: &Context<Self>) -> Option<Div> {
+    fn toast_layer(&self, lift: f32, cx: &Context<Self>) -> Option<Div> {
         self.toast(cx).map(|toast| {
             div()
                 .absolute()
