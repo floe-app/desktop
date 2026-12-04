@@ -40,8 +40,10 @@ impl Studio {
         }
     }
     /// Size the still for the frame area in physical pixels, read again when the
-    /// window or the layout around the frame changes. Sizes snap to 32 px, so a
-    /// resize asks for a handful of frames, and the reader keeps only the newest.
+    /// window or the layout around the frame changes. Sizes snap down to 16 px, so a
+    /// resize asks for a handful of frames and the still never exceeds the area: it is
+    /// drawn one image pixel per screen pixel, since any scaling on screen softens
+    /// text. The reader keeps only the newest ask.
     pub(super) fn fit_still(
         &mut self,
         l: layout::Layout,
@@ -64,10 +66,11 @@ impl Studio {
         } else {
             (width - 2. * space::L, l.canvas_h)
         };
-        let snap = |v: f32| ((v * scale).max(64.) as u32).div_ceil(32) * 32;
+        let snap = |v: f32| ((v * scale).max(64.) as u32) / 16 * 16;
         let fit = (snap(w), snap(h));
-        if fit != self.still_size {
+        if fit != self.still_size || scale != self.still_scale {
             self.still_size = fit;
+            self.still_scale = scale;
             if self.still_on {
                 self.show_still(cx);
             }

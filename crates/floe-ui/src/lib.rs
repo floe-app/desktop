@@ -112,6 +112,9 @@ pub struct Studio {
     /// Physical pixels the frame area offers the still, so it is decoded at the size
     /// it is shown.
     still_size: (u32, u32),
+    /// Window scale the still was sized for, so it is drawn one image pixel per
+    /// screen pixel.
+    still_scale: f32,
     /// The take list is shown beside the frame (wide layout). Ctrl/Cmd+B folds it.
     takes_open: bool,
     /// Progress of the running export, shared with the exporting thread.
@@ -219,6 +222,7 @@ impl Studio {
             reader: still::Latest::default(),
             still_on: false,
             still_size: (960, 540),
+            still_scale: 1.,
             takes_open: true,
             export_watch: None,
             saving: false,

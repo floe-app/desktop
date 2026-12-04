@@ -21,16 +21,28 @@ impl Studio {
                 }
             });
         if let Some(frame) = &self.review {
+            // Drawn at its own size, one image pixel per screen pixel: the still is
+            // composed for the frame area, and scaling it again on screen, even by a
+            // percent, blurs text. Only a still larger than the area is scaled down.
+            let pixels = frame.image.size(0);
+            let scale = self.still_scale.max(0.5);
             return well.child(
                 div()
                     .id("frame")
                     .role(Role::Image)
                     .aria_label(format!("Frame at {}", playhead::timecode(frame.time)))
                     .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .child(
                         img(frame.image.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Contain),
+                            .flex_none()
+                            .w(px(pixels.width.0 as f32 / scale))
+                            .h(px(pixels.height.0 as f32 / scale))
+                            .max_w_full()
+                            .max_h_full()
+                            .object_fit(ObjectFit::ScaleDown),
                     ),
             );
         }
