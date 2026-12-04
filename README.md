@@ -4,11 +4,10 @@
 
 # Floe
 
-**Screen recordings that zoom in on what you click and keep the cursor smooth.**
+**A free, open-source screen recorder that zooms in on what you click and keeps the cursor smooth.**
 
 [![CI](https://github.com/floe-app/desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/floe-app/desktop/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/floe-app/desktop?label=release&color=4c8bf5)](https://github.com/floe-app/desktop/releases/latest)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-555)](#download)
 [![License: MIT](https://img.shields.io/github/license/floe-app/desktop?color=2ea44f)](LICENSE)
 
 [**Download**](https://github.com/floe-app/desktop/releases/latest) ·
@@ -18,23 +17,24 @@
 
 <br>
 
-<img src="docs/assets/studio.png" alt="The Floe studio: the takes list, a framed frame from the selected take with its scrubber, and the inspector for background, frame, cursor and zoom" width="860">
+<img src="docs/assets/studio.png" alt="The Floe studio with a take open: the take list, the frame with playback controls, the inspector with background, frame, cursor and zoom settings, and the timeline with the take's zooms" width="860">
 
 </div>
 
-Floe is a desktop app for product demos, tutorials and bug reports. You record your screen as usual. When you export, Floe zooms in where you click, follows the pointer and smooths its motion, so the recording is ready to share without a video editor.
+Floe records your screen for product demos, tutorials and bug reports. It zooms in where you click, follows the pointer and smooths its motion, so a recording is ready to share without a video editor.
 
 > [!NOTE]
-> Floe is in early development. Expect rough edges and changes between releases. [Feedback and bug reports](https://github.com/floe-app/desktop/issues) help a lot.
+> Floe is in early development. Expect rough edges and changes between releases. [Bug reports and feedback](https://github.com/floe-app/desktop/issues) help a lot.
 
 ## Features
 
-- **Auto-zoom.** The camera moves in on each click, follows the pointer while you work and eases back out.
-- **Smooth cursor.** Pointer motion is recorded separately from the video and redrawn without jitter. Smoothing and zoom can be changed at export time.
-- **Non-destructive.** Each recording keeps its original capture. Every export is a new file, so you can export again with other settings.
+- **Auto-zoom.** The camera moves in on each click, follows the pointer and eases back out. The timeline shows every zoom.
+- **Smooth cursor.** The pointer is recorded apart from the video and redrawn without jitter, at the size you choose.
+- **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export.
+- **Non-destructive.** The original capture is kept. Every export is a new MP4, so you can change the look and export again.
 - **Local.** Recordings stay in a folder on your computer. Nothing is uploaded.
-- **Native.** Written in Rust on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), with no browser engine.
-- **Microphone.** Optionally record your voice with the screen.
+- **Free and open source.** MIT licensed. No account and no subscription.
+- **Microphone.** Record your voice with the screen.
 
 ## Download
 
@@ -52,19 +52,19 @@ Builds are not code-signed yet. On Windows, if SmartScreen warns you, choose **M
 
 | | Windows | Linux | macOS |
 | :-- | :-: | :-: | :-: |
-| Screen recording | ✅ | ✅ X11 | 🧪 |
-| Microphone | ✅ | ✅ | 🧪 |
-| Auto-zoom and smooth cursor | ✅ | Not yet | Not yet |
+| Screen recording | Yes | X11 only | Experimental |
+| Microphone | Yes | Yes | Experimental |
+| Auto-zoom and smooth cursor | Yes | Not yet | Not yet |
 
-🧪 experimental. On Linux the pointer is part of the captured video for now, so it cannot be smoothed or followed by the camera.
+On Linux the pointer is part of the captured video for now, so Floe cannot smooth it or follow it with the camera.
 
 ## Roadmap
 
-Next up: system audio on Windows, window selection, a timeline with trimming and manual zoom editing, and code-signed builds. See the full [roadmap](docs/ROADMAP.md).
+Next: trimming and editing zooms on the timeline, system audio on Windows, recording a single window, and square and vertical formats. See the full [roadmap](docs/ROADMAP.md).
 
 ## Contributing
 
-Bug reports, testing on real hardware and pull requests are welcome. Start with the [contributing guide](.github/CONTRIBUTING.md). To report a security issue, follow the [security policy](.github/SECURITY.md).
+Bug reports, testing on real hardware and pull requests are welcome. The [contributing guide](.github/CONTRIBUTING.md) covers building from source and running the tests. Report security issues as described in the [security policy](.github/SECURITY.md).
 
 ## License
 

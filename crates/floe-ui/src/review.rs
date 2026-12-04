@@ -40,33 +40,14 @@ impl Studio {
             cx.drop_image(old.image, Some(w))
         }
     }
-    /// Size the still for the frame area in physical pixels, read again when the
-    /// window or the layout around the frame changes. Sizes snap down to 16 px, so a
-    /// resize asks for a handful of frames and the still never exceeds the area: it is
-    /// drawn one image pixel per screen pixel, since any scaling on screen softens
-    /// text. The reader keeps only the newest ask.
-    pub(super) fn fit_still(
-        &mut self,
-        l: layout::Layout,
-        width: f32,
-        height: f32,
-        scale: f32,
-        cx: &mut Context<Self>,
-    ) {
-        let (w, h) = if l.wide {
-            let sidebar = if self.takes_open || !l.beside {
-                size::SIDEBAR
-            } else {
-                0.
-            };
-            let inspector = if l.beside { size::INSPECTOR } else { 0. };
-            (
-                width - sidebar - inspector - 2. * space::L,
-                height - size::TOP_BAR - size::STATUS - size::BOTTOM - 2. * space::L,
-            )
-        } else {
-            (width - 2. * space::L, l.canvas_h)
-        };
+    /// Size the still for the frame area as laid out, in physical pixels. The frame
+    /// reports its bounds after every layout, so the still is read again whenever the
+    /// window, its scale or the layout around the frame changes; nothing here mirrors
+    /// the layout. Sizes snap down to 16 px, so a resize asks for a handful of frames
+    /// and the still never exceeds the area: it is drawn one image pixel per screen
+    /// pixel, since any scaling on screen softens text. The reader keeps only the
+    /// newest ask.
+    pub(super) fn fit_still(&mut self, w: f32, h: f32, scale: f32, cx: &mut Context<Self>) {
         let snap = |v: f32| ((v * scale).max(64.) as u32) / 16 * 16;
         let fit = (snap(w), snap(h));
         if fit != self.still_size || scale != self.still_scale {
