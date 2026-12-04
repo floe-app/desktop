@@ -77,7 +77,7 @@ pub fn preview(dir: &Path, scene: &Scene, at: f64, max: (u32, u32)) -> io::Resul
 /// Start of the frame shown at `at`: frame `k` covers `[k / fps, (k + 1) / fps)`, and
 /// the last frame is the one that starts before `duration` ends. The tolerance keeps a
 /// time computed as `k / fps` on frame `k` despite rounding.
-fn frame_time(at: f64, duration: f64, fps: f64) -> f64 {
+pub(super) fn frame_time(at: f64, duration: f64, fps: f64) -> f64 {
     const TOLERANCE: f64 = 1e-6;
     let last = ((duration * fps - TOLERANCE).ceil() - 1.).max(0.);
     let frame = (at.max(0.) * fps + TOLERANCE).floor().min(last);
