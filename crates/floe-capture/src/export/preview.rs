@@ -9,14 +9,19 @@ pub struct PreviewFrame {
     pub rgba: Vec<u8>,
 }
 
-/// The frame shown at `at` seconds into the take in `dir`, with `scene` applied. Times
-/// outside the take land on its first or last frame; `PreviewFrame::time` is the start
-/// of the frame that was decoded.
-pub fn preview(dir: &Path, scene: &Scene, at: f64) -> io::Result<PreviewFrame> {
+/// The frame shown at `at` seconds into the take in `dir`, with `scene` applied, at
+/// most `max` pixels: the studio asks for the size it shows the frame at, so the frame
+/// is resampled once, as export does, and never scaled again on screen. Times outside
+/// the take land on its first or last frame; `PreviewFrame::time` is the start of the
+/// frame that was decoded.
+pub fn preview(dir: &Path, scene: &Scene, at: f64, max: (u32, u32)) -> io::Result<PreviewFrame> {
     let take = Take::read(dir)?;
     let input = dir.join("source.mkv");
     let source = probe(&input)?;
-    let (width, height) = render::output_size(source.w, source.h, Some((960, 540)));
+    let (width, height) = render::output_size(source.w, source.h, Some(max));
+    // Decode as export does: larger than the frame when zoom is on, so a zoomed still
+    // shows source detail instead of an upscaled copy of a downscaled frame.
+    let (dw, dh) = render::decode_size(source.w, source.h, width, height, scene);
     // Unlike a thumbnail of the raw source, this shows the exported crop and pointer.
     let fps = take.frame_rate() as f64;
     let time = frame_time(at, source.duration, fps);
@@ -35,7 +40,7 @@ pub fn preview(dir: &Path, scene: &Scene, at: f64) -> io::Result<PreviewFrame> {
             "-frames:v",
             "1",
             "-vf",
-            &format!("scale={width}:{height}"),
+            &format!("scale={dw}:{dh}:flags=area"),
             "-pix_fmt",
             "rgba",
             "-threads",
@@ -45,21 +50,22 @@ pub fn preview(dir: &Path, scene: &Scene, at: f64) -> io::Result<PreviewFrame> {
             "pipe:1",
         ])
         .output()?;
-    let bytes = width as usize * height as usize * 4;
-    if !result.status.success() || result.stdout.len() != bytes {
+    if !result.status.success() || result.stdout.len() != dw as usize * dh as usize * 4 {
         return Err(err(
             "Could not decode a preview frame; the source is unchanged.",
         ));
     }
     let motion = Motion::new(&take.pointer, scene, source.duration, time, fps as f32);
-    let mut rgba = vec![0; bytes];
-    FrameLayout::new(width as usize, height as usize, scene).compose(
-        &result.stdout,
-        motion.camera(time),
-        motion.cursor(time),
-        scene.cursor.size,
-        &mut rgba,
-    );
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    FrameLayout::new(width as usize, height as usize, scene)
+        .with_source(dw as usize, dh as usize)
+        .compose(
+            &result.stdout,
+            motion.camera(time),
+            motion.cursor(time),
+            scene.cursor.size,
+            &mut rgba,
+        );
     Ok(PreviewFrame {
         width,
         height,

@@ -144,12 +144,15 @@ pub mod size {
     pub const ROW: f32 = 32.;
     /// Minimum height of the bar under the frame.
     pub const ACTION_BAR: f32 = 32.;
+    /// Height of the bar under the frame and inspector in the wide layout: the
+    /// playhead row and the take's facts and actions. The timeline grows here.
+    pub const BOTTOM: f32 = 96.;
     /// The frame never gets shorter than this.
     pub const CANVAS_MIN: f32 = 160.;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.
     pub const RECORD: f32 = 96.;
-    /// Fixed width of the take actions, so Show MP4, Show frame, Hide frame and
-    /// Exporting… do not move the controls beside them.
+    /// Fixed width of the take actions, so Show MP4, Show source, Export MP4 and
+    /// Cancel do not move the controls beside them.
     pub const ACTION: f32 = 112.;
     /// The recording mark.
     pub const DOT: f32 = 8.;

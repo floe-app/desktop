@@ -109,6 +109,14 @@ pub struct Studio {
     reader: still::Latest<review::Ask>,
     /// The still is wanted on screen. P clears this until the playhead or look moves.
     still_on: bool,
+    /// Physical pixels the frame area offers the still, so it is decoded at the size
+    /// it is shown.
+    still_size: (u32, u32),
+    /// Window scale the still was sized for, so it is drawn one image pixel per
+    /// screen pixel.
+    still_scale: f32,
+    /// The take list is shown beside the frame (wide layout). Ctrl/Cmd+B folds it.
+    takes_open: bool,
     /// Progress of the running export, shared with the exporting thread.
     export_watch: Option<session::ExportWatch>,
     /// A look is being written into its take.
@@ -128,7 +136,6 @@ pub struct Studio {
     /// The take list beside the frame, or the whole column when stacked.
     scroll: ScrollHandle,
     show_focus: FocusHandle,
-    preview_focus: FocusHandle,
     export_focus: FocusHandle,
 }
 /// In capture mode this subtree is cached. It neither reads the clock nor allocates images.
@@ -214,6 +221,9 @@ impl Studio {
             scrub: None,
             reader: still::Latest::default(),
             still_on: false,
+            still_size: (960, 540),
+            still_scale: 1.,
+            takes_open: true,
             export_watch: None,
             saving: false,
             unsaved: vec![],
@@ -228,7 +238,6 @@ impl Studio {
             desk,
             scroll: ScrollHandle::new(),
             show_focus: cx.focus_handle(),
-            preview_focus: cx.focus_handle(),
             export_focus: cx.focus_handle(),
         };
         studio.watch_look(w, cx);
@@ -293,16 +302,36 @@ impl Studio {
     fn exporting(&self) -> bool {
         matches!(self.activity, Activity::Exporting)
     }
-    /// Recording state on the left; Settings and the one Record/Stop control on the right.
-    fn top_bar(&self, cx: &Context<Self>) -> Div {
+    /// The take list toggle and what is open (or the recording) on the left; Settings,
+    /// Record/Stop and, once a take is selected, Export on the right.
+    fn top_bar(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
         let state = row().flex_1().min_w_0().gap(px(space::S)).map(|el| {
             if self.phase() == Some(Phase::Recording) {
                 el.child(record_mark()).child(self.elapsed.clone())
             } else if !self.supported {
                 el.child(text(NO_CAPTURE, Tone::TextMuted).truncate())
+            } else if let Some(heading) = self.heading() {
+                el.child(text(heading, Tone::Text).min_w_0().truncate())
             } else {
                 el
             }
+        });
+        // The take list folds away so the frame gets the width; only the wide layout
+        // has it beside the frame.
+        let toggle = l.wide.then(|| {
+            shortcut(
+                "takes-tip",
+                if self.takes_open {
+                    "Hide the take list"
+                } else {
+                    "Show the take list"
+                },
+                Some("secondary-b"),
+                Button::new("takes-toggle")
+                    .ghost()
+                    .label("Takes")
+                    .on_click(cx.listener(|s, _, _, cx| s.toggle_takes(cx))),
+            )
         });
         let settings = shortcut(
             "settings-tip",
@@ -324,8 +353,11 @@ impl Studio {
                 self.supported && !self.exporting(),
             ),
         };
+        // Export is the main action once a take is open; Record steps back beside it
+        // unless it is the only thing to do or a recording is under way.
+        let lead = self.phase().is_some() || self.selected().is_none();
         let button = Button::new("record")
-            .primary()
+            .map(|b| if lead { b.primary() } else { b.secondary() })
             .label(label)
             .loading(self.phase() == Some(Phase::Saving))
             .disabled(!enabled)
@@ -354,43 +386,48 @@ impl Studio {
             .gap(px(space::S))
             .border_b_1()
             .border_color(Tone::Border)
+            .children(toggle)
             .child(state)
             .child(settings)
             .child(record)
+            .children(self.export_button(cx))
+    }
+    fn toggle_takes(&mut self, cx: &mut Context<Self>) {
+        self.takes_open = !self.takes_open;
+        cx.notify();
     }
     fn workspace(&self, l: layout::Layout, cx: &Context<Self>) -> Stateful<Div> {
         if l.wide {
-            let sidebar = col()
-                .id("takes-scroll")
-                .track_scroll(&self.scroll)
-                .overflow_y_scroll()
-                .w(px(size::SIDEBAR))
-                .h_full()
-                .flex_none()
-                .p(px(space::S))
-                .gap(px(space::XL))
-                .border_r_1()
-                .border_color(Tone::Border)
-                .child(self.take_list(cx))
-                .when(!l.beside, |el| {
-                    el.child(self.inspector(cx).px(px(space::S)).pb(px(space::S)))
-                });
-            div()
-                .id("desk")
-                .size_full()
-                .flex()
-                .flex_row()
-                .child(sidebar)
+            // Below `size::FULL` the inspector lives in the sidebar, so the sidebar stays
+            // even with the take list folded away.
+            let sidebar = (self.takes_open || !l.beside).then(|| {
+                col()
+                    .id("takes-scroll")
+                    .track_scroll(&self.scroll)
+                    .overflow_y_scroll()
+                    .w(px(size::SIDEBAR))
+                    .h_full()
+                    .flex_none()
+                    .p(px(space::S))
+                    .gap(px(space::XL))
+                    .border_r_1()
+                    .border_color(Tone::Border)
+                    .when(self.takes_open, |el| el.child(self.take_list(cx)))
+                    .when(!l.beside, |el| {
+                        el.child(self.inspector(cx).px(px(space::S)).pb(px(space::S)))
+                    })
+            });
+            let stage = row()
+                .w_full()
+                .flex_1()
+                .min_h_0()
                 .child(
                     col()
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .p(px(space::L))
-                        .gap(px(space::M))
-                        .child(self.canvas(l))
-                        .children(self.scrub_bar())
-                        .children(self.action_bar(None, cx)),
+                        .child(self.canvas(l)),
                 )
                 .when(l.beside, |el| {
                     el.child(
@@ -405,7 +442,37 @@ impl Studio {
                             .border_color(Tone::Border)
                             .child(self.inspector(cx)),
                     )
-                })
+                });
+            // The playhead and the take's actions run under the frame and the
+            // inspector, where the timeline will grow.
+            let scrub = self.scrub_bar();
+            let actions = self.action_bar(None, cx);
+            let bottom = (scrub.is_some() || actions.is_some()).then(|| {
+                col()
+                    .w_full()
+                    .flex_none()
+                    .px(px(space::L))
+                    .py(px(space::M))
+                    .gap(px(space::S))
+                    .border_t_1()
+                    .border_color(Tone::Border)
+                    .children(scrub)
+                    .children(actions)
+            });
+            div()
+                .id("desk")
+                .size_full()
+                .flex()
+                .flex_row()
+                .children(sidebar)
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(stage)
+                        .children(bottom),
+                )
         } else {
             div()
                 .id("desk")
@@ -469,8 +536,10 @@ impl Render for Studio {
         if self.opened != self.take {
             self.open_take(w, cx);
         }
-        let size = w.viewport_size();
-        let l = layout::Layout::new(size.width.into(), size.height.into());
+        let viewport = w.viewport_size();
+        let (vw, vh): (f32, f32) = (viewport.width.into(), viewport.height.into());
+        let l = layout::Layout::new(vw, vh);
+        self.fit_still(l, vw, vh, w.scale_factor(), cx);
         let desk = if self.recording().is_some() {
             self.desk
                 .clone()
@@ -518,19 +587,23 @@ impl Render for Studio {
                     cx.stop_propagation();
                     return;
                 }
+                if k.key == "b" && m.secondary(cx) && !m.alt && !m.shift {
+                    s.toggle_takes(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if m.modified() {
                     return;
                 }
                 match k.key.as_str() {
                     "r" if s.supported => s.toggle(w, cx),
-                    "p" => s.request_review(w, cx),
                     "e" => s.render_take(cx),
                     "escape" if s.exporting() => s.cancel_export(cx),
                     _ => return,
                 }
                 cx.stop_propagation();
             }))
-            .child(self.top_bar(cx))
+            .child(self.top_bar(l, cx))
             .child(div().flex_1().min_h_0().w_full().child(desk))
             .child(self.status_line())
     }
