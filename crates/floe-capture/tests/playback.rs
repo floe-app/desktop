@@ -1,5 +1,5 @@
 //! Playback delivers every frame from the start point to the end of the take, in order.
-use floe_capture::{Next, Playback, Take};
+use floe_capture::{Next, Playback, Take, thumbnail};
 use std::{
     env, fs,
     path::PathBuf,
@@ -99,4 +99,22 @@ fn dropping_playback_stops_it() {
     drop(playback);
     // The decoder thread notices on its next frame; the take can then be removed.
     thread::sleep(Duration::from_millis(200));
+}
+
+#[test]
+fn thumbnails_fit_the_box_and_keep_the_source_shape() {
+    let dir = take();
+    let frame = thumbnail(&dir.0, (64, 36)).unwrap();
+    assert_eq!((frame.width, frame.height), (64, 36));
+    assert_eq!(frame.rgba.len(), 64 * 36 * 4);
+    assert!(
+        (frame.time - 0.5).abs() < 1e-9,
+        "halfway through a one-second take"
+    );
+    let small = thumbnail(&dir.0, (40, 40)).unwrap();
+    assert_eq!(
+        (small.width, small.height),
+        (40, 22),
+        "16:9 inside a square"
+    );
 }

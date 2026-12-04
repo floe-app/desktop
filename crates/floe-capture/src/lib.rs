@@ -18,7 +18,7 @@ mod windows_timing;
 
 pub use export::{
     ExportProgress, Next, Playback, PreviewFrame, export, export_with, preview, source_size,
-    zoom_segments,
+    thumbnail, zoom_segments,
 };
 pub use monitor::{Monitor, monitors};
 pub use recording::{CaptureRate, Recording, State, supported};
