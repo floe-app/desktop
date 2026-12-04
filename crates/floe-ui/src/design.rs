@@ -128,12 +128,12 @@ pub mod size {
     /// Window width from which the take list sits beside the frame.
     pub const WIDE: f32 = 820.;
     pub const TOP_BAR: f32 = 48.;
-    /// Minimum height of the status line; long messages wrap.
-    pub const STATUS: f32 = 28.;
     /// Width of the take list beside the frame.
     pub const SIDEBAR: f32 = 248.;
-    /// Export progress at the end of the status line.
+    /// Export progress in its toast.
     pub const PROGRESS: f32 = 160.;
+    /// Widest a toast grows before its message wraps.
+    pub const TOAST: f32 = 480.;
     /// Window width from which the inspector has its own column beside the frame.
     pub const FULL: f32 = 1100.;
     /// Width of the inspector column.
@@ -142,24 +142,24 @@ pub mod size {
     pub const SWATCH: f32 = 32.;
     /// One take in the list.
     pub const ROW: f32 = 32.;
-    /// Minimum height of the bar under the frame.
+    /// Height of the transport row under the frame: the time, Play and the take's
+    /// facts.
     pub const ACTION_BAR: f32 = 32.;
-    /// Height of the bar under the frame and inspector in the wide layout: the
-    /// playhead row and the take's facts and actions. The timeline grows here.
-    pub const BOTTOM: f32 = 120.;
+    /// Height of the timeline across the bottom of the window: its padding, the
+    /// scrubber row and the lanes. Fixed, so the frame area is known before layout.
+    pub const TIMELINE: f32 = super::space::M + SCRUB + super::space::S + LANE + super::space::M;
+    /// Height of the scrubber row. The slider control is taller than its track, so it
+    /// is centred in this row instead of setting the timeline's height.
+    pub const SCRUB: f32 = 20.;
     /// Height of a timeline lane under the scrubber.
     pub const LANE: f32 = 20.;
-    /// Play and the time left of the scrubber and its lanes, to estimate how wide a
-    /// lane is.
-    pub const TRANSPORT: f32 = 168.;
     /// Narrowest block that fits a label such as "1.75×".
     pub const LANE_LABEL: f32 = 44.;
     /// The frame never gets shorter than this.
     pub const CANVAS_MIN: f32 = 160.;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.
     pub const RECORD: f32 = 96.;
-    /// Fixed width of the take actions, so Show MP4, Show source, Export MP4 and
-    /// Cancel do not move the controls beside them.
+    /// Fixed width of Export, so Cancel does not move the controls beside it.
     pub const ACTION: f32 = 112.;
     /// The recording mark.
     pub const DOT: f32 = 8.;

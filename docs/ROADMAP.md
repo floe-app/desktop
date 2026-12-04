@@ -12,8 +12,13 @@ What we plan to work on next, roughly in order. Plans change; the [issues](https
 
 ## Editing and export
 
-- A timeline with trimming and manual zoom editing.
-- Export progress and cancellation.
+- Trimming on the timeline.
+- Editing zooms on the timeline: moving, resizing, adding and removing them.
+- Square (1:1) and vertical (9:16) formats from the same take, with zooms aimed for each.
+- Motion blur for fast cursor and camera moves.
+- Masks that hide private data, such as keys and email addresses, after recording.
+- GIF export.
+- A webcam overlay.
 
 ## Distribution
 
