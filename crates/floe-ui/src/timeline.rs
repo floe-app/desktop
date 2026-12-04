@@ -30,16 +30,35 @@ impl Studio {
     }
 
     /// Dragging reads frames as fast as the decoder allows; the newest position wins.
+    /// Playback pauses for the drag and carries on from where it ends.
     fn scrubbed(&mut self, e: &SliderEvent, cx: &mut Context<Self>) {
         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = e;
+        if matches!(e, SliderEvent::Change(_)) && self.playing() {
+            self.pause();
+            self.resume_after_scrub = true;
+        }
         let Some(playhead) = self.playhead.as_mut() else {
             return;
         };
         let moved = playhead.go(value.start().max(0.).round() as u64);
-        if moved || self.review.is_none() {
+        if matches!(e, SliderEvent::Release(_)) && std::mem::take(&mut self.resume_after_scrub) {
+            self.play_from_playhead(cx);
+        } else if moved || self.review.is_none() {
             self.show_still(cx);
         }
         cx.notify();
+    }
+
+    /// Keep the scrubber on the playhead when something other than a drag moves it:
+    /// playback, the arrow keys, or playing again from the start.
+    pub(super) fn sync_scrub(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let (Some(playhead), Some((state, _))) = (self.playhead, &self.scrub) else {
+            return;
+        };
+        let frame = playhead.frame() as f32;
+        if (state.read(cx).value().start() - frame).abs() > 0.5 {
+            state.update(cx, |state, cx| state.set_value(frame, w, cx));
+        }
     }
 
     /// Left and Right: one frame, or one second with Shift.
@@ -62,19 +81,33 @@ impl Studio {
             1
         };
         let moved = playhead.step(if forward { frames } else { -frames });
-        let frame = playhead.frame() as f32;
-        if let Some((state, _)) = &self.scrub {
-            state.update(cx, |state, cx| state.set_value(frame, w, cx));
-        }
+        self.sync_scrub(w, cx);
         if moved || self.review.is_none() {
             self.show_still(cx);
         }
         cx.notify();
     }
 
-    /// The time at the playhead and the scrubber, between the frame and its actions.
-    pub(super) fn scrub_bar(&self) -> Option<Div> {
+    /// Play or Pause, the time at the playhead and the scrubber, between the frame and
+    /// its actions.
+    pub(super) fn scrub_bar(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
+        let playing = self.playing();
+        let play = shortcut(
+            "play-tip",
+            if playing {
+                "Pause"
+            } else {
+                "Play from the playhead"
+            },
+            Some("space"),
+            Button::new("play")
+                .ghost()
+                .label(if playing { "Pause" } else { "Play" })
+                .w(px(size::PLAY))
+                .disabled(self.busy() || self.scrub.is_none())
+                .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx))),
+        );
         let time = format!(
             "{} / {}",
             timecode(playhead.time()),
@@ -85,6 +118,7 @@ impl Studio {
                 .w_full()
                 .flex_none()
                 .gap(px(space::M))
+                .child(play)
                 .child(mono(time, font::SMALL, Tone::TextMuted).flex_none())
                 .when_some(self.scrub.as_ref(), |el, (state, _)| {
                     el.child(

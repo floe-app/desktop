@@ -20,7 +20,7 @@ pub(super) struct Ask {
 }
 /// RenderImage expects BGRA bytes in an RgbaImage container. A buffer that does not
 /// hold `w` x `h` pixels is reported as an error rather than a panic.
-fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> std::io::Result<Arc<RenderImage>> {
+pub(super) fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> std::io::Result<Arc<RenderImage>> {
     let len = pixels.len();
     for p in pixels.as_chunks_mut::<4>().0 {
         p.swap(0, 2)
@@ -35,6 +35,7 @@ fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> std::io::Result<Arc<RenderI
 }
 impl Studio {
     pub(super) fn clear_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.pause();
         if let Some(old) = self.review.take() {
             cx.drop_image(old.image, Some(w))
         }
@@ -86,6 +87,12 @@ impl Studio {
             return;
         }
         self.still_on = true;
+        // While playing, the new position, look or size carries on playing.
+        if self.playing() {
+            self.play_from_playhead(cx);
+            cx.notify();
+            return;
+        }
         let ask = Ask {
             dir,
             at: playhead.time(),

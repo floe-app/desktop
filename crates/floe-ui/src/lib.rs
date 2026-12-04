@@ -6,6 +6,7 @@ mod inspector;
 mod layout;
 mod library;
 mod look;
+mod player;
 mod playhead;
 mod review;
 mod session;
@@ -107,7 +108,7 @@ pub struct Studio {
     scrub: Option<(Entity<SliderState>, Subscription)>,
     /// The one decoder behind the still.
     reader: still::Latest<review::Ask>,
-    /// The still is wanted on screen. P clears this until the playhead or look moves.
+    /// The still is wanted on screen: set once a take's frame is first asked for.
     still_on: bool,
     /// Physical pixels the frame area offers the still, so it is decoded at the size
     /// it is shown.
@@ -115,6 +116,12 @@ pub struct Studio {
     /// Window scale the still was sized for, so it is drawn one image pixel per
     /// screen pixel.
     still_scale: f32,
+    /// The take playing, if it is.
+    play: Option<player::Play>,
+    /// Playback runs started, so a tick of a replaced run stops itself.
+    plays: u64,
+    /// Playback paused for a drag on the scrubber, to carry on when it ends.
+    resume_after_scrub: bool,
     /// The take list is shown beside the frame (wide layout). Ctrl/Cmd+B folds it.
     takes_open: bool,
     /// Progress of the running export, shared with the exporting thread.
@@ -223,6 +230,9 @@ impl Studio {
             still_on: false,
             still_size: (960, 540),
             still_scale: 1.,
+            play: None,
+            plays: 0,
+            resume_after_scrub: false,
             takes_open: true,
             export_watch: None,
             saving: false,
@@ -445,7 +455,7 @@ impl Studio {
                 });
             // The playhead and the take's actions run under the frame and the
             // inspector, where the timeline will grow.
-            let scrub = self.scrub_bar();
+            let scrub = self.scrub_bar(cx);
             let actions = self.action_bar(None, cx);
             let bottom = (scrub.is_some() || actions.is_some()).then(|| {
                 col()
@@ -485,7 +495,7 @@ impl Studio {
                         .p(px(space::L))
                         .gap(px(space::M))
                         .child(self.canvas(l))
-                        .children(self.scrub_bar())
+                        .children(self.scrub_bar(cx))
                         .children(self.action_bar(Some(&self.scroll), cx))
                         .child(self.inspector(cx).py(px(space::S)))
                         .child(self.take_list(cx)),
@@ -540,6 +550,7 @@ impl Render for Studio {
         let (vw, vh): (f32, f32) = (viewport.width.into(), viewport.height.into());
         let l = layout::Layout::new(vw, vh);
         self.fit_still(l, vw, vh, w.scale_factor(), cx);
+        self.sync_scrub(w, cx);
         let desk = if self.recording().is_some() {
             self.desk
                 .clone()
@@ -598,6 +609,7 @@ impl Render for Studio {
                 match k.key.as_str() {
                     "r" if s.supported => s.toggle(w, cx),
                     "e" => s.render_take(cx),
+                    "space" => s.toggle_play(cx),
                     "escape" if s.exporting() => s.cancel_export(cx),
                     _ => return,
                 }

@@ -1,0 +1,102 @@
+//! Playback delivers every frame from the start point to the end of the take, in order.
+use floe_capture::{Next, Playback, Take};
+use std::{
+    env, fs,
+    path::PathBuf,
+    process::Command,
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
+
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A one-second 30 fps take of 160x90.
+fn take() -> Scratch {
+    let n = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = Scratch(env::temp_dir().join(format!("floe-play-{}-{n}", std::process::id())));
+    fs::create_dir(&dir.0).unwrap();
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+        .arg("testsrc=s=160x90:r=30:d=1")
+        .args(["-c:v", "libx264", "-threads", "1"])
+        .arg(dir.0.join("source.mkv"))
+        .status()
+        .expect("CI requires FFmpeg with libx264");
+    assert!(status.success());
+    fs::write(
+        dir.0.join("take.json"),
+        include_bytes!("fixtures/alpha-pack-ice.json"),
+    )
+    .unwrap();
+    dir
+}
+
+/// The look saved with the fixture take.
+fn scene() -> floe_core::Scene {
+    serde_json::from_slice::<Take>(include_bytes!("fixtures/alpha-pack-ice.json"))
+        .unwrap()
+        .scene
+}
+
+/// Every frame until playback ends, with a deadline so a stuck decoder fails the test.
+fn drain<T: Send + 'static>(playback: &Playback<T>) -> Result<Vec<T>, std::io::Error> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut frames = Vec::new();
+    loop {
+        match playback.next() {
+            Next::Frame(frame) => frames.push(frame),
+            Next::Pending => {
+                assert!(Instant::now() < deadline, "playback stalled");
+                thread::sleep(Duration::from_millis(2));
+            }
+            Next::Ended => return Ok(frames),
+            Next::Failed(e) => return Err(e),
+        }
+    }
+}
+
+#[test]
+fn plays_every_frame_from_the_start_point_to_the_end() {
+    let dir = take();
+    let scene = scene();
+    let playback = Playback::start(&dir.0, &scene, 0.5, (160, 90), |frame| {
+        Ok((frame.time, frame.width, frame.height, frame.rgba.len()))
+    });
+    let frames = drain(&playback).unwrap();
+    assert_eq!(frames.len(), 15, "frames 15..=29 of a 30-frame take");
+    for (k, &(time, w, h, len)) in frames.iter().enumerate() {
+        assert!(
+            (time - (15 + k) as f64 / 30.).abs() < 1e-9,
+            "frame {k} at {time}"
+        );
+        assert_eq!((w, h), (160, 90));
+        assert_eq!(len, 160 * 90 * 4);
+    }
+}
+
+#[test]
+fn a_missing_take_fails_instead_of_ending_quietly() {
+    let dir = take();
+    fs::remove_file(dir.0.join("source.mkv")).unwrap();
+    let scene = scene();
+    let playback = Playback::start(&dir.0, &scene, 0., (160, 90), Ok);
+    assert!(drain(&playback).is_err());
+}
+
+#[test]
+fn dropping_playback_stops_it() {
+    let dir = take();
+    let scene = scene();
+    let playback = Playback::start(&dir.0, &scene, 0., (160, 90), Ok);
+    drop(playback);
+    // The decoder thread notices on its next frame; the take can then be removed.
+    thread::sleep(Duration::from_millis(200));
+}
