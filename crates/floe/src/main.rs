@@ -29,7 +29,7 @@ fn main() {
         return;
     }
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(floe_ui::Assets)
         .run(|cx: &mut App| {
             gpui::init(cx);
             floe_ui::init(cx);

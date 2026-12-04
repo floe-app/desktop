@@ -1,4 +1,5 @@
 //! Native, local recording studio. The top bar and status line never scroll.
+mod assets;
 mod components;
 mod design;
 mod focus;
@@ -15,9 +16,11 @@ mod stage;
 mod still;
 mod timeline;
 mod ui;
+pub use assets::Assets;
 use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::Scene;
+use gpui::assets::IconName;
 use gpui::component::{Sizable as _, progress::Progress, slider::SliderState};
 use gpui::{
     component::{
@@ -339,7 +342,11 @@ impl Studio {
                 Some("secondary-b"),
                 Button::new("takes-toggle")
                     .ghost()
-                    .label("Takes")
+                    .icon(if self.takes_open {
+                        IconName::PanelLeftClose
+                    } else {
+                        IconName::PanelLeftOpen
+                    })
                     .on_click(cx.listener(|s, _, _, cx| s.toggle_takes(cx))),
             )
         });
@@ -349,7 +356,7 @@ impl Studio {
             Some("secondary-,"),
             Button::new("settings")
                 .ghost()
-                .label("Settings…")
+                .icon(IconName::Settings)
                 .disabled(self.busy())
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx))),
         );

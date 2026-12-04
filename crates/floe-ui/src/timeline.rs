@@ -103,8 +103,11 @@ impl Studio {
             Some("space"),
             Button::new("play")
                 .ghost()
-                .label(if playing { "Pause" } else { "Play" })
-                .w(px(size::PLAY))
+                .icon(if playing {
+                    IconName::Pause
+                } else {
+                    IconName::Play
+                })
                 .disabled(self.busy() || self.scrub.is_none())
                 .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx))),
         );
