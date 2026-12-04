@@ -153,7 +153,9 @@ impl Studio {
 
     /// The timeline across the bottom of the window: the scrubber over its lanes, on
     /// one time scale. Its height is fixed so the frame area is known before layout.
-    pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Div> {
+    /// `inset` is the wide layout, where the timeline is its own band with a margin
+    /// and a rule above; in the stacked column it lines up with the frame instead.
+    pub(super) fn timeline_panel(&self, inset: bool, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
         let (state, _) = self.scrub.as_ref()?;
         Some(
@@ -161,11 +163,11 @@ impl Studio {
                 .w_full()
                 .h(px(size::TIMELINE))
                 .flex_none()
-                .px(px(space::L))
                 .py(px(space::M))
                 .gap(px(space::S))
-                .border_t_1()
-                .border_color(Tone::Border)
+                .when(inset, |el| {
+                    el.px(px(space::L)).border_t_1().border_color(Tone::Border)
+                })
                 .child(
                     row().w_full().h(px(size::SCRUB)).flex_none().child(
                         div().w_full().child(
@@ -188,12 +190,6 @@ impl Studio {
             .unwrap_or_default();
     }
 
-    /// Estimate the lanes' width from the window: the timeline spans it, inside the
-    /// window's margin.
-    pub(super) fn fit_lane(&mut self, width: f32) {
-        self.lane_px = (width - 2. * space::L).max(0.);
-    }
-
     /// Move the playhead to `time` seconds, as a click on the timeline does.
     fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
         if let Some(playhead) = self.playhead.as_mut() {
@@ -209,8 +205,28 @@ impl Studio {
     fn zoom_lane(&self, now: f64, duration: f64, cx: &Context<Self>) -> Div {
         let duration = duration.max(f64::EPSILON);
         let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
+        // Reports the lane's laid-out width, which decides which blocks fit a label.
+        let this = cx.entity().downgrade();
+        let probe = gpui::canvas(
+            move |bounds, _, cx| {
+                let width: f32 = bounds.size.width.into();
+                this.update(cx, |s, cx| {
+                    if (s.lane_px - width).abs() > 0.5 {
+                        s.lane_px = width;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         let lane = div()
             .relative()
+            .child(probe)
             .w_full()
             .h(px(size::LANE))
             .flex_none()

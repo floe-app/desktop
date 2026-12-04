@@ -3,8 +3,25 @@
 use super::*;
 
 impl Studio {
-    pub(super) fn canvas(&self, l: layout::Layout) -> Div {
+    pub(super) fn canvas(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
+        // Reports the well's laid-out size, so the still is composed for exactly the
+        // room it is drawn in.
+        let this = cx.entity().downgrade();
+        let probe = gpui::canvas(
+            move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                let (w, h): (f32, f32) = (bounds.size.width.into(), bounds.size.height.into());
+                this.update(cx, |s, cx| s.fit_still(w, h, scale, cx)).ok();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         let well = col()
+            .relative()
+            .child(probe)
             .w_full()
             .items_center()
             .justify_center()

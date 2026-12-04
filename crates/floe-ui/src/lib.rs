@@ -140,7 +140,7 @@ pub struct Studio {
     still_scale: f32,
     /// The open take's zoom segments, as export plans them from its clicks.
     zooms: Vec<floe_core::ZoomSegment>,
-    /// Estimated width of a timeline lane in pixels, for which blocks fit a label.
+    /// Laid-out width of the timeline lanes in pixels, for which blocks fit a label.
     lane_px: f32,
     /// The take playing, if it is.
     play: Option<player::Play>,
@@ -469,10 +469,12 @@ impl Studio {
                 .flex_1()
                 .min_w_0()
                 .h_full()
+                .relative()
                 .p(px(space::L))
                 .gap(px(space::M))
-                .child(self.canvas(l))
-                .children(self.transport_row(cx));
+                .child(self.canvas(l, cx))
+                .children(self.transport_row(cx))
+                .children(self.toast_layer(self.toast_lift(), cx));
             let inspector = l.beside.then(|| {
                 col()
                     .id("look-scroll")
@@ -499,7 +501,7 @@ impl Studio {
                         .child(preview)
                         .children(inspector),
                 )
-                .children(self.timeline_panel(cx))
+                .children(self.timeline_panel(true, cx))
         } else {
             div()
                 .id("desk")
@@ -511,9 +513,9 @@ impl Studio {
                         .w_full()
                         .p(px(space::L))
                         .gap(px(space::M))
-                        .child(self.canvas(l))
+                        .child(self.canvas(l, cx))
                         .children(self.transport_row(cx))
-                        .children(self.timeline_panel(cx))
+                        .children(self.timeline_panel(false, cx))
                         .child(self.inspector(cx).py(px(space::S)))
                         .child(self.take_list(cx)),
                 )
@@ -578,6 +580,30 @@ impl Studio {
                 }),
         )
     }
+    /// The toast centred over the bottom of its container, `lift` above the bottom.
+    fn toast_layer(&self, lift: f32, cx: &Context<Self>) -> Option<Div> {
+        self.toast(cx).map(|toast| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(lift))
+                .px(px(space::L))
+                .flex()
+                .justify_center()
+                .child(toast)
+        })
+    }
+    /// How far above the bottom of the frame's column the toast sits: over the frame,
+    /// clear of the transport row when there is one.
+    fn toast_lift(&self) -> f32 {
+        let transport = if self.playhead.is_some() {
+            size::ACTION_BAR + space::M
+        } else {
+            0.
+        };
+        space::L + transport + space::S
+    }
     /// Wake the window when the toast is due to fade, so it leaves without input.
     fn arm_toast(&mut self, cx: &mut Context<Self>) {
         if self.toast_timer.is_some() || !self.message.visible() {
@@ -604,8 +630,6 @@ impl Render for Studio {
         let viewport = w.viewport_size();
         let (vw, vh): (f32, f32) = (viewport.width.into(), viewport.height.into());
         let l = layout::Layout::new(vw, vh);
-        self.fit_still(l, vw, vh, w.scale_factor(), cx);
-        self.fit_lane(vw);
         self.arm_toast(cx);
         self.sync_scrub(w, cx);
         let desk = if self.recording().is_some() {
@@ -675,23 +699,10 @@ impl Render for Studio {
             }))
             .child(self.top_bar(l, cx))
             .child(div().flex_1().min_h_0().w_full().child(desk))
-            // Toasts float over the bottom of the frame, above the transport row and
-            // the timeline in the wide layout.
-            .children(self.toast(cx).map(|toast| {
-                let lift = if l.wide {
-                    size::TIMELINE + size::ACTION_BAR + space::M + space::L + space::S
-                } else {
-                    space::L
-                };
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(px(lift))
-                    .px(px(space::L))
-                    .flex()
-                    .justify_center()
-                    .child(toast)
-            }))
+            // In the wide layout the toast sits in the frame's column; while recording,
+            // and in the stacked column, it floats at the bottom of the window.
+            .when(!l.wide || self.recording().is_some(), |el| {
+                el.children(self.toast_layer(space::L, cx))
+            })
     }
 }
