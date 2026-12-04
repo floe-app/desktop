@@ -5,9 +5,14 @@ use std::{
     env, fs,
     path::PathBuf,
     process::Command,
+    sync::atomic::{AtomicU32, Ordering},
     thread,
     time::{Duration, Instant, SystemTime},
 };
+
+/// Tests run in parallel and a clock tick can be coarser than their start times, so
+/// every scratch folder also takes a number of its own.
+static NEXT: AtomicU32 = AtomicU32::new(0);
 
 struct Scratch(PathBuf);
 impl Drop for Scratch {
@@ -22,7 +27,11 @@ fn take() -> Scratch {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = Scratch(env::temp_dir().join(format!("floe-play-{}-{n}", std::process::id())));
+    let dir = Scratch(env::temp_dir().join(format!(
+        "floe-play-{}-{n}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )));
     fs::create_dir(&dir.0).unwrap();
     let status = Command::new("ffmpeg")
         .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])

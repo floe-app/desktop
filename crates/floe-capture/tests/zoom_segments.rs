@@ -1,6 +1,15 @@
 //! The studio's zoom track shows the segments export plans from a take's clicks.
 use floe_capture::{Take, zoom_segments};
-use std::{env, fs, path::PathBuf, time::SystemTime};
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU32, Ordering},
+    time::SystemTime,
+};
+
+/// Tests run in parallel and a clock tick can be coarser than their start times, so
+/// every scratch folder also takes a number of its own.
+static NEXT: AtomicU32 = AtomicU32::new(0);
 
 struct Scratch(PathBuf);
 impl Drop for Scratch {
@@ -15,7 +24,11 @@ fn take(clicks: &[f64]) -> (Scratch, Take) {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = Scratch(env::temp_dir().join(format!("floe-zoom-{}-{n}", std::process::id())));
+    let dir = Scratch(env::temp_dir().join(format!(
+        "floe-zoom-{}-{n}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )));
     fs::create_dir(&dir.0).unwrap();
     let mut json: serde_json::Value =
         serde_json::from_slice(include_bytes!("fixtures/alpha-pack-ice.json")).unwrap();
