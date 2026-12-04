@@ -1,6 +1,9 @@
 //! The frame and the bar under it. The frame holds one decoded still or a hint for
 //! the next step; it is never a fabricated desktop.
 use super::*;
+use floe_core::Scene;
+use gpui::component::{Sizable as _, spinner::Spinner};
+use gpui::{Animation, AnimationExt as _};
 
 impl Studio {
     pub(super) fn canvas(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
@@ -27,7 +30,7 @@ impl Studio {
             .justify_center()
             // The composed frame brings its own backdrop; the well only shows behind
             // hints, so a frame never sits in black bars.
-            .when(self.review.is_none(), |el| el.bg(Tone::Canvas))
+            .when(self.take.is_none(), |el| el.bg(Tone::Canvas))
             .rounded(px(radius::LARGE))
             .overflow_hidden()
             .map(|el| {
@@ -37,38 +40,134 @@ impl Studio {
                     el.h(px(l.canvas_h)).flex_none()
                 }
             });
-        if let Some(frame) = &self.review {
-            // Drawn at its own size, one image pixel per screen pixel: the still is
-            // composed for the frame area, and scaling it again on screen, even by a
-            // percent, blurs text. Only a still larger than the area is scaled down.
-            let pixels = frame.image.size(0);
-            let scale = self.still_scale.max(0.5);
-            return well.child(
-                div()
-                    .id("frame")
-                    .role(Role::Image)
-                    .aria_label(format!("Frame at {}", playhead::timecode(frame.time)))
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        img(frame.image.clone())
-                            .flex_none()
-                            .w(px(pixels.width.0 as f32 / scale))
-                            .h(px(pixels.height.0 as f32 / scale))
-                            .max_w_full()
-                            .max_h_full()
-                            .object_fit(ObjectFit::ScaleDown),
-                    ),
-            );
+        if self.take.is_some() && self.recording().is_none() {
+            return well.child(self.frame_view());
         }
-        // While a take's frame is being read the well stays empty; a hint there would
-        // only flash. Without a take, it says how to start.
+        // Without a take, the well says how to start.
         well.when(
             !self.busy() && self.take.is_none() && self.supported && !self.unreadable,
             |el| el.child(key_hint("r", "to record")),
         )
+    }
+
+    /// The selected take's frame. Until its still is read, a placeholder drawn at once
+    /// stands in: the look's backdrop with the take's thumbnail inside, placed by the
+    /// export's own padding and corner rules, so the still lands on it without a jump
+    /// and fades in over it. A spinner shows only when reading takes longer than a
+    /// glance. The still is drawn one image pixel per screen pixel: it is composed for
+    /// the frame area, and scaling it again on screen, even by a percent, blurs text.
+    fn frame_view(&self) -> Stateful<Div> {
+        let scale = self.still_scale.max(0.5);
+        let take = self.selected();
+        let thumb = take.and_then(|t| t.thumb.clone());
+        // Animations restart for another take, not for every still of the same one.
+        let key = self.take.as_ref().map_or(0, |p| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(p, &mut h);
+            std::hash::Hasher::finish(&h) as usize
+        });
+        let (w, h) = match &self.review {
+            Some(frame) => {
+                let p = frame.image.size(0);
+                (p.width.0 as f32 / scale, p.height.0 as f32 / scale)
+            }
+            None => {
+                let aspect = take
+                    .and_then(|t| t.size)
+                    .map(|(w, h)| w as f32 / h.max(1) as f32)
+                    .or_else(|| {
+                        thumb.as_ref().map(|i| {
+                            let p = i.size(0);
+                            p.width.0 as f32 / p.height.0.max(1) as f32
+                        })
+                    })
+                    .unwrap_or(16. / 9.);
+                let area = (
+                    self.still_size.0 as f32 / scale,
+                    self.still_size.1 as f32 / scale,
+                );
+                let w = area.0.min(area.1 * aspect);
+                (w, w / aspect)
+            }
+        };
+        // The export's FrameLayout: padding as a share of the short side, the inner
+        // frame fitted to the output's shape and centred, corners as a share of the
+        // inner frame's short side.
+        let scene = self.scene();
+        let pad = (scene.padding.clamp(0., Scene::MAX_PADDING) * w.min(h)).round();
+        let (aw, ah) = ((w - 2. * pad).max(1.), (h - 2. * pad).max(1.));
+        let (iw, ih) = if aw / ah > w / h {
+            (ah * w / h, ah)
+        } else {
+            (aw, aw * h / w)
+        };
+        let corner = scene.corner_radius.clamp(0., Scene::MAX_CORNER_RADIUS) * iw.min(ih);
+        let placeholder = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .map(|el| match look::fill_of(&scene.background) {
+                Some(fill) => el.bg(fill),
+                None => el.bg(Tone::Canvas),
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px((w - iw) / 2.))
+                    .top(px((h - ih) / 2.))
+                    .w(px(iw))
+                    .h(px(ih))
+                    .rounded(px(corner))
+                    .overflow_hidden()
+                    .bg(Tone::Canvas)
+                    .children(
+                        thumb.map(|image| img(image).size_full().object_fit(ObjectFit::Fill)),
+                    ),
+            );
+        let still = self.review.as_ref().map(|frame| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(img(frame.image.clone()).size_full())
+                .with_animation(
+                    ("still-in", key),
+                    Animation::new(std::time::Duration::from_millis(150)),
+                    |el, t| el.opacity(t),
+                )
+        });
+        // Fades in over the last third of 450 ms, so a quick read never shows it.
+        let spinner = self.review.is_none().then(|| {
+            div()
+                .absolute()
+                .right(px(space::S))
+                .bottom(px(space::S))
+                .child(Spinner::new().small().color(Tone::Text.hsla()))
+                .with_animation(
+                    ("still-wait", key),
+                    Animation::new(std::time::Duration::from_millis(450)),
+                    |el, t| el.opacity(((t - 0.66) / 0.34).clamp(0., 1.)),
+                )
+        });
+        let label = match &self.review {
+            Some(frame) => format!("Frame at {}", playhead::timecode(frame.time)),
+            None => "Reading the frame".to_string(),
+        };
+        div()
+            .id("frame")
+            .role(Role::Image)
+            .aria_label(label)
+            .relative()
+            .flex_none()
+            .w(px(w))
+            .h(px(h))
+            .max_w_full()
+            .max_h_full()
+            .child(placeholder)
+            .children(still)
+            .children(spinner)
     }
 
     /// Show the MP4 in its folder, or the take's source before any export. Beside the

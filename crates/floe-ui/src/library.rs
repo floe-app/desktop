@@ -17,7 +17,7 @@ pub(super) struct TakeEntry {
     probed: bool,
     focus: FocusHandle,
     /// A frame of the source at the list's size in physical pixels, once read.
-    thumb: Option<Arc<RenderImage>>,
+    pub thumb: Option<Arc<RenderImage>>,
     /// The thumbnail was asked for at the current window scale.
     thumb_asked: bool,
 }
