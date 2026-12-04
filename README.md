@@ -30,7 +30,7 @@ Floe records your screen for product demos, tutorials and bug reports. It zooms 
 
 - **Auto-zoom.** The camera moves in on each click, follows the pointer and eases back out. The timeline shows every zoom.
 - **Smooth cursor.** The pointer is recorded apart from the video and redrawn without jitter, at the size you choose.
-- **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export.
+- **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export, and trim its start and end on the timeline.
 - **Non-destructive.** The original capture is kept. Every export is a new MP4, so you can change the look and export again.
 - **Local.** Recordings stay in a folder on your computer. Nothing is uploaded.
 - **Free and open source.** MIT licensed. No account and no subscription.
@@ -60,7 +60,7 @@ On Linux the pointer is part of the captured video for now, so Floe cannot smoot
 
 ## Roadmap
 
-Next: trimming and editing zooms on the timeline, system audio on Windows, recording a single window, and square and vertical formats. See the full [roadmap](docs/ROADMAP.md).
+Next: editing zooms on the timeline, system audio on Windows, recording a single window, and square and vertical formats. See the full [roadmap](docs/ROADMAP.md).
 
 ## Contributing
 
