@@ -2,7 +2,6 @@
 //! the next step; it is never a fabricated desktop.
 use super::*;
 use floe_core::Scene;
-use gpui::component::{Sizable as _, spinner::Spinner};
 use gpui::{Animation, AnimationExt as _};
 
 impl Studio {
@@ -51,11 +50,13 @@ impl Studio {
     }
 
     /// The selected take's frame. Until its still is read, a placeholder drawn at once
-    /// stands in: the look's backdrop with the take's thumbnail inside, placed by the
-    /// export's own padding and corner rules, so the still lands on it without a jump
-    /// and fades in over it. A spinner shows only when reading takes longer than a
-    /// glance. The still is drawn one image pixel per screen pixel: it is composed for
-    /// the frame area, and scaling it again on screen, even by a percent, blurs text.
+    /// stands in: the look's backdrop with a softly pulsing panel where the screen
+    /// will be, placed by the export's own padding and corner rules, so the still
+    /// lands on it without a jump and fades in over it. The placeholder shows no
+    /// picture: a thumbnail would show the wrong moment and no zoom, and the still
+    /// would then replace one picture with another. The still is drawn one image pixel
+    /// per screen pixel: it is composed for the frame area, and scaling it again on
+    /// screen, even by a percent, blurs text.
     fn frame_view(&self) -> Stateful<Div> {
         let scale = self.still_scale.max(0.5);
         let take = self.selected();
@@ -119,10 +120,13 @@ impl Studio {
                     .w(px(iw))
                     .h(px(ih))
                     .rounded(px(corner))
-                    .overflow_hidden()
-                    .bg(Tone::Canvas)
-                    .children(
-                        thumb.map(|image| img(image).size_full().object_fit(ObjectFit::Fill)),
+                    .bg(Tone::Raised)
+                    // A slow pulse says the frame is on its way without anything
+                    // that moves across it.
+                    .with_animation(
+                        ("still-wait", key),
+                        Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                        |el, t| el.opacity(0.45 + 0.55 * (1. - (2. * t - 1.).abs())),
                     ),
             );
         let still = self.review.as_ref().map(|frame| {
@@ -136,19 +140,6 @@ impl Studio {
                     ("still-in", key),
                     Animation::new(std::time::Duration::from_millis(150)),
                     |el, t| el.opacity(t),
-                )
-        });
-        // Fades in over the last third of 450 ms, so a quick read never shows it.
-        let spinner = self.review.is_none().then(|| {
-            div()
-                .absolute()
-                .right(px(space::S))
-                .bottom(px(space::S))
-                .child(Spinner::new().small().color(Tone::Text.hsla()))
-                .with_animation(
-                    ("still-wait", key),
-                    Animation::new(std::time::Duration::from_millis(450)),
-                    |el, t| el.opacity(((t - 0.66) / 0.34).clamp(0., 1.)),
                 )
         });
         let label = match &self.review {
@@ -167,7 +158,6 @@ impl Studio {
             .max_h_full()
             .child(placeholder)
             .children(still)
-            .children(spinner)
     }
 
     /// Show the MP4 in its folder, or the take's source before any export. Beside the
