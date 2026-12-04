@@ -1,5 +1,8 @@
-//! The take list: when each take started and how long it runs. Metadata is read off
-//! the UI thread; a row shows what is known so far and never blocks selection.
+//! The take list: takes grouped by the day they started, each with a thumbnail, its
+//! start time and its length. Metadata and thumbnails are read off the UI thread; a
+//! row shows what is known so far and never blocks selection. Thumbnails live in
+//! memory only, so a take's folder is never written to.
+use super::review::from_rgba;
 use super::*;
 use chrono::{DateTime, Datelike, Local};
 use floe_capture::TakeInfo;
@@ -13,6 +16,10 @@ pub(super) struct TakeEntry {
     pub size: Option<(u32, u32)>,
     probed: bool,
     focus: FocusHandle,
+    /// A frame of the source at the list's size in physical pixels, once read.
+    thumb: Option<Arc<RenderImage>>,
+    /// The thumbnail was asked for at the current window scale.
+    thumb_asked: bool,
 }
 
 /// Take directories in the library, newest first.
@@ -43,22 +50,37 @@ pub(super) fn clock(seconds: u64) -> String {
     }
 }
 
+/// "Today", "Yesterday", a weekday within the last week, then a date.
+fn day_label(started: DateTime<Local>, now: DateTime<Local>) -> String {
+    match (now.date_naive() - started.date_naive()).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        2..=6 => started.format("%A").to_string(),
+        _ if started.year() == now.year() => started.format("%-d %b").to_string(),
+        _ => started.format("%-d %b %Y").to_string(),
+    }
+}
+
 /// "Today 14:32", "Yesterday 09:10", a weekday within the last week, then a date.
 fn started_label(started: DateTime<Local>, now: DateTime<Local>) -> String {
-    let time = started.format("%H:%M");
-    match (now.date_naive() - started.date_naive()).num_days() {
-        0 => format!("Today {time}"),
-        1 => format!("Yesterday {time}"),
-        2..=6 => format!("{} {time}", started.format("%A")),
-        _ if started.year() == now.year() => format!("{} {time}", started.format("%-d %b")),
-        _ => format!("{} {time}", started.format("%-d %b %Y")),
-    }
+    format!("{} {}", day_label(started, now), started.format("%H:%M"))
 }
 
 impl TakeEntry {
     fn title(&self, now: DateTime<Local>) -> String {
         match self.started {
             Some(t) => started_label(t.into(), now),
+            None => name(&self.path),
+        }
+    }
+    /// The day heading the take is listed under; `None` when its start is unknown.
+    fn day(&self, now: DateTime<Local>) -> Option<String> {
+        self.started.map(|t| day_label(t.into(), now))
+    }
+    /// The take's name within its day: its start time, or its folder name.
+    fn time(&self) -> String {
+        match self.started {
+            Some(t) => DateTime::<Local>::from(t).format("%H:%M").to_string(),
             None => name(&self.path),
         }
     }
@@ -103,9 +125,17 @@ impl Studio {
                     size: None,
                     probed: false,
                     focus: cx.focus_handle(),
+                    thumb: None,
+                    thumb_asked: false,
                 },
             })
             .collect();
+        // Takes no longer in the folder give their thumbnails back to the GPU.
+        for gone in old {
+            if let Some(image) = gone.thumb {
+                cx.drop_image(image, None);
+            }
+        }
         if !self
             .take
             .as_ref()
@@ -150,6 +180,51 @@ impl Studio {
             });
         })
         .detach();
+    }
+
+    /// Thumbnails of the takes that have none at the window's `scale`, each read in
+    /// its own background job so they appear as they are ready. A change of scale
+    /// reads them all again at the new size in physical pixels.
+    pub(super) fn load_thumbs(&mut self, scale: f32, cx: &mut Context<Self>) {
+        if scale != self.thumb_scale {
+            self.thumb_scale = scale;
+            for t in &mut self.takes {
+                t.thumb_asked = false;
+            }
+        }
+        let max = (
+            (size::THUMB_W * scale).round() as u32,
+            (size::THUMB_H * scale).round() as u32,
+        );
+        for t in self.takes.iter_mut().filter(|t| !t.thumb_asked) {
+            t.thumb_asked = true;
+            let path = t.path.clone();
+            let job = cx.background_executor().spawn({
+                let path = path.clone();
+                async move {
+                    floe_capture::thumbnail(&path, max)
+                        .and_then(|f| from_rgba(f.rgba, f.width, f.height))
+                        .ok()
+                }
+            });
+            cx.spawn(async move |this, cx| {
+                let image = job.await;
+                let _ = this.update(cx, |s, cx| {
+                    let slot = s.takes.iter_mut().find(|t| t.path == path);
+                    match (slot, image) {
+                        (Some(t), Some(image)) => {
+                            if let Some(old) = t.thumb.replace(image) {
+                                cx.drop_image(old, None);
+                            }
+                        }
+                        (None, Some(image)) => cx.drop_image(image, None),
+                        _ => {}
+                    }
+                    cx.notify()
+                });
+            })
+            .detach();
+        }
     }
 
     /// Source size of the selected take, probed once.
@@ -253,7 +328,36 @@ impl Studio {
         cx.stop_propagation();
     }
 
-    /// The list is one tab stop (the selected take); arrow keys move within it.
+    /// A take's thumbnail, drawn one image pixel per screen pixel, or an empty frame
+    /// of the same size while it is read.
+    fn thumb(&self, t: &TakeEntry) -> Div {
+        let frame = div()
+            .w(px(size::THUMB_W))
+            .h(px(size::THUMB_H))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::THUMB))
+            .overflow_hidden()
+            .bg(Tone::Canvas);
+        match &t.thumb {
+            Some(image) => {
+                let pixels = image.size(0);
+                let scale = self.thumb_scale.max(0.5);
+                frame.child(
+                    img(image.clone())
+                        .flex_none()
+                        .w(px(pixels.width.0 as f32 / scale))
+                        .h(px(pixels.height.0 as f32 / scale)),
+                )
+            }
+            None => frame,
+        }
+    }
+
+    /// The list is one tab stop (the selected take); arrow keys move within it. Takes
+    /// are grouped under the day they started, newest first.
     pub(super) fn take_list(&self, cx: &Context<Self>) -> Div {
         let busy = self.busy();
         let n = self.takes.len();
@@ -268,22 +372,37 @@ impl Studio {
             group = group.child(
                 text(
                     if self.supported {
-                        "No takes yet"
+                        "No takes yet. Press R to record."
                     } else {
-                        "No takes in this folder"
+                        "No takes in this folder."
                     },
                     Tone::TextMuted,
                 )
                 .px(px(space::S)),
             );
         }
+        let mut day: Option<Option<String>> = None;
         for (i, t) in self.takes.iter().enumerate() {
+            let this_day = t.day(now);
+            if day.as_ref() != Some(&this_day) {
+                let first = day.is_none();
+                group = group.child(
+                    small(
+                        this_day.clone().unwrap_or_else(|| "Other".into()),
+                        Tone::TextMuted,
+                    )
+                    .px(px(space::S))
+                    .pb(px(space::XS))
+                    .when(!first, |el| el.pt(px(space::M))),
+                );
+                day = Some(this_day);
+            }
             let selected = self.take.as_ref() == Some(&t.path);
             let title = t.title(now);
             let length = t.length();
             let spoken = match &length {
                 Some(l) => format!("{title}, {l}"),
-                None => title.clone(),
+                None => title,
             };
             let line = list_row(("take", i), selected)
                 .role(Role::RadioButton)
@@ -291,8 +410,15 @@ impl Studio {
                 .aria_toggled(selected.into())
                 .aria_position_in_set(i + 1)
                 .aria_size_of_set(n)
-                .child(text(title, Tone::Text).min_w_0().flex_1().truncate())
-                .children(length.map(|l| text(l, Tone::TextMuted).flex_none()));
+                .child(self.thumb(t))
+                .child(
+                    col()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(px(space::XXS))
+                        .child(text(t.time(), Tone::Text).truncate())
+                        .children(length.map(|l| mono(l, font::SMALL, Tone::TextMuted))),
+                );
             if busy {
                 group = group.child(line);
                 continue;
@@ -305,15 +431,15 @@ impl Studio {
             group = group.child(focus::reveal(&self.scroll, &t.focus, line));
         }
         col()
-            .gap(px(space::XS))
-            .child(small("Takes", Tone::TextMuted).px(px(space::S)))
+            .gap(px(space::S))
+            .child(strong("Takes").px(px(space::S)))
             .child(group)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, started_label};
+    use super::{clock, day_label, started_label};
     use chrono::{Local, TimeZone};
 
     #[test]
@@ -342,5 +468,16 @@ mod tests {
             started_label(at(2025, 12, 31, 8, 0), now),
             "31 Dec 2025 08:00"
         );
+    }
+
+    #[test]
+    fn takes_group_under_the_day_they_started() {
+        let at = |y, mo, d, h, mi| Local.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap();
+        let now = at(2026, 11, 30, 15, 0);
+        assert_eq!(day_label(at(2026, 11, 30, 0, 5), now), "Today");
+        assert_eq!(day_label(at(2026, 11, 29, 23, 55), now), "Yesterday");
+        assert_eq!(day_label(at(2026, 11, 24, 12, 0), now), "Tuesday");
+        assert_eq!(day_label(at(2026, 11, 23, 12, 0), now), "23 Nov");
+        assert_eq!(day_label(at(2025, 11, 30, 12, 0), now), "30 Nov 2025");
     }
 }

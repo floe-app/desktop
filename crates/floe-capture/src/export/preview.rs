@@ -84,6 +84,53 @@ pub(super) fn frame_time(at: f64, duration: f64, fps: f64) -> f64 {
     frame / fps
 }
 
+/// A frame of the raw source in the take in `dir`, at most `max` pixels, for the take
+/// list: no look, crop or pointer, since at thumbnail size the plain screen is what
+/// tells takes apart. Taken a second in, or halfway through a shorter take, past the
+/// first frames that often show the recording starting.
+pub fn thumbnail(dir: &Path, max: (u32, u32)) -> io::Result<PreviewFrame> {
+    let input = dir.join("source.mkv");
+    let source = probe(&input)?;
+    let (width, height) = render::output_size(source.w, source.h, Some(max));
+    let time = (source.duration / 2.).clamp(0., 1.);
+    let result = program("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-ss",
+            &format!("{time:.6}"),
+            "-i",
+        ])
+        .arg(input)
+        .args([
+            "-an",
+            "-frames:v",
+            "1",
+            "-vf",
+            &format!("scale={width}:{height}:flags=area"),
+            "-pix_fmt",
+            "rgba",
+            "-threads",
+            "1",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .output()?;
+    if !result.status.success() || result.stdout.len() != width as usize * height as usize * 4 {
+        return Err(err(
+            "Could not decode a thumbnail; the source is unchanged.",
+        ));
+    }
+    Ok(PreviewFrame {
+        width,
+        height,
+        time,
+        rgba: result.stdout,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::frame_time;

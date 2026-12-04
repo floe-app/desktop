@@ -140,8 +140,11 @@ pub mod size {
     pub const INSPECTOR: f32 = 272.;
     /// One background swatch in the inspector.
     pub const SWATCH: f32 = 32.;
-    /// One take in the list.
-    pub const ROW: f32 = 32.;
+    /// One take in the list: its thumbnail with 8 px above and below.
+    pub const ROW: f32 = 52.;
+    /// A take's thumbnail in the list, 16:9.
+    pub const THUMB_W: f32 = 64.;
+    pub const THUMB_H: f32 = 36.;
     /// Height of the transport row under the frame: the time, Play and the take's
     /// facts.
     pub const ACTION_BAR: f32 = 32.;
@@ -174,6 +177,8 @@ pub mod radius {
     pub const CONTROL: f32 = 6.;
     /// The frame and dialogs.
     pub const LARGE: f32 = 10.;
+    /// Thumbnails in the take list.
+    pub const THUMB: f32 = 4.;
 }
 
 /// Monospace face for the elapsed time and the takes folder path.
