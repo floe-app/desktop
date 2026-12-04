@@ -2,7 +2,10 @@
 //! The timeline grows from here; the position itself lives in `Playhead`.
 use super::playhead::{Playhead, timecode};
 use super::*;
-use gpui::component::slider::{Slider, SliderEvent};
+use gpui::component::{
+    slider::{Slider, SliderEvent},
+    tooltip::Tooltip,
+};
 
 impl Studio {
     /// Put the playhead on a take just opened and build its scrubber. A one-frame take
@@ -149,6 +152,17 @@ impl Studio {
             .unwrap_or_default();
     }
 
+    /// Estimate the lanes' width from the window: the bottom bar runs under the frame
+    /// and the inspector, beside the take list when it shows.
+    pub(super) fn fit_lane(&mut self, l: layout::Layout, width: f32) {
+        let list = if l.wide && (self.takes_open || !l.beside) {
+            size::SIDEBAR
+        } else {
+            0.
+        };
+        self.lane_px = (width - list - 2. * space::L - size::TRANSPORT).max(0.);
+    }
+
     /// Move the playhead to `time` seconds, as a click on the timeline does.
     fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
         if let Some(playhead) = self.playhead.as_mut() {
@@ -185,6 +199,11 @@ impl Studio {
         let segments = self.zooms.iter().enumerate().map(|(i, zoom)| {
             let start = zoom.start.clamp(0., duration);
             let end = zoom.end.clamp(start, duration);
+            let label = format!("{}\u{00d7}", zoom.scale);
+            let tip = format!("{label} zoom, {} to {}", timecode(start), timecode(end));
+            // A block too narrow for its label, such as a zoom cut short by the end of
+            // the take, shows only its colour; the tooltip still names it.
+            let fits = ((end - start) / duration) as f32 * self.lane_px >= size::LANE_LABEL;
             div()
                 .id(("zoom", i))
                 .absolute()
@@ -192,6 +211,7 @@ impl Studio {
                 .bottom_0()
                 .left(at(start))
                 .w(at(end - start))
+                .min_w(px(4.))
                 .flex()
                 .items_center()
                 .px(px(space::XS))
@@ -200,7 +220,8 @@ impl Studio {
                 .bg(Tone::Accent.hsla().opacity(0.35))
                 .hover(|style| style.bg(Tone::Accent.hsla().opacity(0.6)))
                 .cursor_pointer()
-                .child(small(format!("{}\u{00d7}", zoom.scale), Tone::Text))
+                .when(fits, |el| el.child(small(label, Tone::Text)))
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .on_click(cx.listener(move |s, _, _, cx| s.seek_to(start, cx)))
         });
         lane.children(segments).child(

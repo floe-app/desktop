@@ -121,6 +121,8 @@ pub struct Studio {
     still_scale: f32,
     /// The open take's zoom segments, as export plans them from its clicks.
     zooms: Vec<floe_core::ZoomSegment>,
+    /// Estimated width of a timeline lane in pixels, for which blocks fit a label.
+    lane_px: f32,
     /// The take playing, if it is.
     play: Option<player::Play>,
     /// Playback runs started, so a tick of a replaced run stops itself.
@@ -236,6 +238,7 @@ impl Studio {
             still_size: (960, 540),
             still_scale: 1.,
             zooms: Vec::new(),
+            lane_px: 0.,
             play: None,
             plays: 0,
             resume_after_scrub: false,
@@ -560,6 +563,7 @@ impl Render for Studio {
         let (vw, vh): (f32, f32) = (viewport.width.into(), viewport.height.into());
         let l = layout::Layout::new(vw, vh);
         self.fit_still(l, vw, vh, w.scale_factor(), cx);
+        self.fit_lane(l, vw);
         self.sync_scrub(w, cx);
         let desk = if self.recording().is_some() {
             self.desk
