@@ -161,15 +161,19 @@ impl Studio {
                 .w_full()
                 .h(px(size::TIMELINE))
                 .flex_none()
-                .justify_center()
                 .px(px(space::L))
-                .gap(px(space::XS))
+                .py(px(space::M))
+                .gap(px(space::S))
                 .border_t_1()
                 .border_color(Tone::Border)
                 .child(
-                    Slider::new(state)
-                        .disabled(self.recording().is_some())
-                        .accessibility_label("Playhead"),
+                    row().w_full().h(px(size::SCRUB)).flex_none().child(
+                        div().w_full().child(
+                            Slider::new(state)
+                                .disabled(self.recording().is_some())
+                                .accessibility_label("Playhead"),
+                        ),
+                    ),
                 )
                 .child(self.zoom_lane(playhead.time(), playhead.duration(), cx)),
         )
@@ -209,6 +213,7 @@ impl Studio {
             .relative()
             .w_full()
             .h(px(size::LANE))
+            .flex_none()
             .rounded(px(radius::CONTROL))
             .bg(Tone::Hover.hsla());
         if self.zooms.is_empty() {

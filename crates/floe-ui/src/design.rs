@@ -145,9 +145,12 @@ pub mod size {
     /// Height of the transport row under the frame: the time, Play and the take's
     /// facts.
     pub const ACTION_BAR: f32 = 32.;
-    /// Height of the timeline across the bottom of the window: the scrubber and its
-    /// lanes. Fixed, so the frame area is known before layout.
-    pub const TIMELINE: f32 = 72.;
+    /// Height of the timeline across the bottom of the window: its padding, the
+    /// scrubber row and the lanes. Fixed, so the frame area is known before layout.
+    pub const TIMELINE: f32 = space::M + SCRUB + space::S + LANE + space::M;
+    /// Height of the scrubber row. The slider control is taller than its track, so it
+    /// is centred in this row instead of setting the timeline's height.
+    pub const SCRUB: f32 = 20.;
     /// Height of a timeline lane under the scrubber.
     pub const LANE: f32 = 20.;
     /// Narrowest block that fits a label such as "1.75×".
