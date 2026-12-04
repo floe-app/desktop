@@ -1,5 +1,6 @@
 //! Playback delivers every frame from the start point to the end of the take, in order.
-use floe_capture::{Next, Playback, Take, thumbnail};
+use floe_capture::{Next, Playback, Settings, Take, export, thumbnail};
+use floe_core::Trim;
 use std::{
     env, fs,
     path::PathBuf,
@@ -117,4 +118,40 @@ fn thumbnails_fit_the_box_and_keep_the_source_shape() {
         (40, 22),
         "16:9 inside a square"
     );
+}
+
+#[test]
+fn playback_stays_inside_the_trim() {
+    let dir = take();
+    let mut scene = scene();
+    scene.trim = Some(Trim {
+        start: 0.2,
+        end: 0.6,
+    });
+    let playback = Playback::start(&dir.0, &scene, 0., (160, 90), |frame| Ok(frame.time));
+    let times = drain(&playback).unwrap();
+    assert_eq!(times.len(), 12, "frames 6..=17 of a 30 fps take");
+    assert!((times[0] - 0.2).abs() < 1e-9);
+    assert!(times.iter().all(|&t| t < 0.6));
+}
+
+#[test]
+fn a_trimmed_export_holds_only_the_kept_span() {
+    let dir = take();
+    let path = dir.0.join("take.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    json["scene"]["trim"] = serde_json::json!({"start": 0.2, "end": 0.7});
+    fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    let output = export(&dir.0, None, &Settings::default()).unwrap();
+    let probed = Command::new("ffprobe")
+        .args(["-v", "error", "-count_frames", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    let frames: u32 = String::from_utf8_lossy(&probed.stdout)
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(frames, 15, "half a second at 30 fps");
 }
