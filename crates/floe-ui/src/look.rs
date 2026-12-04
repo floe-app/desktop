@@ -180,6 +180,21 @@ impl Backdrop {
     }
 }
 
+/// A scene's background painted by GPUI, as the export composes it: for the frame's
+/// placeholder while the still is read. `None` for backgrounds GPUI cannot paint.
+pub(super) fn fill_of(background: &Background) -> Option<gpui::Background> {
+    let hex = |c: Rgba8| (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
+    match *background {
+        Background::Solid { color } => Some(solid_background(rgb(hex(color)))),
+        Background::Gradient { from, to, angle } => Some(linear_gradient(
+            angle + 90.,
+            linear_color_stop(rgb(hex(from)), 0.),
+            linear_color_stop(rgb(hex(to)), 1.),
+        )),
+        _ => None,
+    }
+}
+
 /// The framing a first backdrop brings, so the backdrop shows at once. These are the
 /// values of the alpha's Pack Ice look.
 pub(super) fn frame_up(scene: &mut Scene) {
