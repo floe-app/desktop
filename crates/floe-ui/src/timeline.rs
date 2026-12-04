@@ -91,10 +91,11 @@ impl Studio {
         cx.notify();
     }
 
-    /// Play or Pause, the time at the playhead and the scrubber, between the frame and
-    /// its actions.
-    pub(super) fn scrub_bar(&self, cx: &Context<Self>) -> Option<Div> {
+    /// The transport row under the frame: the time on the left, Play in the middle and
+    /// the take's facts on the right. The sides share the width, so Play stays centred.
+    pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
+        let take = self.selected()?;
         let playing = self.playing();
         let play = shortcut(
             "play-tip",
@@ -111,6 +112,7 @@ impl Studio {
                 } else {
                     IconName::Play
                 })
+                .accessibility_label(if playing { "Pause" } else { "Play" })
                 .disabled(self.busy() || self.scrub.is_none())
                 .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx))),
         );
@@ -119,27 +121,57 @@ impl Studio {
             timecode(playhead.time()),
             timecode(playhead.duration())
         );
+        let mut facts = Vec::new();
+        if let Some((w, h)) = take.size {
+            facts.push(format!("{w}\u{00d7}{h}"));
+        }
+        if let Some(info) = take.info {
+            facts.push(format!("{} fps", info.fps));
+        }
         Some(
             row()
                 .w_full()
+                .h(px(size::ACTION_BAR))
                 .flex_none()
                 .gap(px(space::M))
+                .child(
+                    row()
+                        .flex_1()
+                        .min_w_0()
+                        .child(mono(time, font::SMALL, Tone::TextMuted).flex_none()),
+                )
                 .child(play)
-                .child(mono(time, font::SMALL, Tone::TextMuted).flex_none())
-                .when_some(self.scrub.as_ref(), |el, (state, _)| {
-                    el.child(
-                        col()
-                            .flex_1()
+                .child(
+                    row().flex_1().min_w_0().justify_end().child(
+                        small(facts.join(" \u{00b7} "), Tone::TextMuted)
                             .min_w_0()
-                            .gap(px(space::XS))
-                            .child(
-                                Slider::new(state)
-                                    .disabled(self.recording().is_some())
-                                    .accessibility_label("Playhead"),
-                            )
-                            .child(self.zoom_lane(playhead.time(), playhead.duration(), cx)),
-                    )
-                }),
+                            .truncate(),
+                    ),
+                ),
+        )
+    }
+
+    /// The timeline across the bottom of the window: the scrubber over its lanes, on
+    /// one time scale. Its height is fixed so the frame area is known before layout.
+    pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Div> {
+        let playhead = self.playhead?;
+        let (state, _) = self.scrub.as_ref()?;
+        Some(
+            col()
+                .w_full()
+                .h(px(size::TIMELINE))
+                .flex_none()
+                .justify_center()
+                .px(px(space::L))
+                .gap(px(space::XS))
+                .border_t_1()
+                .border_color(Tone::Border)
+                .child(
+                    Slider::new(state)
+                        .disabled(self.recording().is_some())
+                        .accessibility_label("Playhead"),
+                )
+                .child(self.zoom_lane(playhead.time(), playhead.duration(), cx)),
         )
     }
 
@@ -152,15 +184,10 @@ impl Studio {
             .unwrap_or_default();
     }
 
-    /// Estimate the lanes' width from the window: the bottom bar runs under the frame
-    /// and the inspector, beside the take list when it shows.
-    pub(super) fn fit_lane(&mut self, l: layout::Layout, width: f32) {
-        let list = if l.wide && (self.takes_open || !l.beside) {
-            size::SIDEBAR
-        } else {
-            0.
-        };
-        self.lane_px = (width - list - 2. * space::L - size::TRANSPORT).max(0.);
+    /// Estimate the lanes' width from the window: the timeline spans it, inside the
+    /// window's margin.
+    pub(super) fn fit_lane(&mut self, width: f32) {
+        self.lane_px = (width - 2. * space::L).max(0.);
     }
 
     /// Move the playhead to `time` seconds, as a click on the timeline does.

@@ -5,7 +5,15 @@ use std::borrow::Cow;
 
 gpui::assets::icon_assets!(
     StudioIcons,
-    [PanelLeftClose, PanelLeftOpen, Pause, Play, Settings]
+    [
+        FolderOpen,
+        PanelLeftClose,
+        PanelLeftOpen,
+        Pause,
+        Play,
+        Settings,
+        X
+    ]
 );
 
 /// Pass to `with_assets` when the application starts.

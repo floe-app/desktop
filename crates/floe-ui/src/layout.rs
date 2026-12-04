@@ -15,7 +15,7 @@ pub(super) struct Layout {
 }
 impl Layout {
     pub fn new(width: f32, height: f32) -> Self {
-        let body = height - size::TOP_BAR - size::STATUS;
+        let body = height - size::TOP_BAR;
         // 16:9 across the column, but short enough to leave the actions in view.
         let fit = (width - 2. * space::L) * 9. / 16.;
         let room = body - size::ACTION_BAR - space::M - 2. * space::L;
@@ -51,7 +51,7 @@ mod tests {
             let l = Layout::new(w, h);
             assert!(l.canvas_h >= size::CANVAS_MIN);
             assert!(l.canvas_h <= (w - 2. * space::L) * 9. / 16.);
-            let below = h - size::TOP_BAR - size::STATUS - l.canvas_h;
+            let below = h - size::TOP_BAR - l.canvas_h;
             assert!(below >= size::ACTION_BAR + space::M, "{w}×{h}");
         }
         assert!(Layout::new(550., 430.).canvas_h < Layout::new(550., 900.).canvas_h);

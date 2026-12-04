@@ -45,19 +45,38 @@ enum Level {
     Warning,
     Error,
 }
-/// The one status message. It reports events; state the window already shows is
-/// never narrated here.
-#[derive(Default)]
+/// The one message, shown as a toast over the frame. It reports events; state the
+/// window already shows is never narrated here. Information fades after a few
+/// seconds and warnings after a few more; errors stay until dismissed or replaced.
 struct Notice {
     text: String,
     level: Level,
+    since: std::time::Instant,
+}
+impl Default for Notice {
+    fn default() -> Self {
+        Self::new("", Level::Info)
+    }
 }
 impl Notice {
     fn new(text: impl Into<String>, level: Level) -> Self {
         Self {
             text: text.into(),
             level,
+            since: std::time::Instant::now(),
         }
+    }
+    /// How long the toast has left on screen; `None` while it stays until replaced.
+    fn left(&self) -> Option<std::time::Duration> {
+        let life = match self.level {
+            Level::Info => std::time::Duration::from_secs(4),
+            Level::Warning => std::time::Duration::from_secs(8),
+            Level::Error => return None,
+        };
+        Some(life.saturating_sub(self.since.elapsed()))
+    }
+    fn visible(&self) -> bool {
+        !self.text.is_empty() && self.left() != Some(std::time::Duration::ZERO)
     }
     fn info(text: impl Into<String>) -> Self {
         Self::new(text, Level::Info)
@@ -143,6 +162,8 @@ pub struct Studio {
     take: Option<PathBuf>,
     output: Option<PathBuf>,
     message: Notice,
+    /// Wakes the window when the toast is due to fade.
+    toast_timer: Option<Task<()>>,
     /// The takes folder could not be listed; the status line says why.
     unreadable: bool,
     review: Option<review::ReviewImage>,
@@ -252,6 +273,7 @@ impl Studio {
             take: None,
             output: None,
             message: Notice::default(),
+            toast_timer: None,
             unreadable: false,
             review: None,
             desk,
@@ -335,6 +357,7 @@ impl Studio {
                 el
             }
         });
+        let state = state.children(self.show_button(cx));
         // The take list folds away so the frame gets the width; only the wide layout
         // has it beside the frame.
         let toggle = l.wide.then(|| {
@@ -440,62 +463,43 @@ impl Studio {
                         el.child(self.inspector(cx).px(px(space::S)).pb(px(space::S)))
                     })
             });
-            let stage = row()
-                .w_full()
+            // The frame and the transport row under it, between the take list and the
+            // inspector; the timeline runs across the whole window below all three.
+            let preview = col()
                 .flex_1()
-                .min_h_0()
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .p(px(space::L))
-                        .child(self.canvas(l)),
-                )
-                .when(l.beside, |el| {
-                    el.child(
-                        col()
-                            .id("look-scroll")
-                            .overflow_y_scroll()
-                            .w(px(size::INSPECTOR))
-                            .h_full()
-                            .flex_none()
-                            .p(px(space::L))
-                            .border_l_1()
-                            .border_color(Tone::Border)
-                            .child(self.inspector(cx)),
-                    )
-                });
-            // The playhead and the take's actions run under the frame and the
-            // inspector, where the timeline will grow.
-            let scrub = self.scrub_bar(cx);
-            let actions = self.action_bar(None, cx);
-            let bottom = (scrub.is_some() || actions.is_some()).then(|| {
+                .min_w_0()
+                .h_full()
+                .p(px(space::L))
+                .gap(px(space::M))
+                .child(self.canvas(l))
+                .children(self.transport_row(cx));
+            let inspector = l.beside.then(|| {
                 col()
-                    .w_full()
+                    .id("look-scroll")
+                    .overflow_y_scroll()
+                    .w(px(size::INSPECTOR))
+                    .h_full()
                     .flex_none()
-                    .px(px(space::L))
-                    .py(px(space::M))
-                    .gap(px(space::S))
-                    .border_t_1()
+                    .p(px(space::L))
+                    .border_l_1()
                     .border_color(Tone::Border)
-                    .children(scrub)
-                    .children(actions)
+                    .child(self.inspector(cx))
             });
             div()
                 .id("desk")
                 .size_full()
                 .flex()
-                .flex_row()
-                .children(sidebar)
+                .flex_col()
                 .child(
-                    col()
+                    row()
+                        .w_full()
                         .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(stage)
-                        .children(bottom),
+                        .min_h_0()
+                        .children(sidebar)
+                        .child(preview)
+                        .children(inspector),
                 )
+                .children(self.timeline_panel(cx))
         } else {
             div()
                 .id("desk")
@@ -508,50 +512,88 @@ impl Studio {
                         .p(px(space::L))
                         .gap(px(space::M))
                         .child(self.canvas(l))
-                        .children(self.scrub_bar(cx))
-                        .children(self.action_bar(Some(&self.scroll), cx))
+                        .children(self.transport_row(cx))
+                        .children(self.timeline_panel(cx))
                         .child(self.inspector(cx).py(px(space::S)))
                         .child(self.take_list(cx)),
                 )
         }
     }
-    /// The window's last line: what just happened, or how far the export is. Every
-    /// message about an export, from progress to the result, lands here.
-    fn status_line(&self) -> Stateful<Div> {
-        let (text, tone) = match &self.export_watch {
-            Some(watch) => (watch.summary(), Tone::TextMuted),
-            None => (
+    /// The toast over the frame: how far the export is, or what just happened.
+    /// Every message about an export, from progress to the result, lands here.
+    fn toast(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let (text, tone, progress) = match &self.export_watch {
+            Some(watch) => (
+                watch.summary(),
+                Tone::Text,
+                Some(watch.progress().fraction()),
+            ),
+            None if self.message.visible() => (
                 self.message.text.clone(),
                 match self.message.level {
-                    Level::Info => Tone::TextMuted,
+                    Level::Info => Tone::Text,
                     Level::Warning => Tone::Warning,
                     Level::Error => Tone::Danger,
                 },
+                None,
             ),
+            None => return None,
         };
-        row()
-            .id("status")
-            .role(Role::Status)
-            .aria_label(text.clone())
-            .w_full()
-            .min_h(px(size::STATUS))
-            .flex_none()
-            .px(px(space::L))
-            .py(px(space::XS))
-            .border_t_1()
-            .border_color(Tone::Border)
-            .gap(px(space::M))
-            .child(small(text, tone).min_w_0().flex_1())
-            .when_some(self.export_watch.as_ref(), |el, watch| {
-                el.child(
-                    Progress::new("export-progress")
-                        .xsmall()
-                        .value(watch.progress().fraction() * 100.)
-                        .accessibility_label("Export progress")
-                        .w(px(size::PROGRESS))
-                        .flex_none(),
-                )
-            })
+        Some(
+            row()
+                .id("toast")
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .max_w(px(size::TOAST))
+                .min_w_0()
+                .px(px(space::M))
+                .py(px(space::S))
+                .gap(px(space::M))
+                .rounded(px(radius::LARGE))
+                .bg(Tone::Overlay.hsla())
+                .border_1()
+                .border_color(Tone::BorderStrong)
+                .shadow_md()
+                .child(small(text, tone).min_w_0().flex_1())
+                .map(|el| match progress {
+                    Some(fraction) => el.child(
+                        Progress::new("export-progress")
+                            .xsmall()
+                            .value(fraction * 100.)
+                            .accessibility_label("Export progress")
+                            .w(px(size::PROGRESS))
+                            .flex_none(),
+                    ),
+                    None => el.child(
+                        Button::new("toast-close")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .accessibility_label("Dismiss")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.message = Notice::default();
+                                cx.notify();
+                            })),
+                    ),
+                }),
+        )
+    }
+    /// Wake the window when the toast is due to fade, so it leaves without input.
+    fn arm_toast(&mut self, cx: &mut Context<Self>) {
+        if self.toast_timer.is_some() || !self.message.visible() {
+            return;
+        }
+        if let Some(left) = self.message.left() {
+            let timer = cx.background_executor().clone();
+            self.toast_timer = Some(cx.spawn(async move |this, cx| {
+                timer.timer(left).await;
+                this.update(cx, |s, cx| {
+                    s.toast_timer = None;
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
     }
 }
 impl Render for Studio {
@@ -563,7 +605,8 @@ impl Render for Studio {
         let (vw, vh): (f32, f32) = (viewport.width.into(), viewport.height.into());
         let l = layout::Layout::new(vw, vh);
         self.fit_still(l, vw, vh, w.scale_factor(), cx);
-        self.fit_lane(l, vw);
+        self.fit_lane(vw);
+        self.arm_toast(cx);
         self.sync_scrub(w, cx);
         let desk = if self.recording().is_some() {
             self.desk
@@ -575,6 +618,7 @@ impl Render for Studio {
         };
         col()
             .id("studio")
+            .relative()
             .role(Role::Application)
             .aria_label("Floe")
             .track_focus(&self.focus)
@@ -631,6 +675,23 @@ impl Render for Studio {
             }))
             .child(self.top_bar(l, cx))
             .child(div().flex_1().min_h_0().w_full().child(desk))
-            .child(self.status_line())
+            // Toasts float over the bottom of the frame, above the transport row and
+            // the timeline in the wide layout.
+            .children(self.toast(cx).map(|toast| {
+                let lift = if l.wide {
+                    size::TIMELINE + size::ACTION_BAR + space::M + space::L + space::S
+                } else {
+                    space::L
+                };
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(lift))
+                    .px(px(space::L))
+                    .flex()
+                    .justify_center()
+                    .child(toast)
+            }))
     }
 }

@@ -62,7 +62,12 @@ impl Studio {
             let inspector = if l.beside { size::INSPECTOR } else { 0. };
             (
                 width - sidebar - inspector - 2. * space::L,
-                height - size::TOP_BAR - size::STATUS - size::BOTTOM - 2. * space::L,
+                height
+                    - size::TOP_BAR
+                    - size::TIMELINE
+                    - size::ACTION_BAR
+                    - space::M
+                    - 2. * space::L,
             )
         } else {
             (width - 2. * space::L, l.canvas_h)

@@ -54,58 +54,35 @@ impl Studio {
         )
     }
 
-    /// Facts about the selected take and what can be done with it. `scroll` is the
-    /// scrolling column in the stacked layout, so keyboard focus stays in view.
-    pub(super) fn action_bar(
-        &self,
-        scroll: Option<&ScrollHandle>,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let take = self.selected()?;
-        let busy = self.busy();
-        let mut facts = Vec::new();
-        // The length is in the top bar beside the take's name.
-        if let Some(info) = take.info {
-            facts.push(format!("{} fps", info.fps));
+    /// Show the MP4 in its folder, or the take's source before any export. Beside the
+    /// take's name in the top bar.
+    pub(super) fn show_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        self.selected()?;
+        if self.recording().is_some() {
+            return None;
         }
-        if let Some((w, h)) = take.size {
-            facts.push(format!("{w}×{h}"));
-        }
-        let facts = row().flex_1().min_w_0().gap(px(space::S)).child(
-            text(facts.join(" · "), Tone::TextMuted)
-                .min_w_0()
-                .truncate(),
-        );
-        let keep_in_view = |focus: &FocusHandle, control: AnyElement| match scroll {
-            Some(scroll) => focus::reveal(scroll, focus, control).into_any_element(),
-            None => control,
+        let (tip, label) = if self.output.is_some() {
+            ("Show the MP4 in its folder", "Show MP4")
+        } else {
+            ("Show the source in its folder", "Show source")
         };
-        let show = Button::new("show")
-            .ghost()
-            .label(if self.output.is_some() {
-                "Show MP4"
-            } else {
-                "Show source"
-            })
-            .w(px(size::ACTION))
-            .track_focus(&self.show_focus)
-            .disabled(busy)
-            .on_click(cx.listener(|s, _, _, cx| s.reveal(cx)));
-        Some(
-            row()
-                .w_full()
-                .min_h(px(size::ACTION_BAR))
-                .flex_none()
-                .flex_wrap()
-                .gap(px(space::S))
-                .child(facts)
-                .child(keep_in_view(&self.show_focus, show.into_any_element())),
-        )
+        Some(shortcut(
+            "show-tip",
+            tip,
+            None,
+            Button::new("show")
+                .ghost()
+                .icon(IconName::FolderOpen)
+                .accessibility_label(label)
+                .track_focus(&self.show_focus)
+                .disabled(self.busy())
+                .on_click(cx.listener(|s, _, _, cx| s.reveal(cx))),
+        ))
     }
 
     /// Export, at the right end of the top bar while a take is selected. While
     /// exporting, the same button keeps its place, size and look and becomes Cancel;
-    /// progress is in the status line.
+    /// progress is in a toast over the frame.
     pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         self.selected()?;
         let exporting = self.export_watch.is_some();
