@@ -247,8 +247,21 @@ fn render(
         FrameLayout::new(w as usize, h as usize, &scene).with_source(dw as usize, dh as usize);
     log.stage = "start_decoder";
     let partial = job.join("render.partial.mp4");
+    let mut decoder = program("ffmpeg");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        /// Process creation flag that runs the decoder above normal priority.
+        const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+        // The decoder converts every frame to RGBA on one thread. On its own it runs
+        // at ~200 fps, but while compose and x264 keep every core busy that thread
+        // waits its turn and the whole export slows to its pace. It needs ~3 ms a
+        // frame, so running it first costs compose little. creation_flags replaces
+        // the previous value: retain CREATE_NO_WINDOW.
+        decoder.creation_flags(crate::tools::CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS);
+    }
     let mut decode = Process(
-        program("ffmpeg")
+        decoder
             .args(["-v", "error", "-xerror", "-nostdin"])
             .arg("-i")
             .current_dir(dir)
