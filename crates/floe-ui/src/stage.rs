@@ -8,7 +8,9 @@ impl Studio {
             .w_full()
             .items_center()
             .justify_center()
-            .bg(Tone::Canvas)
+            // The composed frame brings its own backdrop; the well only shows behind
+            // hints, so a frame never sits in black bars.
+            .when(self.review.is_none(), |el| el.bg(Tone::Canvas))
             .rounded(px(radius::LARGE))
             .overflow_hidden()
             .map(|el| {
@@ -101,9 +103,29 @@ impl Studio {
                 .disabled(self.recording().is_some())
                 .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx))),
         );
-        // Record is the window's commit action; without capture, Export takes its place.
+        Some(
+            row()
+                .w_full()
+                .min_h(px(size::ACTION_BAR))
+                .flex_none()
+                .flex_wrap()
+                .gap(px(space::S))
+                .child(facts)
+                .child(keep_in_view(&self.show_focus, show.into_any_element()))
+                .child(keep_in_view(
+                    &self.preview_focus,
+                    preview.into_any_element(),
+                )),
+        )
+    }
+
+    /// Export, at the right end of the top bar while a take is selected. While
+    /// exporting, the same button keeps its place, size and look and becomes Cancel;
+    /// progress is in the status line.
+    pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        self.selected()?;
         let exporting = self.export_watch.is_some();
-        let export = shortcut(
+        Some(shortcut(
             "export-tip",
             if exporting {
                 "Stop the export. Nothing is saved."
@@ -112,15 +134,7 @@ impl Studio {
             },
             Some(if exporting { "escape" } else { "e" }),
             Button::new("export")
-                .map(|b| {
-                    if self.supported {
-                        b.secondary()
-                    } else {
-                        b.primary()
-                    }
-                })
-                // While exporting, the same button keeps its place, size and look and
-                // becomes Cancel; progress is in the status line.
+                .primary()
                 .label(if exporting { "Cancel" } else { "Export MP4" })
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
@@ -135,21 +149,6 @@ impl Studio {
                         s.render_take(cx)
                     }
                 })),
-        );
-        Some(
-            row()
-                .w_full()
-                .min_h(px(size::ACTION_BAR))
-                .flex_none()
-                .flex_wrap()
-                .gap(px(space::S))
-                .child(facts)
-                .child(keep_in_view(&self.show_focus, show.into_any_element()))
-                .child(keep_in_view(
-                    &self.preview_focus,
-                    preview.into_any_element(),
-                ))
-                .child(keep_in_view(&self.export_focus, export.into_any_element())),
-        )
+        ))
     }
 }

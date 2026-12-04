@@ -9,14 +9,16 @@ pub struct PreviewFrame {
     pub rgba: Vec<u8>,
 }
 
-/// The frame shown at `at` seconds into the take in `dir`, with `scene` applied. Times
-/// outside the take land on its first or last frame; `PreviewFrame::time` is the start
-/// of the frame that was decoded.
-pub fn preview(dir: &Path, scene: &Scene, at: f64) -> io::Result<PreviewFrame> {
+/// The frame shown at `at` seconds into the take in `dir`, with `scene` applied, at
+/// most `max` pixels: the studio asks for the size it shows the frame at, so the frame
+/// is resampled once, as export does, and never scaled again on screen. Times outside
+/// the take land on its first or last frame; `PreviewFrame::time` is the start of the
+/// frame that was decoded.
+pub fn preview(dir: &Path, scene: &Scene, at: f64, max: (u32, u32)) -> io::Result<PreviewFrame> {
     let take = Take::read(dir)?;
     let input = dir.join("source.mkv");
     let source = probe(&input)?;
-    let (width, height) = render::output_size(source.w, source.h, Some((960, 540)));
+    let (width, height) = render::output_size(source.w, source.h, Some(max));
     // Unlike a thumbnail of the raw source, this shows the exported crop and pointer.
     let fps = take.frame_rate() as f64;
     let time = frame_time(at, source.duration, fps);
@@ -35,7 +37,7 @@ pub fn preview(dir: &Path, scene: &Scene, at: f64) -> io::Result<PreviewFrame> {
             "-frames:v",
             "1",
             "-vf",
-            &format!("scale={width}:{height}"),
+            &format!("scale={width}:{height}:flags=area"),
             "-pix_fmt",
             "rgba",
             "-threads",
