@@ -12,6 +12,8 @@ gpui::assets::icon_assets!(
         Pause,
         Play,
         Settings,
+        SkipBack,
+        SkipForward,
         X
     ]
 );

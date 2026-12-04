@@ -150,12 +150,19 @@ pub mod size {
     pub const ACTION_BAR: f32 = 32.;
     /// Height of the timeline across the bottom of the window: its padding, the
     /// scrubber row and the lanes. Fixed, so the frame area is known before layout.
-    pub const TIMELINE: f32 = super::space::M + SCRUB + super::space::S + LANE + super::space::M;
-    /// Height of the scrubber row. The slider control is taller than its track, so it
-    /// is centred in this row instead of setting the timeline's height.
-    pub const SCRUB: f32 = 20.;
+    pub const TIMELINE: f32 = super::space::M
+        + RULER
+        + super::space::XS
+        + CLIP
+        + super::space::XS
+        + LANE
+        + super::space::M;
+    /// Time labels and ticks along the top of the timeline.
+    pub const RULER: f32 = 20.;
+    /// The take as one clip on the timeline.
+    pub const CLIP: f32 = 28.;
     /// Height of a timeline lane under the scrubber.
-    pub const LANE: f32 = 20.;
+    pub const LANE: f32 = 24.;
     /// Narrowest block that fits a label such as "1.75×".
     pub const LANE_LABEL: f32 = 44.;
     /// The frame never gets shorter than this.
