@@ -463,6 +463,7 @@ fn taps(start: f32, span: f32, out: usize, src: usize) -> Filter {
 }
 
 mod render;
+mod yuv;
 pub use render::{ExportProgress, export, export_with};
 
 #[cfg(test)]

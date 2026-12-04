@@ -102,10 +102,15 @@ impl Studio {
                 .on_click(cx.listener(|s, _, w, cx| s.request_review(w, cx))),
         );
         // Record is the window's commit action; without capture, Export takes its place.
+        let exporting = self.export_watch.is_some();
         let export = shortcut(
             "export-tip",
-            "Export a new MP4. The take is not changed.",
-            Some("e"),
+            if exporting {
+                "Stop the export. Nothing is saved."
+            } else {
+                "Export a new MP4. The take is not changed."
+            },
+            Some(if exporting { "escape" } else { "e" }),
             Button::new("export")
                 .map(|b| {
                     if self.supported {
@@ -114,17 +119,22 @@ impl Studio {
                         b.primary()
                     }
                 })
-                // While exporting, the same button keeps its place, size and look:
-                // a spinner and the percent, inert like any loading button.
-                .label(match &self.export_watch {
-                    Some(watch) => SharedString::from(format!("{}%", watch.progress().percent())),
-                    None => SharedString::from("Export MP4"),
-                })
-                .loading(self.export_watch.is_some())
+                // While exporting, the same button keeps its place, size and look and
+                // becomes Cancel; progress is in the status line.
+                .label(if exporting { "Cancel" } else { "Export MP4" })
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
-                .disabled(self.recording().is_some())
-                .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
+                .disabled(
+                    self.recording().is_some()
+                        || self.export_watch.as_ref().is_some_and(|w| w.cancelling()),
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if s.exporting() {
+                        s.cancel_export(cx)
+                    } else {
+                        s.render_take(cx)
+                    }
+                })),
         );
         Some(
             row()

@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
-    settings::Settings,
+    settings::{Quality, Settings},
     take::{ReadError, fresh_dir},
 };
 use std::{
+    ops::ControlFlow,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -48,6 +49,8 @@ struct JobLog {
     submitted: u64,
     stage: &'static str,
     compose_time: Duration,
+    /// Colour conversion to and from the 4:2:0 frames on the pipes.
+    convert_time: Duration,
     /// Where the pipeline waited, to tell which stage holds an export back.
     stream: StreamTimes,
 }
@@ -76,6 +79,7 @@ impl JobLog {
             submitted: 0,
             stage: "metadata",
             compose_time: Duration::ZERO,
+            convert_time: Duration::ZERO,
             stream: StreamTimes::default(),
         })
     }
@@ -93,9 +97,10 @@ impl JobLog {
         );
         let enc = writeln!(
             self.render,
-            "floe render: {outcome} frames_submitted={} compose_ms={} {} export_elapsed_ms={elapsed}",
+            "floe render: {outcome} frames_submitted={} compose_ms={} convert_ms={} {} export_elapsed_ms={elapsed}",
             self.submitted,
             self.compose_time.as_millis(),
+            self.convert_time.as_millis(),
             self.stream
         );
         dec.and(enc)
@@ -110,16 +115,59 @@ pub fn export(
     override_scene: Option<Scene>,
     settings: &Settings,
 ) -> io::Result<PathBuf> {
-    export_with(dir, override_scene, settings, |_| {})
+    export_with(dir, override_scene, settings, |_| ControlFlow::Continue(()))
 }
 
 /// `export`, reporting progress after every frame. `on_progress` runs on the thread
-/// that called this.
+/// that called this; returning `Break` cancels the export, which then fails with
+/// `ErrorKind::Interrupted` and leaves nothing behind.
+///
+/// Exports always encode with libx264. Screen recordings are mostly still, which
+/// x264 compresses far better than the GPU encoders at the same quality, and it is
+/// fast enough not to hold an export back once frames reach it as 4:2:0.
 pub fn export_with(
     dir: &Path,
     override_scene: Option<Scene>,
     settings: &Settings,
-    mut on_progress: impl FnMut(ExportProgress),
+    mut on_progress: impl FnMut(ExportProgress) -> ControlFlow<()>,
+) -> io::Result<PathBuf> {
+    attempt(dir, override_scene, settings, &mut on_progress)
+}
+
+/// libx264 options for an export at `quality`. Frames arrive as limited-range
+/// BT.709 4:2:0 and are tagged that way, so players show the colours as composed.
+pub(super) fn x264_args(quality: Quality) -> Vec<String> {
+    let (crf, preset) = quality.export_crf();
+    let crf = crf.to_string();
+    // `-threads 0` lets x264 use every core; four threads held 1080p60 to ~44 fps.
+    [
+        "-c:v", "libx264", "-threads", "0", "-preset", preset, "-crf", &crf,
+    ]
+    .into_iter()
+    .chain(["-pix_fmt", "yuv420p"])
+    .chain(COLOUR_TAGS)
+    .map(str::to_owned)
+    .collect()
+}
+
+/// How the 4:2:0 frames sent to the encoder are coded.
+const COLOUR_TAGS: [&str; 8] = [
+    "-color_range",
+    "tv",
+    "-colorspace",
+    "bt709",
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+];
+
+/// One render in its own job directory.
+fn attempt(
+    dir: &Path,
+    override_scene: Option<Scene>,
+    settings: &Settings,
+    on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
     // Do not let fresh_dir create an absent take just to log the error.
     if !fs::metadata(dir)?.is_dir() {
@@ -128,14 +176,15 @@ pub fn export_with(
     let start = Instant::now();
     let job = fresh_dir(&dir.join("renders"))?;
     let mut log = JobLog::open(&job)?;
-    let result = render(
-        dir,
-        &job,
-        override_scene,
-        settings,
-        &mut log,
-        &mut on_progress,
-    );
+    let result = render(dir, &job, override_scene, settings, &mut log, on_progress);
+    if let Err(e) = &result
+        && e.kind() == io::ErrorKind::Interrupted
+    {
+        // A cancelled export is not a failure to inspect; it leaves no trace.
+        drop(log);
+        let _ = fs::remove_dir_all(&job);
+        return result;
+    }
     let logged = log.finish(&result, start);
     let output = result.map_err(|e| err(format!("{e}. Inspect {}", job.display())))?;
     logged.map_err(|e| {
@@ -152,7 +201,7 @@ fn render(
     override_scene: Option<Scene>,
     settings: &Settings,
     log: &mut JobLog,
-    on_progress: &mut dyn FnMut(ExportProgress),
+    on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
     let take = Take::read(dir).map_err(|e| match e {
         ReadError::Open(e) => err(format!("Opening take.json: {e}")),
@@ -178,7 +227,7 @@ fn render(
     let (w, h) = output_size(src.w, src.h, settings.resolution.bounds());
     let dims = format!("{w}x{h}");
     let fps = rate as f32;
-    let (crf, preset) = settings.quality.export_crf();
+    let encoder_args = x264_args(settings.quality);
     let expected = (src.duration * fps as f64).round() as u64;
     writeln!(
         log.decode,
@@ -187,8 +236,9 @@ fn render(
     )?;
     writeln!(
         log.render,
-        "floe render: size={dims} fps={rate} preset={preset} crf={crf} audio={} expected_frames_approx={expected}",
-        src.audio
+        "floe render: size={dims} fps={rate} audio={} expected_frames_approx={expected} args={}",
+        src.audio,
+        encoder_args.join(" ")
     )?;
     let motion = Motion::new(&take.pointer, &scene, src.duration, src.duration, fps);
     let (dw, dh) = decode_size(src.w, src.h, w, h, &scene);
@@ -197,9 +247,23 @@ fn render(
         FrameLayout::new(w as usize, h as usize, &scene).with_source(dw as usize, dh as usize);
     log.stage = "start_decoder";
     let partial = job.join("render.partial.mp4");
+    let mut decoder = program("ffmpeg");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        /// Process creation flag that runs the decoder above normal priority.
+        const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+        // The decoder converts every frame to RGBA on one thread. On its own it runs
+        // at ~200 fps, but while compose and x264 keep every core busy that thread
+        // waits its turn and the whole export slows to its pace. It needs ~3 ms a
+        // frame, so running it first costs compose little. creation_flags replaces
+        // the previous value: retain CREATE_NO_WINDOW.
+        decoder.creation_flags(crate::tools::CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS);
+    }
     let mut decode = Process(
-        program("ffmpeg")
-            .args(["-v", "error", "-xerror", "-nostdin", "-i"])
+        decoder
+            .args(["-v", "error", "-xerror", "-nostdin"])
+            .arg("-i")
             .current_dir(dir)
             .arg("source.mkv")
             .args([
@@ -223,7 +287,8 @@ fn render(
     log.stage = "start_encoder";
     let mut encoder = program("ffmpeg");
     encoder
-        .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "rgba"])
+        .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "yuv420p"])
+        .args(COLOUR_TAGS)
         .args(["-video_size", &dims, "-framerate", &rate.to_string()])
         .args(["-i", "pipe:0"]);
     if src.audio {
@@ -236,10 +301,7 @@ fn render(
     }
     let mut encode = Process(
         encoder
-            // `-threads 0` lets x264 use every core. With compose on all cores the encoder
-            // became the slowest stage, and four threads held 1080p60 to ~44 fps.
-            .args(["-c:v", "libx264", "-threads", "0", "-preset", preset])
-            .args(["-crf", &crf.to_string(), "-pix_fmt", "yuv420p"])
+            .args(&encoder_args)
             .args(["-movflags", "+faststart"])
             .current_dir(job)
             .arg("render.partial.mp4")
@@ -248,12 +310,13 @@ fn render(
             .spawn()?,
     );
     log.stage = "stream";
-    let frame_len = dw as usize * dh as usize * 4;
-    let out_len = w as usize * h as usize * 4;
+    let (dw, dh, w, h) = (dw as usize, dh as usize, w as usize, h as usize);
+    // Composed in RGBA, then converted for the encoder; reused every frame.
+    let mut composed = vec![0; w * h * 4];
     let streamed = stream(
         decode.0.stdout.take().unwrap(),
         encode.0.stdin.take().unwrap(),
-        (frame_len, out_len),
+        (dw * dh * 4, yuv::frame_len(w, h)),
         |index, frame, out| {
             let t = index as f64 / fps as f64;
             let start = Instant::now();
@@ -262,15 +325,18 @@ fn render(
                 motion.camera(t),
                 motion.cursor(t),
                 scene.cursor.size,
-                out,
+                &mut composed,
             );
-            log.compose_time += start.elapsed();
+            let composed_at = Instant::now();
+            yuv::from_rgba(&composed, w, h, out);
+            log.compose_time += composed_at - start;
+            log.convert_time += composed_at.elapsed();
             log.decoded = index + 1;
             log.submitted = index + 1;
             on_progress(ExportProgress {
                 frames: index + 1,
                 expected,
-            });
+            })
         },
     );
     log.stream = streamed?;
@@ -331,13 +397,14 @@ impl std::fmt::Display for StreamTimes {
 /// so the decoder, compose (here, on every core) and the encoder work at the same
 /// time; neither pipe waits for compose. Buffers go round through bounded channels,
 /// so at most `IN_FLIGHT` frames of each size exist. When any side fails the others
-/// stop, and the error of the side that failed is returned. On success, returns the
+/// stop, and the error of the side that failed is returned. `compose` returning
+/// `Break` stops the stream with `ErrorKind::Interrupted`. On success, returns the
 /// frame count and where each stage waited.
 pub(super) fn stream(
     decoder: impl Read + Send,
     encoder: impl Write + Send,
     (frame_len, out_len): (usize, usize),
-    mut compose: impl FnMut(u64, &[u8], &mut [u8]),
+    mut compose: impl FnMut(u64, &[u8], &mut [u8]) -> ControlFlow<()>,
 ) -> io::Result<StreamTimes> {
     let (decoded_tx, decoded_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
     let (free_frame_tx, free_frame_rx) = mpsc::sync_channel::<Vec<u8>>(IN_FLIGHT);
@@ -378,6 +445,7 @@ pub(super) fn stream(
             Ok(write)
         });
         let mut times = StreamTimes::default();
+        let mut cancelled = false;
         loop {
             let start = Instant::now();
             let Ok(frame) = decoded_rx.recv() else {
@@ -389,7 +457,10 @@ pub(super) fn stream(
                 break;
             };
             times.wait_encode += decoded.elapsed();
-            compose(times.frames, &frame, &mut out);
+            if compose(times.frames, &frame, &mut out).is_break() {
+                cancelled = true;
+                break;
+            }
             times.frames += 1;
             let composed = Instant::now();
             if composed_tx.send(out).is_err() {
@@ -403,6 +474,12 @@ pub(super) fn stream(
         let panicked = |side| err(format!("Frame {side} stopped unexpectedly"));
         let read = reader.join().unwrap_or_else(|_| Err(panicked("reader")));
         let wrote = writer.join().unwrap_or_else(|_| Err(panicked("writer")));
+        if cancelled {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Export cancelled",
+            ));
+        }
         (times.read, times.write) = (read?, wrote?);
         Ok(times)
     })
