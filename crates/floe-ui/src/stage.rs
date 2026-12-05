@@ -40,7 +40,7 @@ impl Studio {
                 }
             });
         if self.take.is_some() && self.recording().is_none() {
-            return well.child(self.frame_view());
+            return well.child(self.frame_view(cx));
         }
         // Without a take, the well says how to start.
         well.when(
@@ -57,7 +57,7 @@ impl Studio {
     /// would then replace one picture with another. The still is drawn one image pixel
     /// per screen pixel: it is composed for the frame area, and scaling it again on
     /// screen, even by a percent, blurs text.
-    fn frame_view(&self) -> Stateful<Div> {
+    fn frame_view(&self, cx: &Context<Self>) -> Stateful<Div> {
         let scale = self.still_scale.max(0.5);
         let take = self.selected();
         let thumb = take.and_then(|t| t.thumb.clone());
@@ -158,6 +158,8 @@ impl Studio {
             .max_h_full()
             .child(placeholder)
             .children(still)
+            // Messages sit inside the frame, clear of its bottom edge.
+            .children(self.toast_layer(space::L, cx))
     }
 
     /// Show the MP4 in its folder, or the take's source before any export. Beside the
