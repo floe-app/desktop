@@ -150,13 +150,8 @@ pub mod size {
     pub const ACTION_BAR: f32 = 32.;
     /// Height of the timeline across the bottom of the window: its padding, the
     /// scrubber row and the lanes. Fixed, so the frame area is known before layout.
-    pub const TIMELINE: f32 = super::space::M
-        + RULER
-        + super::space::XS
-        + CLIP
-        + super::space::XS
-        + LANE
-        + super::space::M;
+    pub const TIMELINE: f32 =
+        super::space::M + RULER + super::space::S + CLIP + super::space::S + LANE + super::space::L;
     /// Time labels and ticks along the top of the timeline.
     pub const RULER: f32 = 20.;
     /// The take as one clip on the timeline.

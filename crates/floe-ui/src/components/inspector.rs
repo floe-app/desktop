@@ -15,7 +15,7 @@ pub fn section(title: &'static str) -> Div {
 pub fn slider_row(name: &'static str, value: String, slider: impl IntoElement) -> Div {
     col()
         .w_full()
-        .gap(px(space::XS))
+        .gap(px(space::S))
         .child(
             row()
                 .w_full()

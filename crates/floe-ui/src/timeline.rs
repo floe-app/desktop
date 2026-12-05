@@ -404,7 +404,7 @@ impl Studio {
             .aria_label(format!("Playhead, {}", timecode(playhead.time())))
             .relative()
             .w_full()
-            .gap(px(space::XS))
+            .gap(px(space::S))
             .child(probe)
             .child(self.ruler(duration))
             .child(self.clip_lane(duration, cx))
@@ -435,7 +435,8 @@ impl Studio {
                 .w_full()
                 .h(px(size::TIMELINE))
                 .flex_none()
-                .py(px(space::M))
+                .pt(px(space::M))
+                .pb(px(space::L))
                 .when(inset, |el| {
                     el.px(px(space::L)).border_t_1().border_color(Tone::Border)
                 })
