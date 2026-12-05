@@ -189,135 +189,35 @@ impl Studio {
     }
 
     /// Export, at the right end of the top bar while a take is selected. While
-    /// exporting, the button keeps its place, size and corners and fills with
-    /// progress like a bar, with a quiet Cancel beside it.
+    /// exporting, the same button keeps its place, size and look and becomes Cancel;
+    /// progress is in a toast over the frame.
     pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         self.selected()?;
-        if let Some(watch) = &self.export_watch {
-            let fraction = watch.progress().fraction().clamp(0., 1.);
-            let label = watch.short();
-            let meter = div()
-                .id("export-progress")
-                .role(Role::ProgressIndicator)
-                .aria_label(watch.summary())
-                .relative()
-                .w(px(size::ACTION))
-                .h(px(size::ACTION_BAR))
-                .flex_none()
-                .rounded(px(radius::CONTROL))
-                .bg(Tone::AccentSubtle)
-                .child(row().relative().size_full().justify_center().child(mono(
-                    label.clone(),
-                    font::SMALL,
-                    Tone::Text,
-                )))
-                .child(progress_fill(fraction, label));
-            let cancel = shortcut(
-                "export-cancel-tip",
-                "Stop the export. Nothing is saved.",
-                Some("escape"),
-                Button::new("export-cancel")
-                    .ghost()
-                    .label("Cancel")
-                    .track_focus(&self.export_focus)
-                    .disabled(watch.cancelling())
-                    .on_click(cx.listener(|s, _, _, cx| s.cancel_export(cx))),
-            );
-            return Some(
-                row()
-                    .id("export")
-                    .gap(px(space::XS))
-                    .child(meter)
-                    .child(cancel),
-            );
-        }
+        let exporting = self.export_watch.is_some();
         Some(shortcut(
             "export-tip",
-            "Export a new MP4. The take is not changed.",
-            Some("e"),
+            if exporting {
+                "Stop the export. Nothing is saved."
+            } else {
+                "Export a new MP4. The take is not changed."
+            },
+            Some(if exporting { "escape" } else { "e" }),
             Button::new("export")
                 .primary()
-                .label("Export MP4")
+                .label(if exporting { "Cancel" } else { "Export MP4" })
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
-                .disabled(self.recording().is_some())
-                .on_click(cx.listener(|s, _, _, cx| s.render_take(cx))),
+                .disabled(
+                    self.recording().is_some()
+                        || self.export_watch.as_ref().is_some_and(|w| w.cancelling()),
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if s.exporting() {
+                        s.cancel_export(cx)
+                    } else {
+                        s.render_take(cx)
+                    }
+                })),
         ))
-    }
-}
-
-/// The done part of the Export button: a solid accent fill from the left edge,
-/// shaped by the button's own corners, with the label redrawn on it in the
-/// on-accent colour. The fill clips that copy of the label, so each half of the
-/// text stays readable on its own background.
-fn progress_fill(fraction: f32, label: String) -> Div {
-    let full = size::ACTION;
-    let r = radius::CONTROL;
-    let (width, left, right) = fill_shape(fraction, full, r);
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .bottom_0()
-        .w(px(width))
-        .overflow_hidden()
-        .bg(Tone::Accent)
-        .rounded_tl(px(left))
-        .rounded_bl(px(left))
-        .rounded_tr(px(right))
-        .rounded_br(px(right))
-        .child(
-            row()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(px(full))
-                .h_full()
-                .justify_center()
-                .child(mono(label, font::SMALL, Tone::OnAccent)),
-        )
-}
-
-/// Width and corner radii of a fill that is `fraction` of a `full`-wide button
-/// with corner radius `r`. The left corners follow the button's; the right
-/// corners stay square until the fill reaches the button's own right corners,
-/// then round with them, so the full fill is exactly the button's shape.
-fn fill_shape(fraction: f32, full: f32, r: f32) -> (f32, f32, f32) {
-    let width = (fraction.clamp(0., 1.) * full).round();
-    let half = width / 2.;
-    let left = r.min(half);
-    let right = (r - (full - width)).clamp(0., r).min(half);
-    (width, left, right)
-}
-
-#[cfg(test)]
-mod fill_tests {
-    use super::fill_shape;
-
-    #[test]
-    fn empty_fill_has_no_width() {
-        assert_eq!(fill_shape(0., 112., 6.), (0., 0., 0.));
-    }
-
-    #[test]
-    fn a_partial_fill_rounds_only_its_left_corners() {
-        assert_eq!(fill_shape(0.5, 112., 6.), (56., 6., 0.));
-    }
-
-    #[test]
-    fn a_full_fill_is_the_button_shape() {
-        assert_eq!(fill_shape(1., 112., 6.), (112., 6., 6.));
-    }
-
-    #[test]
-    fn the_right_corners_round_in_the_last_radius() {
-        let (_, _, right) = fill_shape(109. / 112., 112., 6.);
-        assert_eq!(right, 3.);
-    }
-
-    #[test]
-    fn a_tiny_fill_never_has_corners_wider_than_itself() {
-        let (width, left, right) = fill_shape(4. / 112., 112., 6.);
-        assert_eq!((width, left, right), (4., 2., 0.));
     }
 }

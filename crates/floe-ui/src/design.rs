@@ -130,6 +130,8 @@ pub mod size {
     pub const TOP_BAR: f32 = 48.;
     /// Width of the take list beside the frame.
     pub const SIDEBAR: f32 = 248.;
+    /// Export progress in its toast.
+    pub const PROGRESS: f32 = 160.;
     /// Widest a toast grows before its message wraps.
     pub const TOAST: f32 = 480.;
     /// Window width from which the inspector has its own column beside the frame.

@@ -21,7 +21,7 @@ use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::Scene;
 use gpui::assets::IconName;
-use gpui::component::Sizable as _;
+use gpui::component::{Sizable as _, progress::Progress};
 use gpui::{
     component::{
         Disableable, WindowExt,
@@ -539,14 +539,22 @@ impl Studio {
     /// The toast over the frame: how far the export is, or what just happened.
     /// Every message about an export, from progress to the result, lands here.
     fn toast(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        if !self.message.visible() {
-            return None;
-        }
-        let text = self.message.text.clone();
-        let tone = match self.message.level {
-            Level::Info => Tone::Text,
-            Level::Warning => Tone::Warning,
-            Level::Error => Tone::Danger,
+        let (text, tone, progress) = match &self.export_watch {
+            Some(watch) => (
+                watch.summary(),
+                Tone::Text,
+                Some(watch.progress().fraction()),
+            ),
+            None if self.message.visible() => (
+                self.message.text.clone(),
+                match self.message.level {
+                    Level::Info => Tone::Text,
+                    Level::Warning => Tone::Warning,
+                    Level::Error => Tone::Danger,
+                },
+                None,
+            ),
+            None => return None,
         };
         Some(
             row()
@@ -556,7 +564,12 @@ impl Studio {
                 .max_w(px(size::TOAST))
                 .min_w_0()
                 .pl(px(space::L))
-                .pr(px(space::S))
+                // The close button brings its own padding; the progress bar does not.
+                .pr(px(if progress.is_some() {
+                    space::L
+                } else {
+                    space::S
+                }))
                 .py(px(space::S))
                 .gap(px(space::M))
                 .rounded(px(radius::LARGE))
@@ -565,19 +578,30 @@ impl Studio {
                 .border_color(Tone::BorderStrong)
                 .shadow_md()
                 .child(ui::text(text, tone).min_w_0().flex_1())
-                .child(
-                    Button::new("toast-close")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::X)
-                        .accessibility_label("Dismiss")
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.message = Notice::default();
-                            cx.notify();
-                        })),
-                ),
+                .map(|el| match progress {
+                    Some(fraction) => el.child(
+                        Progress::new("export-progress")
+                            .xsmall()
+                            .value(fraction * 100.)
+                            .accessibility_label("Export progress")
+                            .w(px(size::PROGRESS))
+                            .flex_none(),
+                    ),
+                    None => el.child(
+                        Button::new("toast-close")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .accessibility_label("Dismiss")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.message = Notice::default();
+                                cx.notify();
+                            })),
+                    ),
+                }),
         )
     }
+
     /// The toast centred over the bottom of its container, `lift` above the bottom.
     fn toast_layer(&self, lift: f32, cx: &Context<Self>) -> Option<Div> {
         self.toast(cx).map(|toast| {

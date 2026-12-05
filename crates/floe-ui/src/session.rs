@@ -31,22 +31,6 @@ impl ExportWatch {
     }
     /// The status line while exporting: how far, and how long is left once the pace
     /// is known.
-    /// The Export button's text while exporting: how far, and the time left once the
-    /// pace is known.
-    pub(super) fn short(&self) -> String {
-        if self.cancelling() {
-            return "Cancelling\u{2026}".to_owned();
-        }
-        let progress = self.progress();
-        match progress.remaining(self.started.elapsed()) {
-            Some(left) => format!(
-                "{}% \u{00b7} {}",
-                progress.percent(),
-                library::clock(left.as_secs().max(1))
-            ),
-            None => format!("{}%", progress.percent()),
-        }
-    }
     pub(super) fn summary(&self) -> String {
         if self.cancelling() {
             return "Cancelling export…".to_owned();
