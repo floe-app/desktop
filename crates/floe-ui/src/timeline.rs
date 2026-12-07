@@ -141,11 +141,9 @@ impl Studio {
         }
     }
 
-    /// Save the trim with the rest of the look.
+    /// Save the trim with the rest of the look, as one step that can be undone.
     fn save_trim(&mut self, cx: &mut Context<Self>) {
-        if let Some(dir) = self.take.clone() {
-            self.save_scene(dir, self.scene.clone(), cx);
-        }
+        self.commit_scene(cx);
         cx.notify();
     }
 
@@ -437,9 +435,7 @@ impl Studio {
                 .flex_none()
                 .pt(px(space::M))
                 .pb(px(space::L))
-                .when(inset, |el| {
-                    el.px(px(space::L)).border_t_1().border_color(Tone::Border)
-                })
+                .when(inset, |el| el.px(px(space::L)))
                 .child(track),
         )
     }
