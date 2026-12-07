@@ -580,12 +580,15 @@ impl Studio {
         vec![shade().left_0().w(at(from)), shade().left(at(to)).right_0()]
     }
 
-    /// Read the open take's zoom segments again, after it opens or its look changes.
+    /// Plan the open take's zoom segments again, after it opens or its look changes.
+    /// They come from the pointer track read when the take opened, as export plans them.
     pub(super) fn refresh_zooms(&mut self) {
         self.zooms = self
-            .take
-            .as_deref()
-            .and_then(|dir| floe_capture::zoom_segments(dir, &self.scene()).ok())
+            .pointer
+            .as_ref()
+            .map(|(pointer, duration)| {
+                floe_core::auto_zoom_segments(pointer, &self.scene.zoom, *duration, 1)
+            })
             .unwrap_or_default();
     }
 

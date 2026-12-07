@@ -24,7 +24,8 @@ pub use monitor::{Monitor, monitors};
 pub use recording::{CaptureRate, Recording, State, supported};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 pub use take::{
-    Take, TakeHead, TakeInfo, default_library, read_head, save_scene, take_info, take_started,
+    OpenedTake, Take, TakeHead, TakeInfo, default_library, open_take, read_head, save_scene,
+    take_info, take_started,
 };
 
 use std::io;

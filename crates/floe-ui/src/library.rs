@@ -285,21 +285,62 @@ impl Studio {
 
     /// Open the selected take: its look, the playhead and the still. `render` calls this
     /// whenever the selection has moved, so every way a take becomes selected is
-    /// covered, including a new recording and a take that disappeared.
+    /// covered, including a new recording and a take that disappeared. The take is
+    /// read in the background; until it arrives its look is locked.
     pub(super) fn open_take(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.opened = self.take.clone();
         self.reader.forget();
         self.clear_review(w, cx);
-        let head = match self.take.as_deref().map(floe_capture::read_head) {
-            None => None,
-            Some(Ok(head)) => Some(head),
-            Some(Err(e)) => {
-                self.message = Notice::warning(format!("Take unavailable: {e}"));
-                None
-            }
+        self.pointer = None;
+        self.zooms.clear();
+        let Some(dir) = self.take.clone() else {
+            self.opening = false;
+            self.take_read(None, w, cx);
+            return;
         };
-        let info = head.as_ref().map(|head| head.info);
-        self.apply_look(head.map_or_else(Scene::default, |head| head.scene), w, cx);
+        self.opening = true;
+        let job = cx.background_executor().spawn({
+            let dir = dir.clone();
+            async move { floe_capture::open_take(&dir) }
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let opened = job.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                // Another take opened meanwhile; it reads its own.
+                if s.opened.as_ref() != Some(&dir) {
+                    return;
+                }
+                s.opening = false;
+                let opened = match opened {
+                    Ok(opened) => Some(opened),
+                    Err(e) => {
+                        s.message = Notice::warning(format!("Take unavailable: {e}"));
+                        None
+                    }
+                };
+                s.take_read(opened, w, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Show the take just read, or an empty studio when there is none.
+    fn take_read(
+        &mut self,
+        opened: Option<floe_capture::OpenedTake>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let info = opened.as_ref().map(|o| o.head.info);
+        let scene = match opened {
+            Some(o) => {
+                self.pointer = Some((o.pointer, o.head.info.duration));
+                o.head.scene
+            }
+            None => Scene::default(),
+        };
+        self.apply_look(scene, w, cx);
         self.place_playhead(info, w, cx);
         self.refresh_zooms();
         self.show_still(cx);

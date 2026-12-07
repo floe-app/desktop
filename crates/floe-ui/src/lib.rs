@@ -145,6 +145,12 @@ pub struct Studio {
     still_scale: f32,
     /// The open take's zoom segments, as export plans them from its clicks.
     zooms: Vec<floe_core::ZoomSegment>,
+    /// The open take's pointer track and length, read once when it opens, so zooms
+    /// are planned again in memory whenever the look changes.
+    pointer: Option<(floe_core::CursorTrack, f64)>,
+    /// The selected take is being read in the background; its look cannot change or
+    /// export until it arrives.
+    opening: bool,
     /// Window scale the take thumbnails were read for.
     thumb_scale: f32,
     /// Laid-out width of the timeline lanes in pixels, for which blocks fit a label.
@@ -277,6 +283,8 @@ impl Studio {
             still_size: (960, 540),
             still_scale: 1.,
             zooms: Vec::new(),
+            pointer: None,
+            opening: false,
             lane_px: 0.,
             thumb_scale: 0.,
             play: None,
