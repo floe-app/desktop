@@ -131,13 +131,7 @@ fn play<T>(
             break;
         }
         let mut rgba = vec![0; width as usize * height as usize * 4];
-        layout.compose(
-            &decoded,
-            motion.camera(time),
-            motion.cursor(time),
-            scene.cursor.size,
-            &mut rgba,
-        );
+        layout.compose_frame(&decoded, &motion, time, scene.cursor.size, &mut rgba);
         let frame = convert(PreviewFrame {
             width,
             height,
