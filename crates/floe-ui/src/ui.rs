@@ -29,7 +29,7 @@ pub fn text(value: impl Into<SharedString>, tone: Tone) -> Div {
 pub fn strong(value: impl Into<SharedString>) -> Div {
     text(value, Tone::Text).font_weight(FontWeight::MEDIUM)
 }
-/// Notes, the status line and the take list heading.
+/// Notes and the take list heading.
 pub fn small(value: impl Into<SharedString>, tone: Tone) -> Div {
     styled_text(value, font::SMALL, tone)
 }
