@@ -204,7 +204,13 @@ impl Studio {
             Some(if exporting { "escape" } else { "e" }),
             Button::new("export")
                 .primary()
-                .label(if exporting { "Cancel" } else { "Export MP4" })
+                .when(!exporting, |b| b.icon(IconName::Upload))
+                .label(if exporting { "Cancel" } else { "Export" })
+                .accessibility_label(if exporting {
+                    "Cancel the export"
+                } else {
+                    "Export MP4"
+                })
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
                 .disabled(

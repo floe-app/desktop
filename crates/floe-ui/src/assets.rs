@@ -14,6 +14,7 @@ gpui::assets::icon_assets!(
         Settings,
         SkipBack,
         SkipForward,
+        Upload,
         X
     ]
 );

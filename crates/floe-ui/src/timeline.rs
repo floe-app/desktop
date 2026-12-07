@@ -437,9 +437,7 @@ impl Studio {
                 .flex_none()
                 .pt(px(space::M))
                 .pb(px(space::L))
-                .when(inset, |el| {
-                    el.px(px(space::L)).border_t_1().border_color(Tone::Border)
-                })
+                .when(inset, |el| el.px(px(space::L)))
                 .child(track),
         )
     }
