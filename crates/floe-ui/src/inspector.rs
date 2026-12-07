@@ -35,10 +35,88 @@ impl Studio {
         }
     }
 
-    /// Show `scene` as the look of the take just opened.
+    /// Show `scene` as the look of the take just opened, with nothing to undo.
     pub(super) fn apply_look(&mut self, scene: Scene, w: &mut Window, cx: &mut Context<Self>) {
+        self.history = history::History::new(scene.clone());
         self.scene = scene;
         self.look.sync(&self.scene, w, cx);
+    }
+
+    /// Save the scene into the open take as one step that can be undone. A drag that
+    /// ends where it started saves nothing.
+    pub(super) fn commit_scene(&mut self, cx: &mut Context<Self>) {
+        if !self.history.commit(&self.scene) {
+            return;
+        }
+        if let Some(dir) = self.take.clone() {
+            self.save_scene(dir, self.scene.clone(), cx);
+        }
+    }
+
+    /// Undo (`back`) or redo one change to the look or the trim: the scene is saved
+    /// into the take again, and the sliders, zooms, playhead and still follow it.
+    pub(super) fn step_history(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.style_locked() || self.take.is_none() || self.trimming.is_some() {
+            return;
+        }
+        let state = if back {
+            self.history.undo()
+        } else {
+            self.history.redo()
+        };
+        let Some(scene) = state else {
+            return;
+        };
+        self.scene = scene;
+        self.look.sync(&self.scene, w, cx);
+        if let Some(dir) = self.take.clone() {
+            self.save_scene(dir, self.scene.clone(), cx);
+        }
+        self.refresh_zooms();
+        self.clamp_to_kept();
+        self.show_still(cx);
+        cx.notify();
+    }
+
+    /// Undo and Redo in the top bar, while a take is open.
+    pub(super) fn history_buttons(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        if self.selected().is_none() || self.recording().is_some() {
+            return Vec::new();
+        }
+        let locked = self.style_locked();
+        let button = |back: bool| {
+            let (id, tip_id, tip, keys, icon, enabled) = if back {
+                (
+                    "undo",
+                    "undo-tip",
+                    "Undo",
+                    "secondary-z",
+                    IconName::Undo2,
+                    self.history.can_undo(),
+                )
+            } else {
+                (
+                    "redo",
+                    "redo-tip",
+                    "Redo",
+                    "secondary-shift-z",
+                    IconName::Redo2,
+                    self.history.can_redo(),
+                )
+            };
+            shortcut(
+                tip_id,
+                tip,
+                Some(keys),
+                Button::new(id)
+                    .ghost()
+                    .icon(icon)
+                    .accessibility_label(tip)
+                    .disabled(locked || !enabled)
+                    .on_click(cx.listener(move |s, _, w, cx| s.step_history(back, w, cx))),
+            )
+        };
+        vec![button(true), button(false)]
     }
 
     fn turn(&mut self, dial: Dial, e: &SliderEvent, cx: &mut Context<Self>) {
@@ -88,9 +166,7 @@ impl Studio {
 
     /// Save the look into the take and read the still again with it.
     fn restyled(&mut self, cx: &mut Context<Self>) {
-        if let Some(dir) = self.take.clone() {
-            self.save_scene(dir, self.scene.clone(), cx);
-        }
+        self.commit_scene(cx);
         self.refresh_zooms();
         self.show_still(cx);
     }

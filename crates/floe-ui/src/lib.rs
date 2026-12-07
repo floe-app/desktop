@@ -3,6 +3,7 @@ mod assets;
 mod components;
 mod design;
 mod focus;
+mod history;
 mod inspector;
 mod layout;
 mod library;
@@ -162,6 +163,8 @@ pub struct Studio {
     saving: bool,
     /// Looks waiting for that write, the newest per take.
     unsaved: Vec<(PathBuf, Scene)>,
+    /// Undo and redo for the open take's look and trim.
+    history: history::History<Scene>,
     activity: Activity,
     elapsed: Entity<Elapsed>,
     takes: Vec<library::TakeEntry>,
@@ -283,6 +286,7 @@ impl Studio {
             export_watch: None,
             saving: false,
             unsaved: vec![],
+            history: history::History::new(Scene::default()),
             activity: Activity::Idle,
             elapsed: cx.new(|_| Elapsed(0)),
             takes: vec![],
@@ -431,6 +435,7 @@ impl Studio {
             .min_w_0()
             .justify_end()
             .gap(px(space::XS))
+            .children(self.history_buttons(cx))
             .child(settings)
             .children(reason.map(|r| r.ml(px(space::S))))
             .child(div().w(px(space::XS)).flex_none())
@@ -729,6 +734,24 @@ impl Render for Studio {
                 }
                 if k.key == "," && m.secondary(cx) && !m.alt && !m.shift {
                     s.open_settings(w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                // Undo and redo: Ctrl+Z and Shift+Ctrl+Z (Cmd on macOS), and Ctrl+Y
+                // where that is the platform's redo.
+                if k.key == "z" && m.secondary(cx) && !m.alt {
+                    s.step_history(!m.shift, w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if k.key == "y"
+                    && m.control
+                    && !cfg!(target_os = "macos")
+                    && !m.alt
+                    && !m.shift
+                    && !m.platform
+                {
+                    s.step_history(false, w, cx);
                     cx.stop_propagation();
                     return;
                 }
