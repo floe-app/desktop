@@ -37,7 +37,8 @@ pub fn segment(id: impl Into<ElementId>, name: &'static str, selected: bool) -> 
             if selected {
                 el.bg(Tone::Raised).child(text(name, Tone::Text))
             } else {
-                el.hover(|style| style.bg(Tone::Hover)).child(text(name, Tone::TextMuted))
+                el.hover(|style| style.bg(Tone::Hover))
+                    .child(text(name, Tone::TextMuted))
             }
         })
 }
