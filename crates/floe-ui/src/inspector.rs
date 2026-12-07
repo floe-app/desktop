@@ -20,7 +20,7 @@ impl Studio {
     /// Recording and export read the look, so it cannot change under them. Reading the
     /// still does not lock it: a change made meanwhile is read once that frame lands.
     fn style_locked(&self) -> bool {
-        self.recording().is_some() || self.exporting()
+        self.recording().is_some() || self.exporting() || self.opening
     }
 
     /// Follow the sliders. A drag updates the numbers; letting go saves and redraws.
@@ -45,7 +45,8 @@ impl Studio {
     /// Save the scene into the open take as one step that can be undone. A drag that
     /// ends where it started saves nothing.
     pub(super) fn commit_scene(&mut self, cx: &mut Context<Self>) {
-        if !self.history.commit(&self.scene) {
+        // A take still being read would get the look of the one before it.
+        if self.opening || !self.history.commit(&self.scene) {
             return;
         }
         if let Some(dir) = self.take.clone() {

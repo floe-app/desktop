@@ -91,6 +91,29 @@ pub fn read_head(dir: &Path) -> io::Result<TakeHead> {
         },
     })
 }
+/// A take as the studio opens it: the head, and the pointer track the zoom lane is
+/// planned from, read in one pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenedTake {
+    pub head: TakeHead,
+    pub pointer: CursorTrack,
+}
+/// Read the take in `dir` for the studio. Call it off the UI thread: the pointer track
+/// of a long take is large.
+pub fn open_take(dir: &Path) -> io::Result<OpenedTake> {
+    let take = Take::read(dir)?;
+    let info = TakeInfo {
+        duration: take.duration,
+        fps: take.frame_rate(),
+    };
+    Ok(OpenedTake {
+        head: TakeHead {
+            scene: take.scene,
+            info,
+        },
+        pointer: take.pointer,
+    })
+}
 /// Write `scene` into the take in `dir`. Every other field of `take.json`, including
 /// ones this build does not know, is written back as it was.
 pub fn save_scene(dir: &Path, scene: &Scene) -> io::Result<()> {
@@ -249,6 +272,19 @@ mod tests {
             duration: 12.25,
             fps: 60,
         }
+    }
+
+    #[test]
+    fn an_opened_take_has_the_head_and_the_pointer_track() {
+        let root = Scratch::new("take-open");
+        let mut take = sample_take();
+        let at = floe_core::Vec2::new(0.25, 0.75);
+        take.pointer.push_click(1.5, at, floe_core::MouseButton::Left);
+        fs::write(root.join("take.json"), serde_json::to_vec(&take).unwrap()).unwrap();
+        let opened = open_take(&root).unwrap();
+        assert_eq!(opened.head, read_head(&root).unwrap());
+        assert_eq!(opened.pointer, take.pointer);
+        assert_eq!(opened.head.info.fps, 60);
     }
 
     #[test]
