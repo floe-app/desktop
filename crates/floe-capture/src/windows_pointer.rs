@@ -27,26 +27,40 @@ impl Desktop {
     }
 }
 
+/// Whether a button was pressed since the last poll, from whether it was down then
+/// and its `GetAsyncKeyState` now: the high bit says it is down, the low bit that it
+/// went down since the previous call. The low bit catches a tap that starts and ends
+/// between two polls; the high bit still counts a press when another program has
+/// already read the low bit.
+fn pressed(was_down: bool, state: i16) -> bool {
+    state & 1 != 0 || (state < 0 && !was_down)
+}
+
 #[cfg(windows)]
 pub(super) use platform::{PhysicalCoordinates, PointerSampler};
 
 #[cfg(windows)]
 mod platform {
-    use super::Desktop;
+    use super::{Desktop, pressed};
     use std::ffi::c_void;
     #[repr(C)]
     struct Point {
         x: i32,
         y: i32,
     }
-    /// `VK_LBUTTON`, the virtual-key code of the left mouse button.
+    /// `VK_LBUTTON` and `VK_RBUTTON`, the virtual-key codes of the physical left and
+    /// right mouse buttons.
     const VK_LBUTTON: i32 = 0x01;
+    const VK_RBUTTON: i32 = 0x02;
+    /// `SM_SWAPBUTTON`: non-zero when the primary button is the physical right one.
+    const SM_SWAPBUTTON: i32 = 23;
     /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`, a pseudo-handle that Windows defines as -4.
     const PER_MONITOR_AWARE_V2: isize = -4;
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetPhysicalCursorPos(point: *mut Point) -> i32;
         fn GetAsyncKeyState(button: i32) -> i16;
+        fn GetSystemMetrics(index: i32) -> i32;
         fn SetThreadDpiAwarenessContext(value: *mut c_void) -> *mut c_void;
     }
     pub(crate) struct PhysicalCoordinates(*mut c_void);
@@ -57,35 +71,45 @@ mod platform {
         }
     }
     pub(crate) struct PointerSampler {
-        left: bool,
+        /// The primary button was down at the last poll.
+        down: bool,
+        /// Virtual-key code of the physical button that is primary: the left one,
+        /// or the right one when the buttons are swapped for the left hand.
+        primary: i32,
         bounds: Desktop,
     }
     impl PointerSampler {
         pub fn new(monitor: &crate::Monitor) -> Self {
-            // SAFETY: GetAsyncKeyState takes the VK_LBUTTON constant.
-            unsafe {
-                Self {
-                    left: GetAsyncKeyState(VK_LBUTTON) < 0,
-                    bounds: Desktop {
-                        left: monitor.left,
-                        top: monitor.top,
-                        width: monitor.width as i32,
-                        height: monitor.height as i32,
-                    },
-                }
+            // GetAsyncKeyState reads physical buttons, so a swapped mouse clicks with
+            // the right one.
+            // SAFETY: GetSystemMetrics takes a documented index and has no other input.
+            let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+            let primary = if swapped { VK_RBUTTON } else { VK_LBUTTON };
+            // SAFETY: GetAsyncKeyState takes a virtual-key constant. This call also
+            // clears the low bit, so a press before the recording is not counted.
+            let down = unsafe { GetAsyncKeyState(primary) } < 0;
+            Self {
+                down,
+                primary,
+                bounds: Desktop {
+                    left: monitor.left,
+                    top: monitor.top,
+                    width: monitor.width as i32,
+                    height: monitor.height as i32,
+                },
             }
         }
         pub fn sample(&mut self) -> Option<(f32, f32, bool)> {
             let mut pos = Point { x: 0, y: 0 };
-            // SAFETY: valid stack output pointer; only the high bit of VK_LBUTTON is read.
-            let (ok, down) = unsafe {
+            // SAFETY: valid stack output pointer and a virtual-key constant.
+            let (ok, state) = unsafe {
                 (
                     GetPhysicalCursorPos(&mut pos) != 0,
-                    GetAsyncKeyState(VK_LBUTTON) < 0,
+                    GetAsyncKeyState(self.primary),
                 )
             };
-            let edge = down && !self.left;
-            self.left = down;
+            let edge = pressed(self.down, state);
+            self.down = state < 0;
             if !ok {
                 return None;
             }
@@ -108,6 +132,21 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_press_counts_once_and_a_tap_between_polls_still_counts() {
+        const DOWN: i16 = i16::MIN;
+        // Pressed since the last poll and still held.
+        assert!(pressed(false, DOWN | 1));
+        // Still held: no new press.
+        assert!(!pressed(true, DOWN));
+        // Up and down again between two polls of a held button.
+        assert!(pressed(true, DOWN | 1));
+        // Pressed and released between two polls.
+        assert!(pressed(false, 1));
+        // Another program read the low bit first: the held button still counts once.
+        assert!(pressed(false, DOWN));
+        assert!(!pressed(false, 0));
+    }
     #[test]
     fn pointer_keeps_both_ends_and_the_monitor_boundary_after_scaling() {
         let desktop = Desktop {
