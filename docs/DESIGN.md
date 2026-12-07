@@ -6,45 +6,55 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 
 - The studio does three things: start and stop a recording, show a take, and export it without changing the original.
 - The recording is the content. New takes have no background, padding or watermark, and the Floe mark never appears in an export.
-- Only show real frames. Before a take is decoded, the stage stays empty instead of showing a sample image. Labels distinguish a preview still, the raw source and a finished export.
+- Only show real frames. Before a take is decoded, the frame area pulses quietly instead of showing a sample image.
 - A shortcut shown in the app works in the current window. A feature the platform can't support is disabled with its reason, not shown as a working toggle.
-- Slow work stays off the UI thread. Recording does not generate thumbnails, decode takes, draw the pointer or compute the camera path. The elapsed time updates only as often as its displayed digits change.
+- Slow work stays off the UI thread. Opening a take, decoding frames and planning zooms run in the background. Recording does not generate thumbnails, decode takes, draw the pointer or compute the camera path. The elapsed time updates only as often as its displayed digits change.
 
 ## Layout
 
-- One window with no cards: a top bar, the takes list, the frame with one row of actions under it, and a status line.
-- From 820 px wide, the takes list is a sidebar next to the frame and only the list scrolls. In narrower windows the frame, its actions and the takes stack in one scrolling column, with the frame at 16:9.
-- Nothing shifts when state changes. Record has one fixed width for Record, Cancel, Stop and Saving…. The three take actions share one fixed width, so Show MP4, Reading…, Clear frame and Exporting… don't push their neighbours. The status line keeps its height when empty and wraps long messages. List rows reserve the edge that keyboard focus colours.
-- Floe adds no animations of its own. State changes are drawn immediately.
+- One window: a top bar, the take list on the left, the frame with the transport row under it, the inspector on the right, and the timeline across the bottom.
+- The top bar has three parts. On the left, the take list toggle and Show in folder. In the middle, the open take or the elapsed time of a recording, centred on the window. On the right, Undo, Redo, Settings, Record and Export.
+- From 820 px wide, the take list is a panel beside the frame and folds away with Ctrl+B. From 1100 px the inspector has its own panel on the right; between the two widths it sits in the left panel under the take list. In narrower windows everything stacks in one scrolling column.
+- The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three.
+- Events are reported in a toast over the bottom of the frame: a saved take with its measured frame rate, export progress, a finished export, an error.
+- Nothing shifts when state changes. Record and Export have fixed widths, so Stop, Cancel and Saving… don't push their neighbours. List rows reserve the edge that keyboard focus colours.
+
+## Motion
+
+- Motion is short and only shows that something changed. The still fades in over 150 ms, and the frame area pulses slowly while a still is read.
+- Nothing animates while recording.
 
 ## Colour
 
-- Surfaces are neutral near-black and step up in lightness: Canvas behind the frame, Surface for the window, then Hover, Raised (the selected take, secondary buttons) and RaisedHover. Menus and tooltips use Overlay.
-- Regions are separated by a single hairline, never by shadows.
+- Surfaces are neutral near-black and step up in lightness: Canvas behind the frame, Surface for the panels, then Hover, Raised (the selected take, secondary buttons) and RaisedHover. Menus, tooltips and toasts use Overlay.
+- Regions are separated by space and a single hairline. Toasts are the only element with a shadow.
 - Text has two levels: Text and TextMuted.
-- Teal is the only accent: the primary button, keyboard focus and switches that are on.
-- Red marks a live recording and nothing else. Errors (muted red) and warnings (amber) appear only as text, in the status line or, for a folder error, in Settings.
-- GPUI Kit components get the palette through `install_theme`, which maps every Kit colour to a token. A unit test checks every text and background pair the studio draws: 4.5:1 for text, 3:1 for the focus edge and the recording mark. Disabled controls are exempt.
+- Teal is the only accent: the primary button, keyboard focus, sliders and switches that are on, and zoom blocks on the timeline.
+- The clip on the timeline is the one warm colour, so the kept span reads apart from the zooms under it.
+- Red marks a live recording and nothing else. Errors (muted red) and warnings (amber) appear only as text, in toasts or, for a folder error, in Settings.
+- GPUI Kit components get the palette through `install_theme`, which maps every Kit colour to a token. A unit test checks every text and background pair the studio draws: 4.5:1 for text, 3:1 for the focus edge, the recording mark and timeline blocks. Disabled controls are exempt.
 
 ## Controls
 
-- There is one filled accent button on screen: Record, which becomes Stop in the same place.
-- Export is a secondary button. Where recording is unavailable, Export becomes the primary action and Record stays in place, disabled, with the reason next to it.
+- There is one filled accent button on screen: Export. Where recording is unavailable, Record stays in place, disabled, with the reason next to it.
+- Record is a secondary button with a red mark, and becomes Stop in the same place.
 - A selected take is shown by its fill alone, without a check mark or icon. There are no decorative icons.
 
 ## Type and spacing
 
-- The platform UI font (Segoe UI on Windows, the system font on macOS, Inter on Linux when installed) at 13 px. Notes and the status line use 12 px. Medium weight is used only for setting names. Line height is 1.4× the size.
-- The elapsed time and the takes folder path use a monospace font.
-- Spacing steps are 2, 4, 8, 12 and 16 px. Controls and rows have a 6 px radius, the frame and dialogs 10 px.
+- The platform UI font (Segoe UI Variable or Segoe UI on Windows, the system font on macOS, Inter on Linux when installed) at 13 px. Notes and the take list heading use 12 px. Medium weight is used only for setting names. Line height is 1.4× the size.
+- The elapsed time, timecodes and the takes folder path use a monospace font.
+- Spacing steps are 2, 4, 8, 12, 16 and 24 px. Controls and rows have a 6 px radius, the frame, toasts and dialogs 10 px, panels 12 px.
 
 ## Text
 
-- Say each thing once. Regions have no headings that repeat what the layout already shows, and the app doesn't describe state the window already shows.
-- The status line reports events: a saved take with its measured frame rate, a finished export, an error. Error messages say what happened and what to do next.
+- Say each thing once. The app doesn't describe state the window already shows.
+- Error messages say what happened and what did not change, then what to do next.
 - Controls with a shortcut have a tooltip that shows it.
 
 ## Keyboard
 
-- R starts and stops recording where capture is supported. P previews or clears a frame. E exports. Ctrl+, (Cmd+, on macOS) opens Settings.
-- The takes list is a single tab stop. Up, Down, Home and End move the selection.
+- R starts and stops recording where capture is supported. E exports, and Escape cancels a running export. Ctrl+, (Cmd+, on macOS) opens Settings.
+- Space plays and pauses. Left and Right move one frame, one second with Shift. Home and End go to the start and the end. I and O trim the start and the end at the playhead.
+- Ctrl+Z undoes and Shift+Ctrl+Z or Ctrl+Y redoes a change to the look or the trim. Ctrl+B folds the take list.
+- The take list is a single tab stop. Up, Down, Home and End move the selection.
