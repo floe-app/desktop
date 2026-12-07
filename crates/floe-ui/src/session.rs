@@ -29,7 +29,7 @@ impl ExportWatch {
             expected: self.expected.load(Ordering::Relaxed),
         }
     }
-    /// The status line while exporting: how far, and how long is left once the pace
+    /// The toast while exporting: how far, and how long is left once the pace
     /// is known.
     pub(super) fn summary(&self) -> String {
         if self.cancelling() {
@@ -53,7 +53,7 @@ fn export_summary(progress: ExportProgress, left: Option<Duration>) -> String {
     }
 }
 
-/// What the status line says when a take is saved: the measured rate, and a warning
+/// What the toast says when a take is saved: the measured rate, and a warning
 /// with a next step when it fell below the target.
 fn saved(rate: &CaptureRate, fallback: Option<&str>) -> Notice {
     let message = match rate.fps {

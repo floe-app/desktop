@@ -1,4 +1,4 @@
-//! Native, local recording studio. The top bar and status line never scroll.
+//! Native, local recording studio. The top bar and the timeline never scroll.
 mod assets;
 mod components;
 mod design;
@@ -179,7 +179,7 @@ pub struct Studio {
     message: Notice,
     /// Wakes the window when the toast is due to fade.
     toast_timer: Option<Task<()>>,
-    /// The takes folder could not be listed; the status line says why.
+    /// The takes folder could not be listed; a toast says why.
     unreadable: bool,
     review: Option<review::ReviewImage>,
     desk: Entity<Desk>,

@@ -46,9 +46,9 @@ pub enum Tone {
     OnAccent,
     /// A live recording: its mark and elapsed time. Nothing else is red.
     Record,
-    /// Errors in the status line.
+    /// Errors in toasts and Settings.
     Danger,
-    /// Warnings in the status line, such as a take below its target rate.
+    /// Warnings in toasts, such as a take below its target rate.
     Warning,
     /// Dims the window behind a dialog.
     Scrim,
@@ -123,7 +123,7 @@ impl From<Tone> for Fill {
 pub mod font {
     /// Everything that is not a note.
     pub const BODY: f32 = 13.;
-    /// Notes, the status line and the take list heading.
+    /// Notes and the take list heading.
     pub const SMALL: f32 = 12.;
     /// Line height as a multiple of the size, rounded to whole pixels.
     pub const LEADING: f32 = 1.4;
@@ -496,12 +496,15 @@ mod tests {
         }
     }
 
-    /// The elapsed time, the status line and the Settings error sit on Surface only;
-    /// Kit dialogs use the window background.
+    /// The elapsed time and the Settings error sit on Surface; Kit dialogs use the
+    /// window background. Warnings and errors also appear in toasts, on Overlay.
     #[test]
     fn state_colours_are_readable_where_they_are_drawn() {
         for fg in [Record, Danger, Warning] {
             assert_ratio(fg, opaque(Surface), 4.5, "on Surface");
+        }
+        for fg in [Danger, Warning] {
+            assert_ratio(fg, opaque(Overlay), 4.5, "on Overlay");
         }
     }
 
