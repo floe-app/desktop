@@ -44,8 +44,20 @@ pub enum Tone {
     AccentSubtle,
     /// Text on an accent fill.
     OnAccent,
-    /// A live recording: its mark and elapsed time. Nothing else is red.
+    /// A live recording: its mark and elapsed time, and the mark on Record. Nothing
+    /// else is red.
     Record,
+    /// Record's fill: a dark red tint, so the button reads as the one that records
+    /// while Export stays the one accent fill.
+    RecordButton,
+    RecordButtonHover,
+    RecordButtonPressed,
+    /// Stop while recording: solid red, the strongest thing in the window.
+    Stop,
+    StopHover,
+    StopPressed,
+    /// Text and the mark on Stop.
+    OnStop,
     /// Errors in toasts and Settings.
     Danger,
     /// Warnings in toasts, such as a take below its target rate.
@@ -84,6 +96,13 @@ impl Tone {
             Tone::AccentSubtle => (0x4fd1c5, 0.18),
             Tone::OnAccent => (0x06201d, 1.),
             Tone::Record => (0xff453a, 1.),
+            Tone::RecordButton => (0x3a1c1b, 1.),
+            Tone::RecordButtonHover => (0x452120, 1.),
+            Tone::RecordButtonPressed => (0x2e1716, 1.),
+            Tone::Stop => (0xd7322a, 1.),
+            Tone::StopHover => (0xc92f27, 1.),
+            Tone::StopPressed => (0xb82a22, 1.),
+            Tone::OnStop => (0xffffff, 1.),
             Tone::Danger => (0xf2726a, 1.),
             Tone::Warning => (0xe5b567, 1.),
             Tone::Scrim => (0x000000, 0.6),
@@ -321,7 +340,7 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
             (*fill, *hover, *active, *ink) =
                 (c(Accent), c(AccentHover), c(AccentPressed), c(OnAccent));
         }
-        // Secondary, and the info, success and warning variants Floe does not use.
+        // Secondary, and the info and success variants Floe does not use.
         for (fill, hover, active, ink) in [
             (
                 &mut k.secondary,
@@ -380,7 +399,8 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
         ] {
             (*fill, *hover, *active, *ink) = (c(Raised), c(RaisedHover), c(Hover), c(Text));
         }
-        // Floe has no destructive button; keep the variant on the neutral fills.
+        // Floe has no destructive button. Kit's danger variant is Record, red-tinted;
+        // its warning variant, set after the neutral variants above, is Stop.
         for (fill, hover, active, ink) in [
             (
                 &mut k.danger,
@@ -395,7 +415,28 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
                 &mut k.button_danger_foreground,
             ),
         ] {
-            (*fill, *hover, *active, *ink) = (c(Raised), c(RaisedHover), c(Hover), c(Danger));
+            (*fill, *hover, *active, *ink) = (
+                c(RecordButton),
+                c(RecordButtonHover),
+                c(RecordButtonPressed),
+                c(Text),
+            );
+        }
+        for (fill, hover, active, ink) in [
+            (
+                &mut k.warning,
+                &mut k.warning_hover,
+                &mut k.warning_active,
+                &mut k.warning_foreground,
+            ),
+            (
+                &mut k.button_warning,
+                &mut k.button_warning_hover,
+                &mut k.button_warning_active,
+                &mut k.button_warning_foreground,
+            ),
+        ] {
+            (*fill, *hover, *active, *ink) = (c(Stop), c(StopHover), c(StopPressed), c(OnStop));
         }
         k.red = c(Danger);
         k.green = c(Accent);
@@ -544,11 +585,23 @@ mod tests {
         }
     }
 
-    /// The red dot sits on Record's secondary fill, idle and hovered.
+    /// The red dot sits on Record's tinted fill, idle and hovered.
     #[test]
     fn the_record_dot_stands_out_on_its_button() {
-        for bg in [Raised, RaisedHover] {
+        for bg in [RecordButton, RecordButtonHover, RecordButtonPressed] {
             assert_ratio(Record, opaque(bg), 3., &format!("dot on {bg:?}"));
+        }
+    }
+
+    /// Labels on Record and on Stop in every state, and Stop against the top bar.
+    #[test]
+    fn labels_on_record_and_stop_are_readable() {
+        for bg in [RecordButton, RecordButtonHover, RecordButtonPressed] {
+            assert_ratio(Text, opaque(bg), 4.5, &format!("on {bg:?}"));
+        }
+        for bg in [Stop, StopHover, StopPressed] {
+            assert_ratio(OnStop, opaque(bg), 4.5, &format!("on {bg:?}"));
+            assert_ratio(bg, opaque(Canvas), 3., "on Canvas");
         }
     }
 

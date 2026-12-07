@@ -462,9 +462,9 @@ impl Studio {
             .child(title)
             .child(right)
     }
-    /// Record, which becomes Cancel, Stop and Saving… in the same place and width. A
-    /// red dot marks it as the button that records, so it needs no accent fill: the
-    /// one filled accent button stays Export.
+    /// Record, which becomes Cancel, Stop and Saving… in the same place and width.
+    /// Record is tinted red with a red dot, so it reads as the button that records
+    /// without a second accent fill beside Export. While recording, Stop is solid red.
     fn record_button(&self, cx: &Context<Self>) -> AnyElement {
         let (label, tip, enabled) = match self.phase() {
             Some(Phase::Starting) => ("Cancel", "Cancel recording start", true),
@@ -477,19 +477,22 @@ impl Studio {
             ),
         };
         // Stop shows a square, the other states the dot; Saving… shows the spinner.
+        let stop = self.phase() == Some(Phase::Recording);
         let mark = match self.phase() {
             Some(Phase::Saving) => None,
             Some(Phase::Recording) => Some(
                 div()
                     .size(px(size::DOT))
                     .rounded(px(space::XXS))
-                    .bg(Tone::Record)
+                    .bg(Tone::OnStop)
                     .flex_none(),
             ),
             _ => Some(record_mark().when(!enabled, |el| el.opacity(0.5))),
         };
+        // Kit's danger variant is themed as the tinted Record, its warning variant
+        // as the solid Stop (see `install_theme`).
         let button = Button::new("record")
-            .secondary()
+            .map(|b| if stop { b.warning() } else { b.danger() })
             .loading(self.phase() == Some(Phase::Saving))
             .disabled(!enabled)
             .w(px(size::RECORD))
