@@ -279,6 +279,7 @@ impl FrameLayout {
             .max(((view.y + view.h - 1.) * h).abs());
         if drift < 0.25 { Camera::IDENTITY } else { cam }
     }
+    #[cfg(test)]
     fn compose(&self, src: &[u8], cam: Camera, cursor: Option<Vec2>, size: f32, out: &mut [u8]) {
         self.compose_in_bands(src, cam, cursor, size, out, BAND_ROWS);
     }

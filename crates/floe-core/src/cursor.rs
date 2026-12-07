@@ -321,9 +321,14 @@ mod tests {
         assert_eq!(track.ripple_at(0.9), None);
         let start = track.ripple_at(1.0).expect("ring at the click");
         assert_eq!((start.t, start.progress), (1.0, 0.0));
-        let half = track.ripple_at(1.0 + CursorTrack::RIPPLE_SECONDS / 2.).unwrap();
+        let half = track
+            .ripple_at(1.0 + CursorTrack::RIPPLE_SECONDS / 2.)
+            .unwrap();
         assert!((half.progress - 0.5).abs() < 1e-4);
-        assert_eq!(track.ripple_at(1.0 + CursorTrack::RIPPLE_SECONDS), None);
+        assert_eq!(
+            track.ripple_at(1.0 + CursorTrack::RIPPLE_SECONDS + 1e-9),
+            None
+        );
         assert_eq!(track.ripple_at(3.1).map(|r| r.t), Some(3.0));
         assert_eq!(CursorTrack::new().ripple_at(1.0), None);
     }

@@ -288,8 +288,12 @@ impl Studio {
         let pointer = cfg!(windows);
         let pages = pointer.then(|| {
             segmented("inspector-pages", "Inspector pages").children(Page::ALL.map(|page| {
-                segment(("inspector-page", page as usize), page.name(), self.page == page)
-                    .on_click(cx.listener(move |s, _, _, cx| s.show_page(page, cx)))
+                segment(
+                    ("inspector-page", page as usize),
+                    page.name(),
+                    self.page == page,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| s.show_page(page, cx)))
             }))
         });
         let panel = panel.children(pages);
@@ -297,14 +301,12 @@ impl Studio {
         let page = if pointer { self.page } else { Page::Look };
         let controls = || col().w_full().gap(px(space::M));
         match page {
-            Page::Look => panel
-                .child(section("Background").child(swatches))
-                .child(
-                    section("Frame")
-                        .child(dial(Dial::Padding))
-                        .child(dial(Dial::Corners))
-                        .child(dial(Dial::Shadow)),
-                ),
+            Page::Look => panel.child(section("Background").child(swatches)).child(
+                section("Frame")
+                    .child(dial(Dial::Padding))
+                    .child(dial(Dial::Corners))
+                    .child(dial(Dial::Shadow)),
+            ),
             Page::Cursor => panel.child(
                 controls()
                     .child(dial(Dial::Cursor))
