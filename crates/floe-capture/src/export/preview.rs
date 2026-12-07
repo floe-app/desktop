@@ -59,13 +59,7 @@ pub fn preview(dir: &Path, scene: &Scene, at: f64, max: (u32, u32)) -> io::Resul
     let mut rgba = vec![0; width as usize * height as usize * 4];
     FrameLayout::new(width as usize, height as usize, scene)
         .with_source(dw as usize, dh as usize)
-        .compose(
-            &result.stdout,
-            motion.camera(time),
-            motion.cursor(time),
-            scene.cursor.size,
-            &mut rgba,
-        );
+        .compose_frame(&result.stdout, &motion, time, scene.cursor.size, &mut rgba);
     Ok(PreviewFrame {
         width,
         height,

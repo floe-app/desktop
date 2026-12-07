@@ -19,6 +19,27 @@ fn cursor_hotspot_is_visible_on_the_last_desktop_pixel() {
 }
 
 #[test]
+fn shown_clicks_draw_a_ring_that_fades_out() {
+    let (w, h) = (160, 90);
+    let mut pointer = CursorTrack::new();
+    pointer.push_sample(0., Vec2::new(0.5, 0.5));
+    pointer.push_sample(2., Vec2::new(0.5, 0.5));
+    pointer.push_click(1., Vec2::new(0.5, 0.5), floe_core::MouseButton::Left);
+    let source = vec![128; w * h * 4];
+    let frame = |click_ripple: bool, t: f64| {
+        let mut scene = Scene::default();
+        scene.cursor.click_ripple = click_ripple;
+        let motion = Motion::new(&pointer, &scene, 2., 2., 30.);
+        let mut out = vec![0; source.len()];
+        FrameLayout::new(w, h, &scene).compose_frame(&source, &motion, t, 1., &mut out);
+        out
+    };
+    assert!(frame(true, 1.15) != frame(false, 1.15), "a ring after the click");
+    assert!(frame(true, 0.9) == frame(false, 0.9), "no ring before the click");
+    assert!(frame(true, 1.9) == frame(false, 1.9), "the ring is gone");
+}
+
+#[test]
 fn full_bleed_matches_sampler_with_and_without_zoom_and_cursor() {
     let scene = Scene::default();
     let fast = FrameLayout::new(34, 26, &scene);
