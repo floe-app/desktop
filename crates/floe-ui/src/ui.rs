@@ -38,6 +38,16 @@ pub fn mono(value: impl Into<SharedString>, size: f32, tone: Tone) -> Div {
     styled_text(value, size, tone).font_family(mono_font())
 }
 
+/// A raised panel on the window's ground: the take list and the inspector. Its
+/// hairline edge, not a shadow, separates it from the window.
+pub fn panel() -> Div {
+    col()
+        .bg(Tone::Surface)
+        .rounded(px(radius::PANEL))
+        .border_1()
+        .border_color(Tone::Border)
+}
+
 /// The red mark beside the elapsed time of a live recording.
 pub fn record_mark() -> Div {
     div()

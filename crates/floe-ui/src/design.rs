@@ -15,9 +15,10 @@ use gpui::{
 /// is the most colourful thing in the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// Behind the recorded frame. The darkest surface.
+    /// The window behind the panels: the top bar, the stage around the frame and the
+    /// timeline. The darkest surface.
     Canvas,
-    /// The window: top bar, take list, status line and dialogs.
+    /// The take list and inspector panels, toasts' ground and dialogs.
     Surface,
     /// Hover fill on rows and quiet buttons; pressed fill on raised buttons.
     Hover,
@@ -51,6 +52,16 @@ pub enum Tone {
     Warning,
     /// Dims the window behind a dialog.
     Scrim,
+    /// The take's clip on the timeline: the one warm colour, so the kept span reads
+    /// apart from the zooms laid under it.
+    Clip,
+    ClipHover,
+    /// Text and icons on a clip.
+    OnClip,
+    /// A zoom block on the timeline: the accent, a step darker so the brighter
+    /// accent is left for hover and focus.
+    Zoom,
+    ZoomHover,
 }
 
 impl Tone {
@@ -76,6 +87,11 @@ impl Tone {
             Tone::Danger => (0xf2726a, 1.),
             Tone::Warning => (0xe5b567, 1.),
             Tone::Scrim => (0x000000, 0.6),
+            Tone::Clip => (0xe0a33e, 1.),
+            Tone::ClipHover => (0xebb75f, 1.),
+            Tone::OnClip => (0x2a1c06, 1.),
+            Tone::Zoom => (0x2aa197, 1.),
+            Tone::ZoomHover => (0x45c2b6, 1.),
         }
     }
 
@@ -125,45 +141,45 @@ pub mod space {
 
 /// Fixed sizes of chrome and controls in pixels.
 pub mod size {
+    use super::space;
     /// Window width from which the take list sits beside the frame.
     pub const WIDE: f32 = 820.;
     pub const TOP_BAR: f32 = 48.;
-    /// Width of the take list beside the frame.
-    pub const SIDEBAR: f32 = 248.;
+    /// Width of the take list panel beside the frame.
+    pub const SIDEBAR: f32 = 240.;
     /// Export progress in its toast.
     pub const PROGRESS: f32 = 160.;
     /// Widest a toast grows before its message wraps.
     pub const TOAST: f32 = 480.;
     /// Window width from which the inspector has its own column beside the frame.
     pub const FULL: f32 = 1100.;
-    /// Width of the inspector column.
+    /// Width of the inspector panel, without its rail.
     pub const INSPECTOR: f32 = 272.;
     /// One background swatch in the inspector.
-    pub const SWATCH: f32 = 32.;
+    pub const SWATCH: f32 = 40.;
     /// One take in the list: its thumbnail with 8 px above and below.
-    pub const ROW: f32 = 52.;
+    pub const ROW: f32 = THUMB_H + 2. * space::S;
     /// A take's thumbnail in the list, 16:9.
-    pub const THUMB_W: f32 = 64.;
-    pub const THUMB_H: f32 = 36.;
+    pub const THUMB_W: f32 = 80.;
+    pub const THUMB_H: f32 = 45.;
     /// Height of the transport row under the frame: the time, Play and the take's
     /// facts.
-    pub const ACTION_BAR: f32 = 32.;
+    pub const ACTION_BAR: f32 = 36.;
     /// Height of the timeline across the bottom of the window: its padding, the
-    /// scrubber row and the lanes. Fixed, so the frame area is known before layout.
-    pub const TIMELINE: f32 =
-        super::space::M + RULER + super::space::S + CLIP + super::space::S + LANE + super::space::L;
+    /// ruler and the lanes. Fixed, so the frame area is known before layout.
+    pub const TIMELINE: f32 = space::S + RULER + space::S + CLIP + space::S + LANE + space::M;
     /// Time labels and ticks along the top of the timeline.
-    pub const RULER: f32 = 20.;
-    /// The take as one clip on the timeline.
-    pub const CLIP: f32 = 28.;
-    /// Height of a timeline lane under the scrubber.
-    pub const LANE: f32 = 24.;
+    pub const RULER: f32 = 24.;
+    /// The take as one clip on the timeline: a name line over a facts line.
+    pub const CLIP: f32 = 40.;
+    /// Height of a timeline lane under the clip.
+    pub const LANE: f32 = 32.;
     /// Narrowest block that fits a label such as "1.75×".
-    pub const LANE_LABEL: f32 = 44.;
+    pub const LANE_LABEL: f32 = 56.;
     /// The frame never gets shorter than this.
     pub const CANVAS_MIN: f32 = 160.;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.
-    pub const RECORD: f32 = 96.;
+    pub const RECORD: f32 = 104.;
     /// Fixed width of Export, so Cancel does not move the controls beside it.
     pub const ACTION: f32 = 112.;
     /// The recording mark.
@@ -177,8 +193,10 @@ pub mod size {
 pub mod radius {
     /// Buttons, inputs, rows and keycaps.
     pub const CONTROL: f32 = 6.;
-    /// The frame and dialogs.
+    /// The frame, toasts and dialogs.
     pub const LARGE: f32 = 10.;
+    /// The take list and inspector panels.
+    pub const PANEL: f32 = 12.;
     /// Thumbnails in the take list.
     pub const THUMB: f32 = 4.;
 }
@@ -507,6 +525,26 @@ mod tests {
             assert_ratio(Accent, opaque(bg), 3., &format!("row edge on {bg:?}"));
         }
         assert_ratio(Record, opaque(Surface), 3., "mark on Surface");
+    }
+
+    /// Labels inside the timeline's blocks, in both states, and the blocks against
+    /// the window's ground they sit on.
+    #[test]
+    fn timeline_blocks_and_their_labels_are_readable() {
+        for (ink, fills) in [(OnClip, [Clip, ClipHover]), (OnAccent, [Zoom, ZoomHover])] {
+            for bg in fills {
+                assert_ratio(ink, opaque(bg), 4.5, &format!("on {bg:?}"));
+                assert_ratio(bg, opaque(Canvas), 3., "on Canvas");
+            }
+        }
+    }
+
+    /// The red dot sits on Record's secondary fill, idle and hovered.
+    #[test]
+    fn the_record_dot_stands_out_on_its_button() {
+        for bg in [Raised, RaisedHover] {
+            assert_ratio(Record, opaque(bg), 3., &format!("dot on {bg:?}"));
+        }
     }
 
     #[test]
