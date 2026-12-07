@@ -3,6 +3,7 @@ mod assets;
 mod components;
 mod design;
 mod focus;
+mod history;
 mod inspector;
 mod layout;
 mod library;
@@ -162,6 +163,8 @@ pub struct Studio {
     saving: bool,
     /// Looks waiting for that write, the newest per take.
     unsaved: Vec<(PathBuf, Scene)>,
+    /// Undo and redo for the open take's look and trim.
+    history: history::History<Scene>,
     activity: Activity,
     elapsed: Entity<Elapsed>,
     takes: Vec<library::TakeEntry>,
@@ -283,6 +286,7 @@ impl Studio {
             export_watch: None,
             saving: false,
             unsaved: vec![],
+            history: history::History::new(Scene::default()),
             activity: Activity::Idle,
             elapsed: cx.new(|_| Elapsed(0)),
             takes: vec![],
@@ -359,21 +363,26 @@ impl Studio {
     fn exporting(&self) -> bool {
         matches!(self.activity, Activity::Exporting)
     }
-    /// The take list toggle and what is open (or the recording) on the left; Settings,
-    /// Record/Stop and, once a take is selected, Export on the right.
+    /// Three parts on one line. On the left the take list toggle and Show in folder;
+    /// in the middle what is open, or the elapsed time of a recording; on the right
+    /// the tools, Record and Export. The sides share the width, so the title stays
+    /// centred on the window whatever the sides hold.
     fn top_bar(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
-        let state = row().flex_1().min_w_0().gap(px(space::S)).map(|el| {
-            if self.phase() == Some(Phase::Recording) {
-                el.child(record_mark()).child(self.elapsed.clone())
-            } else if !self.supported {
-                el.child(text(NO_CAPTURE, Tone::TextMuted).truncate())
-            } else if let Some(heading) = self.heading() {
-                el.child(text(heading, Tone::Text).min_w_0().truncate())
-            } else {
-                el
-            }
-        });
-        let state = state.children(self.show_button(cx));
+        let title = row()
+            .flex_none()
+            .max_w(relative(0.5))
+            .min_w_0()
+            .justify_center()
+            .gap(px(space::S))
+            .map(|el| {
+                if self.phase() == Some(Phase::Recording) {
+                    el.child(record_mark()).child(self.elapsed.clone())
+                } else if let Some(heading) = self.heading() {
+                    el.child(text(heading, Tone::Text).min_w_0().truncate())
+                } else {
+                    el
+                }
+            });
         // The take list folds away so the frame gets the width; only the wide layout
         // has it beside the frame.
         let toggle = l.wide.then(|| {
@@ -392,9 +401,20 @@ impl Studio {
                     } else {
                         IconName::PanelLeftOpen
                     })
+                    .accessibility_label(if self.takes_open {
+                        "Hide the take list"
+                    } else {
+                        "Show the take list"
+                    })
                     .on_click(cx.listener(|s, _, _, cx| s.toggle_takes(cx))),
             )
         });
+        let left = row()
+            .flex_1()
+            .min_w_0()
+            .gap(px(space::XS))
+            .children(toggle)
+            .children(self.show_button(cx));
         let settings = shortcut(
             "settings-tip",
             "Settings",
@@ -402,9 +422,39 @@ impl Studio {
             Button::new("settings")
                 .ghost()
                 .icon(IconName::Settings)
+                .accessibility_label("Settings")
                 .disabled(self.busy())
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx))),
         );
+        // Where capture is unavailable Record stays in place, disabled, and the
+        // reason sits beside it.
+        let reason =
+            (!self.supported).then(|| small(NO_CAPTURE, Tone::TextMuted).min_w_0().truncate());
+        let right = row()
+            .flex_1()
+            .min_w_0()
+            .justify_end()
+            .gap(px(space::XS))
+            .children(self.history_buttons(cx))
+            .child(settings)
+            .children(reason.map(|r| r.ml(px(space::S))))
+            .child(div().w(px(space::XS)).flex_none())
+            .child(self.record_button(cx))
+            .children(self.export_button(cx));
+        row()
+            .w_full()
+            .h(px(size::TOP_BAR))
+            .flex_none()
+            .px(px(space::S))
+            .gap(px(space::M))
+            .child(left)
+            .child(title)
+            .child(right)
+    }
+    /// Record, which becomes Cancel, Stop and Saving… in the same place and width. A
+    /// red dot marks it as the button that records, so it needs no accent fill: the
+    /// one filled accent button stays Export.
+    fn record_button(&self, cx: &Context<Self>) -> AnyElement {
         let (label, tip, enabled) = match self.phase() {
             Some(Phase::Starting) => ("Cancel", "Cancel recording start", true),
             Some(Phase::Recording) => ("Stop", "Stop recording", true),
@@ -415,19 +465,27 @@ impl Studio {
                 self.supported && !self.exporting(),
             ),
         };
-        // Export is the main action once a take is open; Record steps back beside it
-        // unless it is the only thing to do or a recording is under way.
-        let lead = self.phase().is_some() || self.selected().is_none();
+        // Stop shows a square, the other states the dot; Saving… shows the spinner.
+        let mark = match self.phase() {
+            Some(Phase::Saving) => None,
+            Some(Phase::Recording) => Some(
+                div()
+                    .size(px(size::DOT))
+                    .rounded(px(space::XXS))
+                    .bg(Tone::Record)
+                    .flex_none(),
+            ),
+            _ => Some(record_mark().when(!enabled, |el| el.opacity(0.5))),
+        };
         let button = Button::new("record")
-            .map(|b| if lead { b.primary() } else { b.secondary() })
-            .label(label)
+            .secondary()
             .loading(self.phase() == Some(Phase::Saving))
             .disabled(!enabled)
             .w(px(size::RECORD))
+            .children(mark)
+            .child(label)
             .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
-        // Where capture is unavailable Record stays in its place, disabled, and the
-        // reason beside it is the whole explanation: no tooltip, no shortcut.
-        let record = if self.supported {
+        if self.supported {
             shortcut(
                 "record-tip",
                 tip,
@@ -436,23 +494,11 @@ impl Studio {
             )
             .into_any_element()
         } else {
+            // The reason beside it is the whole explanation: no tooltip, no shortcut.
             button
                 .accessibility_label(format!("Record. {NO_CAPTURE}"))
                 .into_any_element()
-        };
-        row()
-            .w_full()
-            .h(px(size::TOP_BAR))
-            .flex_none()
-            .px(px(space::L))
-            .gap(px(space::S))
-            .border_b_1()
-            .border_color(Tone::Border)
-            .children(toggle)
-            .child(state)
-            .child(settings)
-            .child(record)
-            .children(self.export_button(cx))
+        }
     }
     fn toggle_takes(&mut self, cx: &mut Context<Self>) {
         self.takes_open = !self.takes_open;
@@ -463,7 +509,7 @@ impl Studio {
             // Below `size::FULL` the inspector lives in the sidebar, so the sidebar stays
             // even with the take list folded away.
             let sidebar = (self.takes_open || !l.beside).then(|| {
-                col()
+                panel()
                     .id("takes-scroll")
                     .track_scroll(&self.scroll)
                     .overflow_y_scroll()
@@ -472,34 +518,32 @@ impl Studio {
                     .flex_none()
                     .p(px(space::S))
                     .gap(px(space::XL))
-                    .border_r_1()
-                    .border_color(Tone::Border)
                     .when(self.takes_open, |el| el.child(self.take_list(cx)))
                     .when(!l.beside, |el| {
                         el.child(self.inspector(cx).px(px(space::S)).pb(px(space::S)))
                     })
             });
             // The frame and the transport row under it, between the take list and the
-            // inspector; the timeline runs across the whole window below all three.
+            // inspector, on the window's own ground; the timeline runs across the
+            // whole window below all three.
             let preview = col()
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .relative()
-                .p(px(space::L))
-                .gap(px(space::M))
+                .px(px(space::S))
+                .pt(px(space::S))
+                .gap(px(space::S))
                 .child(self.canvas(l, cx))
                 .children(self.transport_row(cx));
             let inspector = l.beside.then(|| {
-                col()
+                panel()
                     .id("look-scroll")
                     .overflow_y_scroll()
                     .w(px(size::INSPECTOR))
                     .h_full()
                     .flex_none()
                     .p(px(space::L))
-                    .border_l_1()
-                    .border_color(Tone::Border)
                     .child(self.inspector(cx))
             });
             div()
@@ -512,6 +556,7 @@ impl Studio {
                         .w_full()
                         .flex_1()
                         .min_h_0()
+                        .px(px(space::S))
                         .children(sidebar)
                         .child(preview)
                         .children(inspector),
@@ -531,8 +576,8 @@ impl Studio {
                         .child(self.canvas(l, cx))
                         .children(self.transport_row(cx))
                         .children(self.timeline_panel(false, cx))
-                        .child(self.inspector(cx).py(px(space::S)))
-                        .child(self.take_list(cx)),
+                        .child(panel().p(px(space::L)).child(self.inspector(cx)))
+                        .child(panel().p(px(space::S)).child(self.take_list(cx))),
                 )
         }
     }
@@ -660,7 +705,7 @@ impl Render for Studio {
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
-            .bg(Tone::Surface)
+            .bg(Tone::Canvas)
             .text_color(Tone::Text)
             .font_family(self.font)
             // Local transport keys; held keys must never start/stop multiple takes.
@@ -689,6 +734,24 @@ impl Render for Studio {
                 }
                 if k.key == "," && m.secondary(cx) && !m.alt && !m.shift {
                     s.open_settings(w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                // Undo and redo: Ctrl+Z and Shift+Ctrl+Z (Cmd on macOS), and Ctrl+Y
+                // where that is the platform's redo.
+                if k.key == "z" && m.secondary(cx) && !m.alt {
+                    s.step_history(!m.shift, w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if k.key == "y"
+                    && m.control
+                    && !cfg!(target_os = "macos")
+                    && !m.alt
+                    && !m.shift
+                    && !m.platform
+                {
+                    s.step_history(false, w, cx);
                     cx.stop_propagation();
                     return;
                 }

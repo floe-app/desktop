@@ -11,9 +11,12 @@ gpui::assets::icon_assets!(
         PanelLeftOpen,
         Pause,
         Play,
+        Redo2,
         Settings,
         SkipBack,
         SkipForward,
+        Undo2,
+        Upload,
         X
     ]
 );
