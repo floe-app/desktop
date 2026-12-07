@@ -164,7 +164,7 @@ impl Studio {
         self.recording().is_some()
     }
     pub(super) fn render_take(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.opening {
             return;
         }
         let Some(path) = self.take.clone() else {
