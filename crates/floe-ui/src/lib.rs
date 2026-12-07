@@ -145,6 +145,8 @@ pub struct Studio {
     still_scale: f32,
     /// The open take's zoom segments, as export plans them from its clicks.
     zooms: Vec<floe_core::ZoomSegment>,
+    /// The inspector page on screen.
+    page: inspector::Page,
     /// The open take's pointer track and length, read once when it opens, so zooms
     /// are planned again in memory whenever the look changes.
     pointer: Option<(floe_core::CursorTrack, f64)>,
@@ -283,6 +285,7 @@ impl Studio {
             still_size: (960, 540),
             still_scale: 1.,
             zooms: Vec::new(),
+            page: inspector::Page::default(),
             pointer: None,
             opening: false,
             lane_px: 0.,

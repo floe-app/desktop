@@ -1,6 +1,6 @@
 //! The look of the selected take, beside the frame. Every change is saved into the
 //! take and the still is read again with it.
-use super::components::{section, slider_row, swatch};
+use super::components::{section, segment, segmented, slider_row, swatch};
 use super::look::{BACKDROPS, Backdrop, Dial};
 use super::*;
 use floe_core::Smoothing;
@@ -8,6 +8,29 @@ use gpui::component::{
     slider::{Slider, SliderEvent},
     switch::Switch,
 };
+
+/// The inspector's pages. Each holds a few controls, so it fits a short window
+/// without a heading cut off at the panel's edge, and each has room to grow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Page {
+    /// Background and frame.
+    #[default]
+    Look,
+    Cursor,
+    Zoom,
+}
+
+impl Page {
+    const ALL: [Page; 3] = [Page::Look, Page::Cursor, Page::Zoom];
+
+    fn name(self) -> &'static str {
+        match self {
+            Page::Look => "Look",
+            Page::Cursor => "Cursor",
+            Page::Zoom => "Zoom",
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Toggle {
@@ -219,8 +242,16 @@ impl Studio {
             .on_click(cx.listener(move |s, checked: &bool, _, cx| s.flip(toggle, *checked, cx)))
     }
 
+    /// Show one page of the inspector.
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+            cx.notify();
+        }
+    }
+
     /// Background and framing everywhere; cursor and zoom only where the pointer is
-    /// recorded.
+    /// recorded, each on its own page.
     pub(super) fn inspector(&self, cx: &Context<Self>) -> Div {
         let panel = col().w_full().gap(px(space::XL));
         if self.take.is_none() {
@@ -253,26 +284,38 @@ impl Studio {
                     el.on_click(cx.listener(move |s, _, w, cx| s.pick_backdrop(b, w, cx)))
                 })
             }));
-        panel
-            .child(section("Background").child(swatches))
-            .child(
-                section("Frame")
-                    .child(dial(Dial::Padding))
-                    .child(dial(Dial::Corners))
-                    .child(dial(Dial::Shadow)),
-            )
-            .when(cfg!(windows), |el| {
-                el.child(
-                    section("Cursor")
-                        .child(dial(Dial::Cursor))
-                        .child(self.switch_for(Toggle::Smooth, locked, cx))
-                        .child(self.switch_for(Toggle::Ripple, locked, cx)),
-                )
+        // Only Windows records the pointer, so elsewhere the look is the only page.
+        let pointer = cfg!(windows);
+        let pages = pointer.then(|| {
+            segmented("inspector-pages", "Inspector pages").children(Page::ALL.map(|page| {
+                segment(("inspector-page", page as usize), page.name(), self.page == page)
+                    .on_click(cx.listener(move |s, _, _, cx| s.show_page(page, cx)))
+            }))
+        });
+        let panel = panel.children(pages);
+        // The page names its controls, so the cursor and zoom pages need no heading.
+        let page = if pointer { self.page } else { Page::Look };
+        let controls = || col().w_full().gap(px(space::M));
+        match page {
+            Page::Look => panel
+                .child(section("Background").child(swatches))
                 .child(
-                    section("Zoom")
-                        .child(self.switch_for(Toggle::Zoom, locked, cx))
-                        .child(dial(Dial::Zoom)),
-                )
-            })
+                    section("Frame")
+                        .child(dial(Dial::Padding))
+                        .child(dial(Dial::Corners))
+                        .child(dial(Dial::Shadow)),
+                ),
+            Page::Cursor => panel.child(
+                controls()
+                    .child(dial(Dial::Cursor))
+                    .child(self.switch_for(Toggle::Smooth, locked, cx))
+                    .child(self.switch_for(Toggle::Ripple, locked, cx)),
+            ),
+            Page::Zoom => panel.child(
+                controls()
+                    .child(self.switch_for(Toggle::Zoom, locked, cx))
+                    .child(dial(Dial::Zoom)),
+            ),
+        }
     }
 }
