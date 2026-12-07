@@ -34,8 +34,14 @@ fn shown_clicks_draw_a_ring_that_fades_out() {
         FrameLayout::new(w, h, &scene).compose_frame(&source, &motion, t, 1., &mut out);
         out
     };
-    assert!(frame(true, 1.15) != frame(false, 1.15), "a ring after the click");
-    assert!(frame(true, 0.9) == frame(false, 0.9), "no ring before the click");
+    assert!(
+        frame(true, 1.15) != frame(false, 1.15),
+        "a ring after the click"
+    );
+    assert!(
+        frame(true, 0.9) == frame(false, 0.9),
+        "no ring before the click"
+    );
     assert!(frame(true, 1.9) == frame(false, 1.9), "the ring is gone");
 }
 

@@ -279,7 +279,8 @@ mod tests {
         let root = Scratch::new("take-open");
         let mut take = sample_take();
         let at = floe_core::Vec2::new(0.25, 0.75);
-        take.pointer.push_click(1.5, at, floe_core::MouseButton::Left);
+        take.pointer
+            .push_click(1.5, at, floe_core::MouseButton::Left);
         fs::write(root.join("take.json"), serde_json::to_vec(&take).unwrap()).unwrap();
         let opened = open_take(&root).unwrap();
         assert_eq!(opened.head, read_head(&root).unwrap());
