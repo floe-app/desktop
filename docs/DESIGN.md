@@ -15,6 +15,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 - One window: a top bar, the take list on the left, the frame with the transport row under it, the inspector on the right, and the timeline across the bottom.
 - The top bar has three parts. On the left, the take list toggle and Show in folder. In the middle, the open take or the elapsed time of a recording, centred on the window. On the right, Undo, Redo, Settings, Record and Export.
 - From 820 px wide, the take list is a panel beside the frame and folds away with Ctrl+B. From 1100 px the inspector has its own panel on the right; between the two widths it sits in the left panel under the take list. In narrower windows everything stacks in one scrolling column.
+- The inspector has three pages, Look, Cursor and Zoom, chosen in a segmented control at its top. Each page fits a short window, so no control is cut off at the panel's edge. Where the pointer is not recorded, only the look is shown, without the control.
 - The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three.
 - Events are reported in a toast over the bottom of the frame: a saved take with its measured frame rate, export progress, a finished export, an error.
 - Nothing shifts when state changes. Record and Export have fixed widths, so Stop, Cancel and Saving… don't push their neighbours. List rows reserve the edge that keyboard focus colours.
