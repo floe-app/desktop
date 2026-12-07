@@ -157,6 +157,8 @@ pub mod size {
     pub const INSPECTOR: f32 = 272.;
     /// One background swatch in the inspector.
     pub const SWATCH: f32 = 40.;
+    /// Height of a choice in a segmented control, such as the inspector's pages.
+    pub const SEGMENT: f32 = 28.;
     /// One take in the list: its thumbnail with 8 px above and below.
     pub const ROW: f32 = THUMB_H + 2. * space::S;
     /// A take's thumbnail in the list, 16:9.
