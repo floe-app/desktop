@@ -386,7 +386,10 @@ impl Studio {
             .justify_center()
             .gap(px(space::S))
             .map(|el| {
-                if self.phase() == Some(Phase::Recording) {
+                // The clock stands in for the title from the press to the saved take:
+                // starting shows 0:00 and saving freezes the count, since the
+                // selected take's name says nothing about the recording under way.
+                if self.phase().is_some() {
                     el.child(record_mark()).child(self.elapsed.clone())
                 } else if let Some(heading) = self.heading() {
                     el.child(text(heading, Tone::Text).min_w_0().truncate())
