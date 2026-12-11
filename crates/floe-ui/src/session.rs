@@ -76,6 +76,15 @@ fn saved(rate: &CaptureRate, fallback: Option<&str>) -> Notice {
     }
 }
 
+/// The look a new recording starts with: the selected take's look without its trim.
+/// The kept span belongs to that take's timeline and would cut the fresh recording,
+/// which is whole until someone trims it.
+fn recording_look(scene: Scene) -> Scene {
+    let mut look = scene;
+    look.trim = None;
+    look
+}
+
 impl Studio {
     pub(super) fn stop(&mut self) {
         if let Activity::Recording(r, phase) = &mut self.activity {
@@ -92,10 +101,14 @@ impl Studio {
         if self.busy() || !self.supported {
             return;
         }
-        match Recording::start(self.scene(), &self.settings) {
+        match Recording::start(recording_look(self.scene()), &self.settings) {
             Err(e) => self.message = Notice::error(e.to_string()),
             Ok(r) => {
                 self.clear_review(w, cx);
+                self.elapsed.update(cx, |clock, cx| {
+                    clock.0 = 0;
+                    cx.notify()
+                });
                 self.activity = Activity::Recording(r, Phase::Starting);
                 self.output = None;
                 self.message = Notice::default();
@@ -250,9 +263,29 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureRate, ExportProgress, export_summary, saved};
+    use super::{CaptureRate, ExportProgress, Scene, export_summary, recording_look, saved};
     use crate::Level;
+    use floe_core::{Background, Trim, dither::Rgba8};
     use std::time::Duration;
+
+    #[test]
+    fn a_new_recording_keeps_the_look_but_not_the_trim() {
+        let scene = Scene {
+            background: Background::Solid {
+                color: Rgba8::rgb(0x112233),
+            },
+            trim: Some(Trim { start: 2., end: 7. }),
+            ..Scene::default()
+        };
+        let look = recording_look(scene);
+        assert_eq!(look.trim, None);
+        assert_eq!(
+            look.background,
+            Background::Solid {
+                color: Rgba8::rgb(0x112233)
+            }
+        );
+    }
 
     #[test]
     fn a_slow_take_is_a_warning_with_a_next_step() {

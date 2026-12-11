@@ -65,7 +65,7 @@ impl Studio {
         _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.recording().is_some() {
+        if self.recording().is_some() || self.opening {
             return;
         }
         let Some(playhead) = self.playhead.as_mut() else {
@@ -86,7 +86,7 @@ impl Studio {
 
     /// Move the playhead to `time` seconds, as Home or a click on a zoom does.
     pub(super) fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
-        if self.recording().is_some() {
+        if self.recording().is_some() || self.opening {
             return;
         }
         if let Some(playhead) = self.playhead.as_mut() {
@@ -149,7 +149,7 @@ impl Studio {
 
     /// I and O: start or end the kept span at the playhead.
     pub(super) fn trim_at_playhead(&mut self, edge: TrimEdge, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.opening {
             return;
         }
         let (Some(playhead), Some((from, to))) = (self.playhead, self.kept()) else {
@@ -230,7 +230,7 @@ impl Studio {
     /// A press on the timeline: playback pauses for the drag and carries on from
     /// where it ends.
     fn start_scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if self.recording().is_some() || self.playhead.is_none() {
+        if self.recording().is_some() || self.opening || self.playhead.is_none() {
             return;
         }
         if self.playing() {
@@ -262,7 +262,7 @@ impl Studio {
         let playhead = self.playhead?;
         let take = self.selected()?;
         let playing = self.playing();
-        let still = self.busy() || playhead.last() == 0;
+        let still = self.busy() || self.opening || playhead.last() == 0;
         let to_start = shortcut(
             "start-tip",
             "Go to the start",
@@ -514,7 +514,7 @@ impl Studio {
                     MouseButton::Left,
                     cx.listener(move |s, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        if s.busy() {
+                        if s.busy() || s.opening {
                             return;
                         }
                         if s.playing() {
@@ -561,7 +561,7 @@ impl Studio {
                             MouseButton::Left,
                             cx.listener(|s, _: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                if !s.busy() {
+                                if !s.busy() && !s.opening {
                                     s.reset_trim(cx);
                                 }
                             }),
