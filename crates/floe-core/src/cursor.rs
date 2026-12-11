@@ -42,6 +42,15 @@ pub struct ClickEvent {
     pub button: MouseButton,
 }
 
+/// The ring drawn around a click while clicks are shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ripple {
+    /// When the click happened, in seconds since the recording started.
+    pub t: f64,
+    /// How far the ring is through its life: 0 at the click, 1 when it is gone.
+    pub progress: f32,
+}
+
 /// The raw pointer recording: positions over time plus clicks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CursorTrack {
@@ -88,6 +97,24 @@ impl CursorTrack {
             pos: pos.clamp_unit(),
             button,
         });
+    }
+
+    /// How long the ring of a click stays on screen, in seconds.
+    pub const RIPPLE_SECONDS: f64 = 0.45;
+
+    /// The ring of the latest click at or before `t`, while it is still on screen.
+    /// Recorders store clicks in the order they happened.
+    pub fn ripple_at(&self, t: f64) -> Option<Ripple> {
+        let pressed = self.clicks.partition_point(|click| click.t <= t);
+        let click = self.clicks[..pressed].last()?;
+        let age = t - click.t;
+        if age >= Self::RIPPLE_SECONDS {
+            return None;
+        }
+        Some(Ripple {
+            t: click.t,
+            progress: (age / Self::RIPPLE_SECONDS) as f32,
+        })
     }
 
     /// Time of the last recorded event, in seconds.
@@ -284,6 +311,26 @@ mod tests {
         assert!((smooth.position_at(3.5).x - 0.9).abs() < 1e-3);
         // Critically damped: never overshoots past the target.
         assert!((0..480).all(|i| smooth.position_at(i as f64 / 120.0).x <= 0.9 + 1e-3));
+    }
+
+    #[test]
+    fn a_click_ripple_grows_then_disappears() {
+        let mut track = CursorTrack::new();
+        track.push_click(1.0, Vec2::new(0.3, 0.3), MouseButton::Left);
+        track.push_click(3.0, Vec2::new(0.6, 0.6), MouseButton::Left);
+        assert_eq!(track.ripple_at(0.9), None);
+        let start = track.ripple_at(1.0).expect("ring at the click");
+        assert_eq!((start.t, start.progress), (1.0, 0.0));
+        let half = track
+            .ripple_at(1.0 + CursorTrack::RIPPLE_SECONDS / 2.)
+            .unwrap();
+        assert!((half.progress - 0.5).abs() < 1e-4);
+        assert_eq!(
+            track.ripple_at(1.0 + CursorTrack::RIPPLE_SECONDS + 1e-9),
+            None
+        );
+        assert_eq!(track.ripple_at(3.1).map(|r| r.t), Some(3.0));
+        assert_eq!(CursorTrack::new().ripple_at(1.0), None);
     }
 
     #[test]

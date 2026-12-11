@@ -29,6 +29,9 @@ impl Studio {
 
     /// Space and the Play button. At the last frame, playing starts over.
     pub(super) fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.opening {
+            return;
+        }
         if self.play.take().is_none() {
             // At the end of the kept span, play from its start again.
             if let (Some((from, to)), Some(playhead)) = (self.kept(), self.playhead.as_mut())
@@ -52,7 +55,7 @@ impl Studio {
         let (Some(dir), Some(playhead)) = (self.take.clone(), self.playhead) else {
             return;
         };
-        if self.busy() || playhead.last() == 0 {
+        if self.busy() || self.opening || playhead.last() == 0 {
             return;
         }
         let playback = Playback::start(

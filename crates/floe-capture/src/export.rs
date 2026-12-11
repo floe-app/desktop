@@ -149,6 +149,8 @@ struct Motion {
     cursor: SmoothedCursor,
     camera: CameraPath,
     draw_cursor: bool,
+    /// The take's clicks when the scene shows them.
+    clicks: Option<CursorTrack>,
 }
 impl Motion {
     /// Plan up to `until` seconds of a take that lasts `duration` seconds. The pointer
@@ -158,10 +160,15 @@ impl Motion {
         let cursor = pointer.smoothed(scene.cursor.smoothing, (until + 1.).min(duration), fps);
         let segments = auto_zoom_segments(pointer, &scene.zoom, duration, 1);
         let camera = CameraPath::build(until, &segments, &cursor, &default_camera_spring(), fps);
+        let clicks = (scene.cursor.click_ripple && !pointer.is_empty()).then(|| CursorTrack {
+            samples: Vec::new(),
+            clicks: pointer.clicks.clone(),
+        });
         Self {
             cursor,
             camera,
             draw_cursor: !pointer.is_empty(),
+            clicks,
         }
     }
     fn camera(&self, t: f64) -> Camera {
@@ -170,6 +177,12 @@ impl Motion {
     /// Where to draw the pointer, or `None` when the source already shows it.
     fn cursor(&self, t: f64) -> Option<Vec2> {
         self.draw_cursor.then(|| self.cursor.position_at(t))
+    }
+    /// The ring of a recent click and how far it has grown, centred where the drawn
+    /// pointer was at the click so it sits under the arrow, not ahead of it.
+    fn ripple(&self, t: f64) -> Option<(Vec2, f32)> {
+        let ripple = self.clicks.as_ref()?.ripple_at(t)?;
+        Some((self.cursor.position_at(ripple.t), ripple.progress))
     }
 }
 
@@ -266,8 +279,21 @@ impl FrameLayout {
             .max(((view.y + view.h - 1.) * h).abs());
         if drift < 0.25 { Camera::IDENTITY } else { cam }
     }
+    #[cfg(test)]
     fn compose(&self, src: &[u8], cam: Camera, cursor: Option<Vec2>, size: f32, out: &mut [u8]) {
         self.compose_in_bands(src, cam, cursor, size, out, BAND_ROWS);
+    }
+    /// The frame `motion` shows at `t` seconds: export, preview and playback all draw
+    /// it this way, so the studio shows what export writes.
+    fn compose_frame(&self, src: &[u8], motion: &Motion, t: f64, size: f32, out: &mut [u8]) {
+        let cam = self.settled(motion.camera(t));
+        self.compose_in_bands(src, cam, None, size, out, BAND_ROWS);
+        if let Some(ripple) = motion.ripple(t) {
+            self.draw_ripple(cam, ripple, size, out);
+        }
+        if let Some(p) = motion.cursor(t) {
+            self.draw_cursor(cam, p, size, out);
+        }
     }
     /// `compose`, with the output split into bands of `band_rows` rows that render in
     /// parallel. The result does not depend on the split.
@@ -299,38 +325,88 @@ impl FrameLayout {
                 .for_each(|(i, band)| self.compose_band(src, &xs, &ys, i * band_rows.max(1), band));
         }
         if let Some(p) = cursor {
-            let p = cam.project(p);
-            // Positions include both endpoints (Windows samples x / (width-1)).
-            // At the right or bottom edge the hotspot is on the last pixel,
-            // not one pixel past the frame. Keep off-viewport arrows clipped.
-            let tipx = (p.x * (self.iw - 1) as f32).round() as i32;
-            let tipy = (p.y * (self.ih - 1) as f32).round() as i32;
-            if tipx >= self.iw as i32 || tipy >= self.ih as i32 {
-                return;
+            self.draw_cursor(cam, p, size, out);
+        }
+    }
+    /// Scale of pointer marks for a frame this tall at cursor size `size`.
+    fn mark_scale(&self, size: f32) -> f32 {
+        (self.h as f32 / 680. * size).clamp(0.75, 4.)
+    }
+    /// The arrow with its hotspot at `p`, a position on the recorded surface.
+    fn draw_cursor(&self, cam: Camera, p: Vec2, size: f32, out: &mut [u8]) {
+        let p = cam.project(p);
+        // Positions include both endpoints (Windows samples x / (width-1)).
+        // At the right or bottom edge the hotspot is on the last pixel,
+        // not one pixel past the frame. Keep off-viewport arrows clipped.
+        let tipx = (p.x * (self.iw - 1) as f32).round() as i32;
+        let tipy = (p.y * (self.ih - 1) as f32).round() as i32;
+        if tipx >= self.iw as i32 || tipy >= self.ih as i32 {
+            return;
+        }
+        let k = self.mark_scale(size);
+        for j in 0..(16. * k) as i32 {
+            for i in 0..(12. * k) as i32 {
+                let u = i as f32 / k;
+                let v = j as f32 / k;
+                if u > 0.78 * v || (v > 11. && u > 3. + (16. - v) * 0.8) {
+                    continue;
+                }
+                let (xx, yy) = (tipx + i, tipy + j);
+                if yy < 0 || yy >= self.ih as i32 {
+                    continue;
+                }
+                let (a, b) = self.rows[yy as usize];
+                if xx < a as i32 || xx >= b as i32 {
+                    continue;
+                }
+                let d = ((self.y + yy as usize) * self.w + self.x + xx as usize) * 4;
+                let ink = if u < 1.2 || u > 0.78 * v - 1.2 || v > 14. {
+                    24
+                } else {
+                    250
+                };
+                out[d..d + 4].copy_from_slice(&[ink, ink, ink, 255]);
             }
-            let k = (self.h as f32 / 680. * size).clamp(0.75, 4.);
-            for j in 0..(16. * k) as i32 {
-                for i in 0..(12. * k) as i32 {
-                    let u = i as f32 / k;
-                    let v = j as f32 / k;
-                    if u > 0.78 * v || (v > 11. && u > 3. + (16. - v) * 0.8) {
-                        continue;
-                    }
-                    let (xx, yy) = (tipx + i, tipy + j);
-                    if yy < 0 || yy >= self.ih as i32 {
-                        continue;
-                    }
-                    let (a, b) = self.rows[yy as usize];
-                    if xx < a as i32 || xx >= b as i32 {
-                        continue;
-                    }
-                    let d = ((self.y + yy as usize) * self.w + self.x + xx as usize) * 4;
-                    let ink = if u < 1.2 || u > 0.78 * v - 1.2 || v > 14. {
-                        24
-                    } else {
-                        250
-                    };
-                    out[d..d + 4].copy_from_slice(&[ink, ink, ink, 255]);
+        }
+    }
+    /// A click ring centred on `p`, `progress` of the way through its life: it grows
+    /// quickly, then slows and fades. A light ring with a dark rim, like the arrow, so
+    /// it reads on light and dark screens alike.
+    fn draw_ripple(&self, cam: Camera, (p, progress): (Vec2, f32), size: f32, out: &mut [u8]) {
+        let progress = progress.clamp(0., 1.);
+        let fade = (1. - progress) * (1. - progress);
+        if fade < 0.01 {
+            return;
+        }
+        let p = cam.project(p);
+        let cx = p.x * (self.iw - 1) as f32;
+        let cy = p.y * (self.ih - 1) as f32;
+        let k = self.mark_scale(size);
+        let grown = 1. - (1. - progress).powi(3);
+        let radius = k * (4. + 16. * grown);
+        let half = k * (1.4 - 0.6 * progress);
+        let rim = half + 0.9 * k;
+        let reach = radius + rim + 1.;
+        let span = |c: f32, len: usize| {
+            let lo = (c - reach).floor().max(0.) as usize;
+            let hi = ((c + reach).ceil().max(0.) as usize + 1).min(len);
+            lo..hi
+        };
+        let columns = span(cx, self.iw);
+        for yy in span(cy, self.ih) {
+            let (a, b) = self.rows[yy];
+            let dy = yy as f32 - cy;
+            for xx in columns.start.max(a)..columns.end.min(b) {
+                let off = ((xx as f32 - cx).hypot(dy) - radius).abs();
+                let light = (half - off + 0.5).clamp(0., 1.);
+                let dark = ((rim - off + 0.5).clamp(0., 1.) - light).max(0.);
+                if light <= 0. && dark <= 0. {
+                    continue;
+                }
+                let d = ((self.y + yy) * self.w + self.x + xx) * 4;
+                for v in &mut out[d..d + 3] {
+                    let shaded = *v as f32 * (1. - 0.45 * dark * fade);
+                    *v = (shaded + (250. - shaded) * light * fade * 0.85).round() as u8;
                 }
             }
         }

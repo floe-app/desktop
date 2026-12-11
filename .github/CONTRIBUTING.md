@@ -82,6 +82,7 @@ CI runs these on every pull request. Run them before you push:
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --workspace --all-targets --locked
 cargo test --workspace --locked
 python3 -m unittest discover -s scripts/release -p 'test_*.py'
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'

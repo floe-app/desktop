@@ -3,7 +3,7 @@
 //! playhead running through all of them. The position itself lives in `Playhead`.
 use super::playhead::{Playhead, timecode};
 use super::*;
-use gpui::component::{Sizable as _, tooltip::Tooltip};
+use gpui::component::tooltip::Tooltip;
 
 /// Spacing between labelled ticks on the ruler, in seconds; the first that leaves
 /// enough room for a label is used.
@@ -65,7 +65,7 @@ impl Studio {
         _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.recording().is_some() {
+        if self.recording().is_some() || self.opening {
             return;
         }
         let Some(playhead) = self.playhead.as_mut() else {
@@ -86,7 +86,7 @@ impl Studio {
 
     /// Move the playhead to `time` seconds, as Home or a click on a zoom does.
     pub(super) fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
-        if self.recording().is_some() {
+        if self.recording().is_some() || self.opening {
             return;
         }
         if let Some(playhead) = self.playhead.as_mut() {
@@ -149,7 +149,7 @@ impl Studio {
 
     /// I and O: start or end the kept span at the playhead.
     pub(super) fn trim_at_playhead(&mut self, edge: TrimEdge, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.opening {
             return;
         }
         let (Some(playhead), Some((from, to))) = (self.playhead, self.kept()) else {
@@ -230,7 +230,7 @@ impl Studio {
     /// A press on the timeline: playback pauses for the drag and carries on from
     /// where it ends.
     fn start_scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if self.recording().is_some() || self.playhead.is_none() {
+        if self.recording().is_some() || self.opening || self.playhead.is_none() {
             return;
         }
         if self.playing() {
@@ -262,7 +262,7 @@ impl Studio {
         let playhead = self.playhead?;
         let take = self.selected()?;
         let playing = self.playing();
-        let still = self.busy() || playhead.last() == 0;
+        let still = self.busy() || self.opening || playhead.last() == 0;
         let to_start = shortcut(
             "start-tip",
             "Go to the start",
@@ -498,8 +498,8 @@ impl Studio {
                     TrimEdge::Start => el.left_0(),
                     TrimEdge::End => el.right_0(),
                 })
-                .bg(Tone::BorderStrong)
-                .hover(|style| style.bg(Tone::Accent))
+                .bg(Tone::OnClip.hsla().opacity(0.28))
+                .hover(|style| style.bg(Tone::OnClip.hsla().opacity(0.55)))
                 .cursor(CursorStyle::ResizeLeftRight)
                 .tooltip(move |w, cx| {
                     Tooltip::new(match edge {
@@ -514,7 +514,7 @@ impl Studio {
                     MouseButton::Left,
                     cx.listener(move |s, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        if s.busy() {
+                        if s.busy() || s.opening {
                             return;
                         }
                         if s.playing() {
@@ -535,23 +535,37 @@ impl Studio {
             .gap(px(space::S))
             .overflow_hidden()
             .rounded(px(radius::CONTROL))
-            .bg(Tone::Raised)
-            .border_1()
-            .border_color(Tone::BorderStrong)
-            .child(small("Clip", Tone::Text))
+            .bg(Tone::Clip)
+            .hover(|style| style.bg(Tone::ClipHover))
+            .child(small("Clip", Tone::OnClip))
             .child(mono(
                 library::clock((to - from).round() as u64),
                 font::SMALL,
-                Tone::TextMuted,
+                Tone::OnClip,
             ))
             .when(trimmed, |el| {
+                // Drawn in the clip's own ink: a stock button's light label would not
+                // read on the warm fill.
                 el.child(
-                    Button::new("trim-reset")
-                        .ghost()
-                        .xsmall()
-                        .label("Reset")
-                        .accessibility_label("Keep the whole take")
-                        .on_click(cx.listener(|s, _, _, cx| s.reset_trim(cx))),
+                    div()
+                        .id("trim-reset")
+                        .px(px(space::XS))
+                        .rounded(px(radius::CONTROL))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(Tone::OnClip.hsla().opacity(0.14)))
+                        .child(small("Reset", Tone::OnClip))
+                        .tooltip(|w, cx| Tooltip::new("Keep the whole take").build(w, cx))
+                        // Answered on press, like the grips, so the timeline under it
+                        // does not start a scrub.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|s, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                if !s.busy() && !s.opening {
+                                    s.reset_trim(cx);
+                                }
+                            }),
+                        ),
                 )
             })
             .child(grip(TrimEdge::Start))
@@ -580,12 +594,15 @@ impl Studio {
         vec![shade().left_0().w(at(from)), shade().left(at(to)).right_0()]
     }
 
-    /// Read the open take's zoom segments again, after it opens or its look changes.
+    /// Plan the open take's zoom segments again, after it opens or its look changes.
+    /// They come from the pointer track read when the take opened, as export plans them.
     pub(super) fn refresh_zooms(&mut self) {
         self.zooms = self
-            .take
-            .as_deref()
-            .and_then(|dir| floe_capture::zoom_segments(dir, &self.scene()).ok())
+            .pointer
+            .as_ref()
+            .map(|(pointer, duration)| {
+                floe_core::auto_zoom_segments(pointer, &self.scene.zoom, *duration, 1)
+            })
             .unwrap_or_default();
     }
 
@@ -633,10 +650,10 @@ impl Studio {
                 .px(px(space::XS))
                 .overflow_hidden()
                 .rounded(px(radius::CONTROL))
-                .bg(Tone::Accent.hsla().opacity(0.35))
-                .hover(|style| style.bg(Tone::Accent.hsla().opacity(0.6)))
+                .bg(Tone::Zoom)
+                .hover(|style| style.bg(Tone::ZoomHover))
                 .cursor_pointer()
-                .when(fits, |el| el.child(small(label, Tone::Text)))
+                .when(fits, |el| el.child(small(label, Tone::OnAccent)))
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 // The block answers the press itself, so the timeline under it does
                 // not start a drag.

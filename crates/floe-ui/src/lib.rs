@@ -1,4 +1,4 @@
-//! Native, local recording studio. The top bar and status line never scroll.
+//! Native, local recording studio. The top bar and the timeline never scroll.
 mod assets;
 mod components;
 mod design;
@@ -145,6 +145,14 @@ pub struct Studio {
     still_scale: f32,
     /// The open take's zoom segments, as export plans them from its clicks.
     zooms: Vec<floe_core::ZoomSegment>,
+    /// The inspector page on screen.
+    page: inspector::Page,
+    /// The open take's pointer track and length, read once when it opens, so zooms
+    /// are planned again in memory whenever the look changes.
+    pointer: Option<(floe_core::CursorTrack, f64)>,
+    /// The selected take is being read in the background; its look cannot change or
+    /// export until it arrives.
+    opening: bool,
     /// Window scale the take thumbnails were read for.
     thumb_scale: f32,
     /// Laid-out width of the timeline lanes in pixels, for which blocks fit a label.
@@ -173,7 +181,7 @@ pub struct Studio {
     message: Notice,
     /// Wakes the window when the toast is due to fade.
     toast_timer: Option<Task<()>>,
-    /// The takes folder could not be listed; the status line says why.
+    /// The takes folder could not be listed; a toast says why.
     unreadable: bool,
     review: Option<review::ReviewImage>,
     desk: Entity<Desk>,
@@ -277,6 +285,9 @@ impl Studio {
             still_size: (960, 540),
             still_scale: 1.,
             zooms: Vec::new(),
+            page: inspector::Page::default(),
+            pointer: None,
+            opening: false,
             lane_px: 0.,
             thumb_scale: 0.,
             play: None,
@@ -375,7 +386,10 @@ impl Studio {
             .justify_center()
             .gap(px(space::S))
             .map(|el| {
-                if self.phase() == Some(Phase::Recording) {
+                // The clock stands in for the title from the press to the saved take:
+                // starting shows 0:00 and saving freezes the count, since the
+                // selected take's name says nothing about the recording under way.
+                if self.phase().is_some() {
                     el.child(record_mark()).child(self.elapsed.clone())
                 } else if let Some(heading) = self.heading() {
                     el.child(text(heading, Tone::Text).min_w_0().truncate())
@@ -451,9 +465,9 @@ impl Studio {
             .child(title)
             .child(right)
     }
-    /// Record, which becomes Cancel, Stop and Saving… in the same place and width. A
-    /// red dot marks it as the button that records, so it needs no accent fill: the
-    /// one filled accent button stays Export.
+    /// Record, which becomes Cancel, Stop and Saving… in the same place and width.
+    /// Record is tinted red with a red dot, so it reads as the button that records
+    /// without a second accent fill beside Export. While recording, Stop is solid red.
     fn record_button(&self, cx: &Context<Self>) -> AnyElement {
         let (label, tip, enabled) = match self.phase() {
             Some(Phase::Starting) => ("Cancel", "Cancel recording start", true),
@@ -466,19 +480,22 @@ impl Studio {
             ),
         };
         // Stop shows a square, the other states the dot; Saving… shows the spinner.
+        let stop = self.phase() == Some(Phase::Recording);
         let mark = match self.phase() {
             Some(Phase::Saving) => None,
             Some(Phase::Recording) => Some(
                 div()
                     .size(px(size::DOT))
                     .rounded(px(space::XXS))
-                    .bg(Tone::Record)
+                    .bg(Tone::OnStop)
                     .flex_none(),
             ),
             _ => Some(record_mark().when(!enabled, |el| el.opacity(0.5))),
         };
+        // Kit's danger variant is themed as the tinted Record, its warning variant
+        // as the solid Stop (see `install_theme`).
         let button = Button::new("record")
-            .secondary()
+            .map(|b| if stop { b.warning() } else { b.danger() })
             .loading(self.phase() == Some(Phase::Saving))
             .disabled(!enabled)
             .w(px(size::RECORD))

@@ -14,7 +14,7 @@ floe (binary)
 
 - **`floe-core`** has no UI or platform code. It turns a pointer track into a smoothed cursor path, clicks into zoom segments, and both into a camera position for every frame. It is tested on its own.
 - **`floe-capture`** runs FFmpeg to record and export, owns the take folder format and the user settings, and on Windows samples the pointer and picks the monitor and encoder.
-- **`floe-ui`** is the studio: record and stop, the takes list, preview and export. It never decodes or encodes on the UI thread.
+- **`floe-ui`** is the studio: record and stop, the takes list, preview and export. It never reads takes, decodes or encodes on the UI thread.
 
 ## Recording
 
@@ -53,16 +53,16 @@ source.mkv ──ffmpeg decode──▶ RGBA frames ──compose (Rust)──�
 
 1. **Probe.** `ffprobe` reads the source size, duration and audio streams.
 2. **Plan.** `floe-core` builds the smoothed cursor path, the zoom segments from the clicks and the camera path, sampled at the take's frame rate.
-3. **Decode.** FFmpeg decodes `source.mkv` to raw RGBA at the output size and the take's frame rate.
-4. **Compose.** For each frame, `FrameLayout` in `floe-capture/src/export.rs` draws the scene background, samples the camera's viewport of the source with bilinear filtering and draws the pointer. A frame with no zoom and no scene framing is copied as is.
+3. **Decode.** FFmpeg decodes `source.mkv` to raw RGBA at the take's frame rate: at the output size, or up to the zoom scale larger (never larger than the source) so zoomed frames show real source detail.
+4. **Compose.** For each frame, `FrameLayout::compose_frame` in `floe-capture/src/export.rs` draws the scene background, resamples the camera's viewport of the source with a Catmull-Rom filter, then draws click rings and the pointer. A frame with no zoom and no scene framing is copied as is.
 5. **Encode.** FFmpeg encodes H.264 (`yuv420p`) and re-encodes the microphone track from the source as AAC.
 6. **Publish.** The export is written as `render.partial.mp4` and renamed to `Floe.mp4` only after the decoded frame count matches the source duration.
 
-The preview in the studio uses the same compose step on a single decoded frame.
+The still and playback in the studio use the same `compose_frame` step, so they show what export writes.
 
 ### Camera
 
-Zoom segments come from clicks: each click starts a segment 0.45 s before it and holds 1.6 s after it, and clicks less than 1.2 s apart merge into one segment. While a segment is active, the camera targets 2× magnification and follows the pointer with a dead zone. Three critically damped springs (centre x, centre y and scale) move the camera towards its target, so motion stays continuous when the target changes. A spring that is within 1e-5 of its target and nearly still is set exactly to the target. This lets the camera return to rest after a zoom.
+Zoom segments come from clicks: each click starts a segment 0.45 s before it and holds 1.6 s after it, and a segment that would start 1.2 s or less after the previous one ends extends it instead. Clicks up to 3.25 s apart share one zoom. While a segment is active, the camera targets 2× magnification and follows the pointer with a dead zone. Three critically damped springs (centre x, centre y and scale) move the camera towards its target, so motion stays continuous when the target changes. A spring that is within 1e-5 of its target and nearly still is set exactly to the target. This lets the camera return to rest after a zoom.
 
 ## FFmpeg
 
@@ -70,7 +70,7 @@ Floe looks for `ffmpeg` and `ffprobe` in this order: `FLOE_FFMPEG_DIR`, the fold
 
 ## Rules the code relies on
 
-- `source.mkv` and `take.json` are never written after a take is saved. Each export goes to a new `renders/Take-…/` folder.
+- `source.mkv` is never written after a take is saved, and `take.json` changes only through `save_scene`, which replaces the scene atomically and keeps every other field. Each export goes to a new `renders/Take-…/` folder.
 - Version-1 takes, including dither backgrounds, keep loading and exporting. Their pickers stay removed from the UI.
 - Decoding, export and capture control run off the UI thread.
 - Every shortcut the app advertises works. An unavailable feature is disabled with its reason, not shown as working.
