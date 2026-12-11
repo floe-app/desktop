@@ -5,7 +5,7 @@
 - **Issue**: Documented command list omits `cargo build --workspace --all-targets --locked`, which CI explicitly runs.
 - **Evidence**: CI config [ci.yml#L86](C:\Users\Nikita\Documents\Projects\floe\desktop\.github\workflows\ci.yml#L86) runs the missing command; docs present incomplete checklist.
 - **Status**: verified
-- **Fix**: Add `cargo build --workspace --all-targets --locked` to both command lists or remove claim of completeness.
+- **Fix**: ✅ Fixed in commit 2f77427 — added `cargo build --workspace --all-targets --locked` to both command lists. CI's build step uses the same command (ci.yml line 87).
 
 ## 2. MSI versioning for prerelease installations
 - **Location**: package.py (lines 90, 270-282) and floe.wxs (line 9)
