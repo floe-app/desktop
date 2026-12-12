@@ -179,6 +179,13 @@ impl Studio {
             (_, None) => {
                 // Saved or failed: the worker has finished, so this drop does not wait.
                 self.activity = Activity::Idle;
+                // A recording that failed or was cancelled leaves the take open before
+                // it selected, and its still was cleared when recording began: read it
+                // again, or the frame would wait on a still nobody asked for. A saved
+                // take is opened by the next render instead.
+                if self.opened == self.take {
+                    self.show_still(cx);
+                }
                 cx.notify()
             }
         }
