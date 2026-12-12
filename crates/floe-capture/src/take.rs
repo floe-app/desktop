@@ -29,9 +29,13 @@ impl Take {
     pub fn frame_rate(&self) -> u32 {
         checked_rate(self.fps)
     }
-    /// Read and check the `take.json` in `dir`.
+    /// Read and check the `take.json` in `dir`. The pointer track comes back in time
+    /// order, which playback, preview and export look it up by, even if the file was
+    /// edited by hand. The file itself is not touched.
     pub(crate) fn read(dir: &Path) -> Result<Self, ReadError> {
-        read(dir, |take: &Self| take.version)
+        let mut take: Self = read(dir, |take: &Self| take.version)?;
+        take.pointer.sort_by_time();
+        Ok(take)
     }
 }
 /// Why `take.json` could not be read. Callers word these differently, so they stay apart;

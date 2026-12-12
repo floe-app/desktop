@@ -99,11 +99,21 @@ impl CursorTrack {
         });
     }
 
+    /// Put the samples and clicks in time order, which every lookup here relies on.
+    /// Recorders store them in order already, and the sort keeps such a track as it
+    /// is; a track edited by hand may not be in order. Stable, so events at the same
+    /// time keep their order.
+    pub fn sort_by_time(&mut self) {
+        self.samples.sort_by(|a, b| a.t.total_cmp(&b.t));
+        self.clicks.sort_by(|a, b| a.t.total_cmp(&b.t));
+    }
+
     /// How long the ring of a click stays on screen, in seconds.
     pub const RIPPLE_SECONDS: f64 = 0.45;
 
     /// The ring of the latest click at or before `t`, while it is still on screen.
-    /// Recorders store clicks in the order they happened.
+    /// Clicks must be in time order: recorders store them so, and a track read from
+    /// disk is put in order with [`sort_by_time`](Self::sort_by_time).
     pub fn ripple_at(&self, t: f64) -> Option<Ripple> {
         let pressed = self.clicks.partition_point(|click| click.t <= t);
         let click = self.clicks[..pressed].last()?;
@@ -259,6 +269,32 @@ mod tests {
             track.push_sample(t, Vec2::new(x, y));
         }
         track
+    }
+
+    #[test]
+    fn a_track_out_of_order_is_sorted_for_lookups() {
+        let at = |t: f64, x: f32| ClickEvent {
+            t,
+            pos: Vec2::new(x, 0.5),
+            button: MouseButton::Left,
+        };
+        let mut track = CursorTrack {
+            samples: vec![
+                CursorSample {
+                    t: 2.,
+                    pos: Vec2::new(1., 0.),
+                },
+                CursorSample {
+                    t: 0.,
+                    pos: Vec2::new(0., 0.),
+                },
+            ],
+            clicks: vec![at(3., 0.3), at(1., 0.1)],
+        };
+        track.sort_by_time();
+        assert_eq!(track.position_at(1.).x, 0.5);
+        // The ring at 1.2 s is the click at 1 s, not one at 3 s that has not happened.
+        assert_eq!(track.ripple_at(1.2).map(|r| r.t), Some(1.));
     }
 
     #[test]
