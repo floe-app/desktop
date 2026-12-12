@@ -164,6 +164,10 @@ impl Studio {
                 self.refresh_takes(cx);
                 None
             }
+            State::Cancelled => {
+                self.message = Notice::info("Recording cancelled.");
+                None
+            }
             State::Error(e) => {
                 self.message = Notice::error(e);
                 None

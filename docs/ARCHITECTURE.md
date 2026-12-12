@@ -28,6 +28,8 @@ floe (binary)
 
 If a Windows hardware capture path fails in its first 5 seconds, Floe retries once with `gdigrab` and `libx264` on the same display. The file from the failed attempt is kept as `source-attempt-1.mkv`.
 
+A stop before the studio shows the recording as started cancels it: nothing is saved, and the take folder goes again when it holds only `capture.log` and `source.mkv`. A folder with anything else, such as `source-attempt-1.mkv`, is kept for diagnosis.
+
 ## Take folder
 
 ```text
