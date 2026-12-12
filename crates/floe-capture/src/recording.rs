@@ -44,14 +44,20 @@ pub enum State {
     Recording(Instant),
     Finalizing,
     Saved(PathBuf, CaptureRate),
+    /// Stopped while still starting, before it showed as recording. Nothing is kept,
+    /// and the take folder the recording reserved is gone again (see [`discard`]).
+    Cancelled,
     Error(String),
 }
 impl State {
-    // Stop may win the lock before the first encoder progress report arrives.
-    fn on_first_frame(&mut self, origin: Instant) {
+    /// Show the recording as started, and whether it now is. Stop may win the lock
+    /// before the first encoder progress report arrives: the recording then never
+    /// showed as started, and the stop cancels it.
+    fn on_first_frame(&mut self, origin: Instant) -> bool {
         if matches!(self, Self::Starting) {
             *self = Self::Recording(origin);
         }
+        matches!(self, Self::Recording(_))
     }
 
     pub fn busy(&self) -> bool {
@@ -172,7 +178,8 @@ impl Recording {
                     },
                 );
                 *shared.lock().unwrap() = match result {
-                    Ok((dir, rate)) => State::Saved(dir, rate),
+                    Ok(Outcome::Saved(dir, rate)) => State::Saved(dir, rate),
+                    Ok(Outcome::Cancelled) => State::Cancelled,
                     Err(e) => State::Error(e.to_string()),
                 };
             })?;
@@ -205,6 +212,20 @@ impl Drop for Recording {
         }
     }
 }
+/// How a recording that did not fail ended.
+enum Outcome {
+    Saved(PathBuf, CaptureRate),
+    Cancelled,
+}
+
+/// Whether the UI has asked to stop. Drains the queue, which holds nothing else until
+/// FFmpeg runs.
+fn stop_requested(events: &mpsc::Receiver<CaptureEvent>) -> bool {
+    events
+        .try_iter()
+        .any(|e| matches!(e, CaptureEvent::Stop(_)))
+}
+
 fn record(
     root: &Path,
     scene: Scene,
@@ -212,28 +233,33 @@ fn record(
     microphone: bool,
     events: mpsc::Receiver<CaptureEvent>,
     reports: mpsc::Sender<CaptureEvent>,
-    on_first_frame: impl Fn(Instant),
+    on_first_frame: impl Fn(Instant) -> bool,
     on_fallback: impl Fn(String),
-) -> io::Result<(PathBuf, CaptureRate)> {
+) -> io::Result<Outcome> {
     let input = capture_command::Input::current()?;
-    // Look for the microphone before reserving a take, so a missing device leaves no folder.
+    // Look for the microphone and the encoders before reserving a take, so a missing
+    // device, or a stop while FFmpeg is asked what it can do, leaves no folder.
     if microphone {
         options.microphone = Some(capture_command::Microphone::find(&input)?);
     }
-    let dir = fresh_dir(root)?;
-    let log = dir.join("capture.log");
-    if matches!(input, capture_command::Input::Gdi) {
+    let header = matches!(input, capture_command::Input::Gdi).then(|| {
         let info = capabilities::discover(options.cpu_only);
         options.encoder = info.encoder;
         options.use_ddagrab &= info.ddagrab;
-        let mut f = fs::File::create(&log)?;
-        writeln!(
-            f,
+        format!(
             "floe ffmpeg: {} ddagrab={} video_encoders={}",
             info.version,
             info.ddagrab,
             info.encoders.join(",")
-        )?;
+        )
+    });
+    if stop_requested(&events) {
+        return Ok(Outcome::Cancelled);
+    }
+    let dir = fresh_dir(root)?;
+    let log = dir.join("capture.log");
+    if let Some(header) = header {
+        writeln!(fs::File::create(&log)?, "{header}")?;
     }
     let session = Session {
         dir: &dir,
@@ -245,22 +271,22 @@ fn record(
         on_first_frame: &on_first_frame,
     };
     for attempt in 0..=1 {
-        if events
-            .try_iter()
-            .any(|e| matches!(e, CaptureEvent::Stop(_)))
-        {
-            return Err(err(format!(
-                "Recording cancelled before starting FFmpeg. Files: {}",
-                dir.display()
-            )));
-        }
-        match record_attempt(
-            &session,
-            &options,
-            attempt,
-            capture_command::command(&input, &options),
-        )? {
-            Attempt::Saved(rate) => return Ok((dir, rate)),
+        let attempt = if stop_requested(&events) {
+            Attempt::Cancelled
+        } else {
+            record_attempt(
+                &session,
+                &options,
+                attempt,
+                capture_command::command(&input, &options),
+            )?
+        };
+        match attempt {
+            Attempt::Saved(rate) => return Ok(Outcome::Saved(dir, rate)),
+            Attempt::Cancelled => {
+                discard(&dir);
+                return Ok(Outcome::Cancelled);
+            }
             Attempt::Fallback(reason) => {
                 on_fallback(reason.clone());
                 if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&log) {
@@ -276,6 +302,35 @@ fn record(
     Err(err("Capture fallback exhausted"))
 }
 
+/// What a recording writes into its take folder while it starts. A folder holding
+/// nothing else is the recording's own and can go when it is cancelled.
+const STARTUP_FILES: [&str; 2] = ["capture.log", "source.mkv"];
+
+/// Remove the take folder `dir` of a recording cancelled while it started.
+///
+/// Only a folder holding nothing but [`STARTUP_FILES`] is removed. Anything else, such
+/// as `source-attempt-1.mkv` from a failed first attempt, keeps the whole folder with
+/// its log, so a failure can still be looked into. Best effort: a folder left behind
+/// has no `take.json`, so the take list never shows it.
+fn discard(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let names: Option<Vec<_>> = entries.map(|e| e.ok().map(|e| e.file_name())).collect();
+    let Some(names) = names else { return };
+    if !names
+        .iter()
+        .all(|n| STARTUP_FILES.iter().any(|f| n.as_os_str() == *f))
+    {
+        return;
+    }
+    for name in names {
+        let _ = fs::remove_file(dir.join(name));
+    }
+    // Not `remove_dir_all`: a file that appeared since the check keeps the folder.
+    let _ = fs::remove_dir(dir);
+}
+
 fn retain_first_attempt(source: &Path) -> io::Result<()> {
     if source.try_exists()? {
         fs::rename(source, source.with_file_name("source-attempt-1.mkv"))?;
@@ -285,6 +340,8 @@ fn retain_first_attempt(source: &Path) -> io::Result<()> {
 
 enum Attempt {
     Saved(CaptureRate),
+    /// Stopped before the recording showed as started; nothing is kept.
+    Cancelled,
     Fallback(String),
 }
 /// What the capture attempts of one recording share.
@@ -299,11 +356,12 @@ struct Session<'a, F> {
     events: &'a mpsc::Receiver<CaptureEvent>,
     /// Sends into `events`.
     reports: &'a mpsc::Sender<CaptureEvent>,
+    /// Shows the recording as started; `false` when a stop got there first.
     on_first_frame: &'a F,
 }
 /// Run FFmpeg once with `c` and save the take, or ask for the fallback.
 fn record_attempt(
-    session: &Session<'_, impl Fn(Instant)>,
+    session: &Session<'_, impl Fn(Instant) -> bool>,
     options: &capture_command::Options,
     attempt: u8,
     mut c: Command,
@@ -386,6 +444,9 @@ fn record_attempt(
     #[cfg(windows)]
     let mut cursor_polls = 0_u64;
     let mut origin = None;
+    // The recording showed as started before any stop: the stop then saves the take
+    // rather than cancelling it.
+    let mut shown = false;
     let mut stopping = None;
     loop {
         #[cfg(windows)]
@@ -456,7 +517,7 @@ fn record_attempt(
                 let o = report.origin(start);
                 origin = Some(o);
                 if stopping.is_none() {
-                    on_first_frame(o);
+                    shown = on_first_frame(o);
                 }
             }
             Ok(CaptureEvent::Stop(request)) if stopping.is_none() => {
@@ -491,6 +552,12 @@ fn record_attempt(
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default();
+    // Stopped while the studio still said "Press R to cancel": a cancel, not a take.
+    // FFmpeg may have muxed a few frames while it wound down; they were never shown
+    // as recording and go with the folder.
+    if stopping.is_some() && !shown {
+        return Ok(Attempt::Cancelled);
+    }
     let probe_start = Instant::now();
     let probe = export::probe(&dir.join("source.mkv"))?;
     let probe_ms = probe_start.elapsed().as_millis();
@@ -606,7 +673,7 @@ mod tests {
                 input: &input,
                 events: &rx,
                 reports: &tx,
-                on_first_frame: &|_| {},
+                on_first_frame: &|_| true,
             };
             record_attempt(&session, &o, attempt, cmd)
         };
@@ -624,6 +691,57 @@ mod tests {
         );
         assert!(run(0, true).is_err());
     }
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_before_the_first_frame_is_a_cancel() {
+        let root = crate::scratch::Scratch::new("cancel");
+        let log = root.join("capture.log");
+        let o = capture_command::Options::from_settings(&Settings::default(), false);
+        let input = capture_command::Input::Gdi;
+        let scene = Scene::default();
+        let (tx, rx) = mpsc::channel();
+        tx.send(CaptureEvent::Stop(Instant::now())).unwrap();
+        // Like FFmpeg asked to quit before its first frame: it reads the `q`, writes
+        // an empty output and exits cleanly without reporting progress.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"read q; : > "$1""#, "floe-test"]);
+        let session = Session {
+            dir: &root,
+            log: &log,
+            scene: &scene,
+            input: &input,
+            events: &rx,
+            reports: &tx,
+            on_first_frame: &|_| true,
+        };
+        assert!(matches!(
+            record_attempt(&session, &o, 0, cmd),
+            Ok(Attempt::Cancelled)
+        ));
+        assert!(!root.join("take.json").exists());
+    }
+
+    #[test]
+    fn a_cancelled_take_folder_goes_only_when_it_holds_startup_files() {
+        let root = crate::scratch::Scratch::new("discard");
+        let ours = root.join("Take-1-000");
+        fs::create_dir(&ours).unwrap();
+        for name in STARTUP_FILES {
+            fs::write(ours.join(name), b"x").unwrap();
+        }
+        discard(&ours);
+        assert!(!ours.exists());
+
+        // A failed first attempt keeps the folder, its log included.
+        let failed = root.join("Take-2-000");
+        fs::create_dir(&failed).unwrap();
+        fs::write(failed.join("capture.log"), b"floe fallback").unwrap();
+        fs::write(failed.join("source-attempt-1.mkv"), b"partial").unwrap();
+        discard(&failed);
+        assert!(failed.join("capture.log").exists());
+        assert!(failed.join("source-attempt-1.mkv").exists());
+    }
+
     #[test]
     fn output_fps_uses_media_duration_and_strict_threshold() {
         let rate = super::CaptureRate::new(Some(360), 13.033, 60);
@@ -639,10 +757,10 @@ mod tests {
     fn late_first_frame_never_reopens_a_stopping_recording() {
         let now = Instant::now();
         let mut state = State::Starting;
-        state.on_first_frame(now);
+        assert!(state.on_first_frame(now));
         assert!(matches!(state, State::Recording(t) if t == now));
         let mut state = State::Finalizing;
-        state.on_first_frame(now);
+        assert!(!state.on_first_frame(now));
         assert!(matches!(state, State::Finalizing));
     }
 

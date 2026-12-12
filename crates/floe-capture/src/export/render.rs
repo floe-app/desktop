@@ -334,13 +334,7 @@ fn render(
         |index, frame, out| {
             let t = kept_from + index as f64 / fps as f64;
             let start = Instant::now();
-            layout.compose(
-                frame,
-                motion.camera(t),
-                motion.cursor(t),
-                scene.cursor.size,
-                &mut composed,
-            );
+            layout.compose_frame(frame, &motion, t, scene.cursor.size, &mut composed);
             let composed_at = Instant::now();
             yuv::from_rgba(&composed, w, h, out);
             log.compose_time += composed_at - start;

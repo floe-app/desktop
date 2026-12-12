@@ -1,5 +1,6 @@
-//! Framing of a take. New takes are full bleed; padding, corners, shadows and
-//! backgrounds come only from version-1 takes, which still export as recorded.
+//! The look of a take: background, padding, corners, shadow, cursor and zoom. New
+//! takes start full bleed; the studio's inspector changes the look, and export, the
+//! still and playback all draw it the same way.
 
 use serde::{Deserialize, Serialize};
 

@@ -8,6 +8,9 @@ use super::*;
 pub(super) struct ReviewImage {
     pub time: f64,
     pub image: Arc<RenderImage>,
+    /// The frame area it was composed for, in physical pixels. Only a still composed
+    /// for the area on screen is drawn at its own size; see `stage::frame_size`.
+    pub area: (u32, u32),
 }
 /// One frame to read: which take, where, and with which look.
 #[derive(Clone, PartialEq)]
@@ -59,12 +62,13 @@ impl Studio {
         }
     }
     /// Read the still at the playhead with the current look; it replaces the one on
-    /// screen when it lands.
+    /// screen when it lands. While another take is being read the ask would pair the
+    /// new take's folder with the old look, so it waits with the rest of the transport.
     pub(super) fn show_still(&mut self, cx: &mut Context<Self>) {
         let (Some(dir), Some(playhead)) = (self.take.clone(), self.playhead) else {
             return;
         };
-        if self.recording().is_some() {
+        if self.recording().is_some() || self.opening {
             return;
         }
         self.still_on = true;
@@ -92,6 +96,7 @@ impl Studio {
                 Ok(ReviewImage {
                     time: frame.time,
                     image: from_rgba(frame.rgba, frame.width, frame.height)?,
+                    area: job.size,
                 })
             })
         });

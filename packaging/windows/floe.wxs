@@ -9,7 +9,11 @@
   <Package Name="Floe" Manufacturer="Floe" Version="$(var.Version)"
            UpgradeCode="9A436B46-4219-44BB-BE30-34D80710337F" Scope="perMachine">
     <SummaryInformation Description="Floe screen recorder" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Floe is already installed." />
+    <!-- A prerelease and its release share MAJOR.MINOR.PATCH (0.9.0-rc.1 and 0.9.0 are
+         both 0.9.0 to MSI), so a same-version install must replace the installed Floe
+         rather than add a second one next to it. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Floe is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="FloeIcon" SourceFile="$(var.Icon)" />

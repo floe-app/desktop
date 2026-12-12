@@ -285,21 +285,66 @@ impl Studio {
 
     /// Open the selected take: its look, the playhead and the still. `render` calls this
     /// whenever the selection has moved, so every way a take becomes selected is
-    /// covered, including a new recording and a take that disappeared.
+    /// covered, including a new recording and a take that disappeared. The take is
+    /// read in the background; until it arrives its look is locked.
     pub(super) fn open_take(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.opened = self.take.clone();
         self.reader.forget();
         self.clear_review(w, cx);
-        let head = match self.take.as_deref().map(floe_capture::read_head) {
-            None => None,
-            Some(Ok(head)) => Some(head),
-            Some(Err(e)) => {
-                self.message = Notice::warning(format!("Take unavailable: {e}"));
-                None
-            }
+        self.pointer = None;
+        self.zooms.clear();
+        // Any read still under way is now stale, including one for this same take
+        // when the selection went A, B, A: it must not land after this one.
+        let read = self.reads.start();
+        let Some(dir) = self.take.clone() else {
+            self.opening = false;
+            self.take_read(None, w, cx);
+            return;
         };
-        let info = head.as_ref().map(|head| head.info);
-        self.apply_look(head.map_or_else(Scene::default, |head| head.scene), w, cx);
+        self.opening = true;
+        let job = cx
+            .background_executor()
+            .spawn(async move { floe_capture::open_take(&dir) });
+        cx.spawn_in(w, async move |this, cx| {
+            let opened = job.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                // Only the newest read applies its look, playhead and still. A
+                // selection that moved since then has started its own read, or
+                // will on the next render, when `take` is already past `opened`.
+                if !s.reads.is(read) || s.opened != s.take {
+                    return;
+                }
+                s.opening = false;
+                let opened = match opened {
+                    Ok(opened) => Some(opened),
+                    Err(e) => {
+                        s.message = Notice::warning(format!("Take unavailable: {e}"));
+                        None
+                    }
+                };
+                s.take_read(opened, w, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Show the take just read, or an empty studio when there is none.
+    fn take_read(
+        &mut self,
+        opened: Option<floe_capture::OpenedTake>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let info = opened.as_ref().map(|o| o.head.info);
+        let scene = match opened {
+            Some(o) => {
+                self.pointer = Some((o.pointer, o.head.info.duration));
+                o.head.scene
+            }
+            None => Scene::default(),
+        };
+        self.apply_look(scene, w, cx);
         self.place_playhead(info, w, cx);
         self.refresh_zooms();
         self.show_still(cx);
@@ -360,6 +405,7 @@ impl Studio {
     /// are grouped under the day they started, newest first.
     pub(super) fn take_list(&self, cx: &Context<Self>) -> Div {
         let busy = self.busy();
+        let recording = self.recording().is_some();
         let n = self.takes.len();
         let now = Local::now();
         let mut group = col()
@@ -368,7 +414,21 @@ impl Studio {
             .aria_label("Takes")
             .gap(px(space::XXS))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| s.step(e, w, cx)));
-        if n == 0 && !self.unreadable {
+        let mut day: Option<Option<String>> = None;
+        // A recording holds the top of the list, under today, where its take lands
+        // when saved. It is the selection meanwhile: the window shows the recording,
+        // not the take open before it.
+        if recording {
+            let today = day_label(now, now);
+            group = group
+                .child(
+                    small(today.clone(), Tone::TextMuted)
+                        .px(px(space::S))
+                        .pb(px(space::XS)),
+                )
+                .child(new_take_row());
+            day = Some(Some(today));
+        } else if n == 0 && !self.unreadable {
             group = group.child(
                 text(
                     if self.supported {
@@ -381,7 +441,6 @@ impl Studio {
                 .px(px(space::S)),
             );
         }
-        let mut day: Option<Option<String>> = None;
         for (i, t) in self.takes.iter().enumerate() {
             let this_day = t.day(now);
             if day.as_ref() != Some(&this_day) {
@@ -397,7 +456,7 @@ impl Studio {
                 );
                 day = Some(this_day);
             }
-            let selected = self.take.as_ref() == Some(&t.path);
+            let selected = !recording && self.take.as_ref() == Some(&t.path);
             let title = t.title(now);
             let length = t.length();
             let spoken = match &length {
@@ -435,6 +494,26 @@ impl Studio {
             .child(strong("Takes").px(px(space::S)))
             .child(group)
     }
+}
+
+/// The row a recording holds at the top of the list until its take is saved: the
+/// recording mark where the thumbnail will be, with the selection's fill. It takes
+/// no input; Stop and R end the recording, and the top bar's timer announces it.
+fn new_take_row() -> Stateful<Div> {
+    list_row("new-take", true)
+        .child(
+            div()
+                .w(px(size::THUMB_W))
+                .h(px(size::THUMB_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::THUMB))
+                .bg(Tone::Canvas)
+                .child(record_mark()),
+        )
+        .child(text("New take", Tone::Text).min_w_0().truncate())
 }
 
 #[cfg(test)]

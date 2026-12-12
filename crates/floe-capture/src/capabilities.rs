@@ -1,11 +1,13 @@
 //! Optional Windows encoders: an inventory entry is not a successful device open.
 use crate::{
+    atomic,
     settings::{Quality, Settings},
     tools::{program, tool},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::Write,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -175,9 +177,10 @@ pub(super) fn discover(cpu: bool) -> Inventory {
         && fs::create_dir_all(dir).is_ok()
         && let Ok(bytes) = serde_json::to_vec(&result)
     {
+        // A cache: a failed write only means FFmpeg is asked again next time. The
+        // temporary name is per process, so two Floe instances never share one.
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        if fs::write(&tmp, bytes).is_ok() {
-            let _ = fs::rename(&tmp, path);
+        if atomic::replace(&path, &tmp, |out| out.write_all(&bytes)).is_err() {
             let _ = fs::remove_file(tmp);
         }
     }
