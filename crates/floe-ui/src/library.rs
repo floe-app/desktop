@@ -293,25 +293,25 @@ impl Studio {
         self.clear_review(w, cx);
         self.pointer = None;
         self.zooms.clear();
+        // Any read still under way is now stale, including one for this same take
+        // when the selection went A, B, A: it must not land after this one.
+        let read = self.reads.start();
         let Some(dir) = self.take.clone() else {
             self.opening = false;
             self.take_read(None, w, cx);
             return;
         };
         self.opening = true;
-        let job = cx.background_executor().spawn({
-            let dir = dir.clone();
-            async move { floe_capture::open_take(&dir) }
-        });
+        let job = cx
+            .background_executor()
+            .spawn(async move { floe_capture::open_take(&dir) });
         cx.spawn_in(w, async move |this, cx| {
             let opened = job.await;
             let _ = this.update_in(cx, |s, w, cx| {
-                // The read lands only on the take it was started for. A click on
-                // another take or a changed library between the click and the next
-                // render leaves `take` past `opened`; the newest selection reads
-                // its own take, so this one must not apply its look, playhead
-                // or still.
-                if s.opened.as_ref() != Some(&dir) || s.take.as_ref() != Some(&dir) {
+                // Only the newest read applies its look, playhead and still. A
+                // selection that moved since then has started its own read, or
+                // will on the next render, when `take` is already past `opened`.
+                if !s.reads.is(read) || s.opened != s.take {
                     return;
                 }
                 s.opening = false;

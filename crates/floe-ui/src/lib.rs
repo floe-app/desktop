@@ -153,6 +153,8 @@ pub struct Studio {
     /// The selected take is being read in the background; its look cannot change or
     /// export until it arrives.
     opening: bool,
+    /// Numbers the take reads, so only the newest one applies.
+    reads: still::Newest,
     /// Window scale the take thumbnails were read for.
     thumb_scale: f32,
     /// Laid-out width of the timeline lanes in pixels, for which blocks fit a label.
@@ -288,6 +290,7 @@ impl Studio {
             page: inspector::Page::default(),
             pointer: None,
             opening: false,
+            reads: still::Newest::default(),
             lane_px: 0.,
             thumb_scale: 0.,
             play: None,
