@@ -116,16 +116,23 @@ pub fn open_take(dir: &Path) -> io::Result<OpenedTake> {
 }
 /// Write `scene` into the take in `dir`. Every other field of `take.json`, including
 /// ones this build does not know, is written back as it was.
+///
+/// Only a take this build can open is written. The studio shows the default look for
+/// a take it could not read, such as one whose look comes from a newer Floe, and
+/// saving over it would lose the look the take really has.
 pub fn save_scene(dir: &Path, scene: &Scene) -> io::Result<()> {
-    type Document = serde_json::Map<String, serde_json::Value>;
-    let version = |d: &Document| {
+    let version = |d: &serde_json::Value| {
         d.get("version")
             .and_then(serde_json::Value::as_u64)
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or(0)
     };
-    let mut document: Document = read(dir, version)?;
-    document.insert("scene".into(), serde_json::to_value(scene)?);
+    let mut document: serde_json::Value = read(dir, version)?;
+    Take::deserialize(&document)?;
+    let Some(fields) = document.as_object_mut() else {
+        return Err(err("Unsupported take format"));
+    };
+    fields.insert("scene".into(), serde_json::to_value(scene)?);
     atomic::replace(
         &dir.join("take.json"),
         &dir.join("take.scene.json"),
@@ -344,5 +351,23 @@ mod tests {
         assert_eq!(e.to_string(), "Unsupported take format");
         assert_eq!(fs::read(root.join("take.json")).unwrap(), bytes);
         assert!(read_head(&root).is_err());
+    }
+
+    #[test]
+    fn a_take_this_build_cannot_open_keeps_its_look() {
+        let root = Scratch::new("take-scene-unreadable");
+        let take = serde_json::to_value(sample_take()).unwrap();
+        // A background from a newer build, and a pointer track that is not one.
+        let mut newer = take.clone();
+        newer["scene"]["background"] = serde_json::json!({ "type": "video" });
+        let mut damaged = take;
+        damaged["pointer"] = serde_json::json!(5);
+        for document in [newer, damaged] {
+            let bytes = serde_json::to_vec(&document).unwrap();
+            fs::write(root.join("take.json"), &bytes).unwrap();
+            assert!(open_take(&root).is_err());
+            assert!(save_scene(&root, &Scene::default()).is_err());
+            assert_eq!(fs::read(root.join("take.json")).unwrap(), bytes);
+        }
     }
 }
