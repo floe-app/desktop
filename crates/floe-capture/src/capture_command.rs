@@ -54,26 +54,44 @@ impl Microphone {
     }
 }
 
-/// First audio device in `ffmpeg -list_devices true -f dshow -i dummy` output. FFmpeg 5+
-/// prints `"Name" (audio)`; older builds print names under a "DirectShow audio devices" heading.
+/// First audio device in `ffmpeg -list_devices true -f dshow -i dummy` output, as the
+/// name to open it by. FFmpeg 5+ prints `"Name" (audio)`; older builds print names under
+/// a "DirectShow audio devices" heading. Both print an `Alternative name` line after it.
+///
+/// The dshow input is `audio=NAME`, and FFmpeg splits it at `:` to open a second device
+/// (`video=NAME:audio=NAME`), so a name with a colon in it cannot be opened. Such a
+/// device is opened by its alternative name, which is unique and has none; one listed
+/// without an alternative name is skipped.
 pub(super) fn first_dshow_audio(listing: &str) -> Option<String> {
     let quoted = |line: &str| {
         let start = line.find('"')? + 1;
         let len = line[start..].find('"')?;
-        Some(line[start..start + len].to_owned())
+        Some(line[start..start + len].to_owned()).filter(|n| !n.is_empty())
     };
     let mut in_audio_section = false;
+    // An audio device found with a colon in its name, waiting for its alternative name.
+    let mut needs_alternative = false;
     for line in listing.lines() {
+        if line.contains("Alternative name") {
+            if std::mem::take(&mut needs_alternative)
+                && let Some(name) = quoted(line).filter(|n| !n.contains(':'))
+            {
+                return Some(name);
+            }
+            continue;
+        }
+        needs_alternative = false;
         if line.contains("DirectShow audio devices") {
             in_audio_section = true;
         } else if line.contains("DirectShow video devices") {
             in_audio_section = false;
-        } else if line.contains("Alternative name") {
-            continue;
         } else if (line.trim_end().ends_with("(audio)") || in_audio_section)
-            && let Some(name) = quoted(line).filter(|n| !n.is_empty())
+            && let Some(name) = quoted(line)
         {
-            return Some(name);
+            if !name.contains(':') {
+                return Some(name);
+            }
+            needs_alternative = true;
         }
     }
     None
@@ -472,6 +490,22 @@ dummy: Immediate exit requested"#;
         let none = r#"[dshow @ 01] "Integrated Camera" (video)
 [in#0 @ 01] Error opening input: Immediate exit requested"#;
         assert_eq!(first_dshow_audio(none), None);
+    }
+
+    #[test]
+    fn a_microphone_with_a_colon_is_opened_by_its_alternative_name() {
+        let listing = r#"[dshow @ 01] "Mic: Studio (USB)" (audio)
+[dshow @ 01]   Alternative name "@device_cm_{33D9A762}\wave_{7}"
+[dshow @ 01] "Headset (USB)" (audio)
+[dshow @ 01]   Alternative name "@device_cm_{33D9A762}\wave_{8}""#;
+        assert_eq!(
+            first_dshow_audio(listing).as_deref(),
+            Some(r"@device_cm_{33D9A762}\wave_{7}")
+        );
+        // Listed without an alternative name, it cannot be opened: the next one is.
+        let bare = r#"[dshow @ 01] "Mic: Studio" (audio)
+[dshow @ 01] "Headset (USB)" (audio)"#;
+        assert_eq!(first_dshow_audio(bare).as_deref(), Some("Headset (USB)"));
     }
 
     #[test]
