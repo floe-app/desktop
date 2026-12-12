@@ -19,6 +19,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 - The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three.
 - Events are reported in a toast over the bottom of the frame: a saved take with its measured frame rate, export progress, a finished export, an error.
 - Nothing shifts when state changes. Record and Export have fixed widths, so Stop, Cancel and Saving… don't push their neighbours. List rows reserve the edge that keyboard focus colours.
+- While recording, nothing of the take open before stays on screen. The frame area says which key ends the recording and what it holds: size, frame rate and microphone. The transport row and the timeline keep their height, the lanes empty. The take list shows the new take at the top, selected, with the recording mark where its thumbnail will be; the saved take lands in that row.
 
 ## Motion
 
@@ -32,7 +33,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 - Text has two levels: Text and TextMuted.
 - Teal is the only accent: the primary button, keyboard focus, sliders and switches that are on, and zoom blocks on the timeline.
 - The clip on the timeline is the one warm colour, so the kept span reads apart from the zooms under it.
-- Red means recording and nothing else: Record is tinted dark red with a red mark, Stop is solid red while a recording runs, and the elapsed time has a red mark. Errors (muted red) and warnings (amber) appear only as text, in toasts or, for a folder error, in Settings.
+- Red means recording and nothing else: Record is tinted dark red with a red mark, Stop is solid red while a recording runs, and the elapsed time and the new take in the take list have a red mark. Errors (muted red) and warnings (amber) appear only as text, in toasts or, for a folder error, in Settings.
 - GPUI Kit components get the palette through `install_theme`, which maps every Kit colour to a token. A unit test checks every text and background pair the studio draws: 4.5:1 for text, 3:1 for the focus edge, the recording mark, Stop and timeline blocks. Disabled controls are exempt.
 
 ## Controls

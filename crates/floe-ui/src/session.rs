@@ -86,15 +86,22 @@ fn recording_look(scene: Scene) -> Scene {
 }
 
 impl Studio {
-    pub(super) fn stop(&mut self) {
+    pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
         if let Activity::Recording(r, phase) = &mut self.activity {
             r.stop();
-            *phase = Phase::Saving
+            *phase = Phase::Saving;
+            self.repaint_desk(cx);
         }
+    }
+    /// While recording, the desk under the top bar is cached and drawn again only
+    /// when asked (see [`Desk`]): once per phase, so its hint and the take list
+    /// follow Starting, Recording and Saving while the clock ticks on its own.
+    fn repaint_desk(&self, cx: &mut Context<Self>) {
+        self.desk.update(cx, |_, cx| cx.notify());
     }
     pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.recording().is_some() {
-            self.stop();
+            self.stop(cx);
             cx.notify();
             return;
         }
@@ -165,6 +172,7 @@ impl Studio {
         match (&mut self.activity, next) {
             (Activity::Recording(_, phase), Some(next)) if *phase != next => {
                 *phase = next;
+                self.repaint_desk(cx);
                 cx.notify()
             }
             (_, Some(_)) => {}

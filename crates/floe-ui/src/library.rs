@@ -405,6 +405,7 @@ impl Studio {
     /// are grouped under the day they started, newest first.
     pub(super) fn take_list(&self, cx: &Context<Self>) -> Div {
         let busy = self.busy();
+        let recording = self.recording().is_some();
         let n = self.takes.len();
         let now = Local::now();
         let mut group = col()
@@ -413,7 +414,21 @@ impl Studio {
             .aria_label("Takes")
             .gap(px(space::XXS))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| s.step(e, w, cx)));
-        if n == 0 && !self.unreadable {
+        let mut day: Option<Option<String>> = None;
+        // A recording holds the top of the list, under today, where its take lands
+        // when saved. It is the selection meanwhile: the window shows the recording,
+        // not the take open before it.
+        if recording {
+            let today = day_label(now, now);
+            group = group
+                .child(
+                    small(today.clone(), Tone::TextMuted)
+                        .px(px(space::S))
+                        .pb(px(space::XS)),
+                )
+                .child(new_take_row());
+            day = Some(Some(today));
+        } else if n == 0 && !self.unreadable {
             group = group.child(
                 text(
                     if self.supported {
@@ -426,7 +441,6 @@ impl Studio {
                 .px(px(space::S)),
             );
         }
-        let mut day: Option<Option<String>> = None;
         for (i, t) in self.takes.iter().enumerate() {
             let this_day = t.day(now);
             if day.as_ref() != Some(&this_day) {
@@ -442,7 +456,7 @@ impl Studio {
                 );
                 day = Some(this_day);
             }
-            let selected = self.take.as_ref() == Some(&t.path);
+            let selected = !recording && self.take.as_ref() == Some(&t.path);
             let title = t.title(now);
             let length = t.length();
             let spoken = match &length {
@@ -480,6 +494,26 @@ impl Studio {
             .child(strong("Takes").px(px(space::S)))
             .child(group)
     }
+}
+
+/// The row a recording holds at the top of the list until its take is saved: the
+/// recording mark where the thumbnail will be, with the selection's fill. It takes
+/// no input; Stop and R end the recording, and the top bar's timer announces it.
+fn new_take_row() -> Stateful<Div> {
+    list_row("new-take", true)
+        .child(
+            div()
+                .w(px(size::THUMB_W))
+                .h(px(size::THUMB_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::THUMB))
+                .bg(Tone::Canvas)
+                .child(record_mark()),
+        )
+        .child(text("New take", Tone::Text).min_w_0().truncate())
 }
 
 #[cfg(test)]

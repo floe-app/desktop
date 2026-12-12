@@ -39,14 +39,34 @@ impl Studio {
                     el.h(px(l.canvas_h)).flex_none()
                 }
             });
-        if self.take.is_some() && self.recording().is_none() {
+        // While recording, the well says how to stop and what is being recorded. No
+        // frame of the take open before stays: it would read as the one recording.
+        if let Some(phase) = self.phase() {
+            return well.child(self.recording_hint(phase));
+        }
+        if self.take.is_some() {
             return well.child(self.frame_view(cx));
         }
         // Without a take, the well says how to start.
-        well.when(
-            !self.busy() && self.take.is_none() && self.supported && !self.unreadable,
-            |el| el.child(key_hint("r", "to record")),
-        )
+        well.when(!self.busy() && self.supported && !self.unreadable, |el| {
+            el.child(key_hint("r", "to record"))
+        })
+    }
+
+    /// The well while recording: the key that ends it, and under it what the take
+    /// will hold. Drawn once per phase and never animated, so the window keeps still
+    /// in the recording. Saving keeps the key line's room, so the facts don't move
+    /// when the key no longer applies.
+    fn recording_hint(&self, phase: Phase) -> Div {
+        let key = match phase {
+            Phase::Starting => key_hint("r", "to cancel"),
+            Phase::Recording | Phase::Saving => key_hint("r", "to stop"),
+        };
+        col()
+            .items_center()
+            .gap(px(space::S))
+            .child(key.when(phase == Phase::Saving, |el| el.invisible()))
+            .child(small(recording_facts(&self.settings), Tone::TextMuted))
     }
 
     /// The selected take's frame. Until its still is read, a placeholder drawn at once
@@ -228,6 +248,22 @@ impl Studio {
     }
 }
 
+/// What a recording under way will hold, from the settings it started with: its size
+/// limit, frame rate and whether the microphone is in it. Nothing else in the window
+/// says so while it runs, and Settings stays closed until it ends.
+pub(super) fn recording_facts(settings: &Settings) -> String {
+    let size = match settings.resolution {
+        floe_capture::Resolution::Native => "Native resolution",
+        other => other.label(),
+    };
+    let microphone = if settings.microphone {
+        "Microphone on"
+    } else {
+        "Microphone off"
+    };
+    format!("{size} \u{00b7} {} fps \u{00b7} {microphone}", settings.fps)
+}
+
 /// The frame's size in logical pixels, for a frame area of `area` physical pixels at
 /// `scale`. `source` is the take's size in pixels once probed, `aspect` a stand-in for
 /// its shape until then (the thumbnail's), and `still` the still on screen with its
@@ -272,7 +308,24 @@ pub(super) fn frame_size(
 
 #[cfg(test)]
 mod tests {
-    use super::frame_size;
+    use super::{frame_size, recording_facts};
+    use floe_capture::{Resolution, Settings};
+
+    #[test]
+    fn a_recording_names_its_size_rate_and_microphone() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            recording_facts(&settings),
+            "1080p \u{00b7} 30 fps \u{00b7} Microphone off"
+        );
+        settings.resolution = Resolution::Native;
+        settings.fps = 60;
+        settings.microphone = true;
+        assert_eq!(
+            recording_facts(&settings),
+            "Native resolution \u{00b7} 60 fps \u{00b7} Microphone on"
+        );
+    }
 
     #[test]
     fn a_still_composed_for_the_area_keeps_its_own_size() {

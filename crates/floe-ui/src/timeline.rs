@@ -349,6 +349,11 @@ impl Studio {
     pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
         let take = self.selected()?;
+        // While recording, the row keeps its place but not the take open before:
+        // its time and facts would read as the recording's.
+        if self.recording().is_some() {
+            return Some(row().w_full().h(px(size::ACTION_BAR)).flex_none());
+        }
         let playing = self.playing();
         let still = self.busy() || self.opening || playhead.last() == 0;
         let to_start = shortcut(
@@ -443,6 +448,35 @@ impl Studio {
     /// and a rule above; in the stacked column it lines up with the frame instead.
     pub(super) fn timeline_panel(&self, inset: bool, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
+        let band = col()
+            .w_full()
+            .h(px(size::TIMELINE))
+            .flex_none()
+            .pt(px(space::M))
+            .pb(px(space::L))
+            .when(inset, |el| el.px(px(space::L)));
+        // While recording, the band keeps its height and its lanes, empty, where the
+        // new take lands when it is saved; nothing of the take open before stays.
+        if self.recording().is_some() {
+            let lane = |height: f32| {
+                div()
+                    .w_full()
+                    .h(px(height))
+                    .flex_none()
+                    .rounded(px(radius::CONTROL))
+                    .bg(Tone::Hover)
+            };
+            return Some(
+                band.child(
+                    col()
+                        .w_full()
+                        .gap(px(space::S))
+                        .child(div().w_full().h(px(size::RULER)).flex_none())
+                        .child(lane(size::CLIP))
+                        .child(lane(size::LANE)),
+                ),
+            );
+        }
         let duration = playhead.duration().max(f64::EPSILON);
         let at = move |t: f64| relative((t / duration).clamp(0., 1.) as f32);
         // Reports the track's laid-out bounds: the drag maps window positions through
@@ -516,16 +550,7 @@ impl Studio {
                 MouseButton::Left,
                 cx.listener(|s, _: &MouseUpEvent, _, cx| s.end_scrub(cx)),
             );
-        Some(
-            col()
-                .w_full()
-                .h(px(size::TIMELINE))
-                .flex_none()
-                .pt(px(space::M))
-                .pb(px(space::L))
-                .when(inset, |el| el.px(px(space::L)))
-                .child(track),
-        )
+        Some(band.child(track))
     }
 
     /// Time labels every step that leaves room for one, with unlabelled ticks between.

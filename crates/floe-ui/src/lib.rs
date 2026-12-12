@@ -192,7 +192,8 @@ pub struct Studio {
     show_focus: FocusHandle,
     export_focus: FocusHandle,
 }
-/// In capture mode this subtree is cached. It neither reads the clock nor allocates images.
+/// In capture mode this subtree is cached. It neither reads the clock nor allocates
+/// images, and is drawn again only when the recording's phase changes.
 struct Desk(WeakEntity<Studio>);
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -263,7 +264,7 @@ impl Studio {
                 } else {
                     return true;
                 };
-                s.stop();
+                s.stop(cx);
                 s.message = Notice::info(message);
                 cx.notify();
                 false
