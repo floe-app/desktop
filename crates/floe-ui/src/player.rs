@@ -58,18 +58,14 @@ impl Studio {
         if self.busy() || self.opening || playhead.last() == 0 {
             return;
         }
-        let playback = Playback::start(
-            &dir,
-            &self.scene(),
-            playhead.time(),
-            self.still_size,
-            |frame| {
-                Ok(ReviewImage {
-                    time: frame.time,
-                    image: from_rgba(frame.rgba, frame.width, frame.height)?,
-                })
-            },
-        );
+        let area = self.still_size;
+        let playback = Playback::start(&dir, &self.scene(), playhead.time(), area, move |frame| {
+            Ok(ReviewImage {
+                time: frame.time,
+                image: from_rgba(frame.rgba, frame.width, frame.height)?,
+                area,
+            })
+        });
         self.plays += 1;
         let id = self.plays;
         self.play = Some(Play {

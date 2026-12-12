@@ -8,6 +8,9 @@ use super::*;
 pub(super) struct ReviewImage {
     pub time: f64,
     pub image: Arc<RenderImage>,
+    /// The frame area it was composed for, in physical pixels. Only a still composed
+    /// for the area on screen is drawn at its own size; see `stage::frame_size`.
+    pub area: (u32, u32),
 }
 /// One frame to read: which take, where, and with which look.
 #[derive(Clone, PartialEq)]
@@ -93,6 +96,7 @@ impl Studio {
                 Ok(ReviewImage {
                     time: frame.time,
                     image: from_rgba(frame.rgba, frame.width, frame.height)?,
+                    area: job.size,
                 })
             })
         });

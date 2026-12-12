@@ -2,7 +2,7 @@
 //! the next step; it is never a fabricated desktop.
 use super::*;
 use floe_core::Scene;
-use gpui::{Animation, AnimationExt as _};
+use gpui::{Animation, AnimationExt as _, ObjectFit, RenderImage};
 
 impl Studio {
     pub(super) fn canvas(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
@@ -56,7 +56,9 @@ impl Studio {
     /// picture: a thumbnail would show the wrong moment and no zoom, and the still
     /// would then replace one picture with another. The still is drawn one image pixel
     /// per screen pixel: it is composed for the frame area, and scaling it again on
-    /// screen, even by a percent, blurs text.
+    /// screen, even by a percent, blurs text. Only while the area changes, as when the
+    /// take list opens, does the last still stretch to the new frame until its
+    /// successor lands; see [`frame_size`].
     fn frame_view(&self, cx: &Context<Self>) -> Stateful<Div> {
         let scale = self.still_scale.max(0.5);
         let take = self.selected();
@@ -67,30 +69,21 @@ impl Studio {
             std::hash::Hash::hash(p, &mut h);
             std::hash::Hasher::finish(&h) as usize
         });
-        let (w, h) = match &self.review {
-            Some(frame) => {
-                let p = frame.image.size(0);
-                (p.width.0 as f32 / scale, p.height.0 as f32 / scale)
-            }
-            None => {
-                let aspect = take
-                    .and_then(|t| t.size)
-                    .map(|(w, h)| w as f32 / h.max(1) as f32)
-                    .or_else(|| {
-                        thumb.as_ref().map(|i| {
-                            let p = i.size(0);
-                            p.width.0 as f32 / p.height.0.max(1) as f32
-                        })
-                    })
-                    .unwrap_or(16. / 9.);
-                let area = (
-                    self.still_size.0 as f32 / scale,
-                    self.still_size.1 as f32 / scale,
-                );
-                let w = area.0.min(area.1 * aspect);
-                (w, w / aspect)
-            }
+        let pixels = |i: &RenderImage| {
+            let p = i.size(0);
+            (p.width.0.max(1) as u32, p.height.0.max(1) as u32)
         };
+        let source = take.and_then(|t| t.size);
+        // Until the source's size is known, the thumbnail lends the frame its shape.
+        let aspect = thumb.as_deref().map(|i| {
+            let (w, h) = pixels(i);
+            w as f32 / h as f32
+        });
+        let shown = self
+            .review
+            .as_ref()
+            .map(|frame| (pixels(&frame.image), frame.area));
+        let (w, h) = frame_size(self.still_size, scale, source, aspect, shown);
         // The export's FrameLayout: padding as a share of the short side, the inner
         // frame fitted to the output's shape and centred, corners as a share of the
         // inner frame's short side.
@@ -135,7 +128,14 @@ impl Studio {
                 .top_0()
                 .left_0()
                 .size_full()
-                .child(img(frame.image.clone()).size_full())
+                // Fill, not the default Contain: a still read for the area before a
+                // layout change has the frame's shape, and must not leave a sliver of
+                // placeholder showing beside it while it stands in.
+                .child(
+                    img(frame.image.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                )
                 .with_animation(
                     ("still-in", key),
                     Animation::new(std::time::Duration::from_millis(150)),
@@ -225,5 +225,116 @@ impl Studio {
                     }
                 })),
         ))
+    }
+}
+
+/// The frame's size in logical pixels, for a frame area of `area` physical pixels at
+/// `scale`. `source` is the take's size in pixels once probed, `aspect` a stand-in for
+/// its shape until then (the thumbnail's), and `still` the still on screen with its
+/// size and the area it was composed for, both in physical pixels.
+///
+/// A still composed for this very area keeps its own size, one image pixel per screen
+/// pixel. Anything else gets the box export's `output_size` would give the source in
+/// this area: the largest of the source's shape that fits, never larger than the
+/// source. That covers the placeholder, and a still read for the area before the
+/// layout changed, as when the take list opens: sized by its own pixels it would sit
+/// in a box of the old area's size, cut by the frame and showing the placeholder
+/// around it, until the still for the new area lands.
+pub(super) fn frame_size(
+    area: (u32, u32),
+    scale: f32,
+    source: Option<(u32, u32)>,
+    aspect: Option<f32>,
+    still: Option<((u32, u32), (u32, u32))>,
+) -> (f32, f32) {
+    let (area_w, area_h) = (area.0 as f32, area.1 as f32);
+    let (w, h) = match (still, source) {
+        (Some((size, composed_for)), _) if composed_for == area => (size.0 as f32, size.1 as f32),
+        (_, Some((w, h))) => {
+            let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+            let ratio = (area_w / w).min(area_h / h).min(1.);
+            (w * ratio, h * ratio)
+        }
+        // The source's size is not known: only its shape is, from the still on
+        // screen or the thumbnail, else 16:9 is assumed.
+        (still, None) => {
+            let aspect = still
+                .map(|((w, h), _)| w.max(1) as f32 / h.max(1) as f32)
+                .or(aspect)
+                .filter(|a| a.is_finite() && *a > 0.)
+                .unwrap_or(16. / 9.);
+            let w = area_w.min(area_h * aspect);
+            (w, w / aspect)
+        }
+    };
+    (w / scale, h / scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_size;
+
+    #[test]
+    fn a_still_composed_for_the_area_keeps_its_own_size() {
+        let area = (1520, 960);
+        assert_eq!(
+            frame_size(
+                area,
+                2.,
+                Some((2560, 1600)),
+                None,
+                Some(((1520, 950), area))
+            ),
+            (760., 475.)
+        );
+    }
+
+    #[test]
+    fn a_still_for_an_earlier_area_takes_the_new_area_s_box() {
+        // The take list opens: the still on screen was composed for the wider area
+        // the frame had without it, and the new one is not read yet.
+        let (before, after) = ((1008, 528), (752, 528));
+        let source = (1920, 1200);
+        let stale = Some(((844, 528), before));
+        let (w, h) = frame_size(after, 1., Some(source), None, stale);
+        assert!(w <= after.0 as f32 && h <= after.1 as f32, "{w}×{h}");
+        assert_eq!((w, h), frame_size(after, 1., Some(source), None, None));
+        assert!((w / h - 1.6).abs() < 1e-4, "keeps the source's shape");
+    }
+
+    #[test]
+    fn without_the_source_size_a_still_lends_its_shape() {
+        let (w, h) = frame_size(
+            (752, 528),
+            1.,
+            None,
+            Some(2.),
+            Some(((844, 528), (1008, 528))),
+        );
+        assert!((w / h - 844. / 528.).abs() < 1e-4 && w <= 752.);
+    }
+
+    #[test]
+    fn the_frame_never_grows_past_the_source() {
+        assert_eq!(
+            frame_size((1520, 960), 1., Some((640, 400)), None, None),
+            (640., 400.)
+        );
+        // At 2× the source's pixels are half as many points.
+        assert_eq!(
+            frame_size((1520, 960), 2., Some((640, 400)), None, None),
+            (320., 200.)
+        );
+    }
+
+    #[test]
+    fn a_thumbnail_lends_its_shape_but_not_its_size() {
+        let (w, h) = frame_size((1520, 960), 1., None, Some(1.6), None);
+        assert_eq!((w, h), (1520., 950.));
+    }
+
+    #[test]
+    fn with_nothing_known_the_frame_is_16_9() {
+        assert_eq!(frame_size((1600, 1600), 2., None, None, None), (800., 450.));
     }
 }
