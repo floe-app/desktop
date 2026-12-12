@@ -306,8 +306,12 @@ impl Studio {
         cx.spawn_in(w, async move |this, cx| {
             let opened = job.await;
             let _ = this.update_in(cx, |s, w, cx| {
-                // Another take opened meanwhile; it reads its own.
-                if s.opened.as_ref() != Some(&dir) {
+                // The read lands only on the take it was started for. A click on
+                // another take or a changed library between the click and the next
+                // render leaves `take` past `opened`; the newest selection reads
+                // its own take, so this one must not apply its look, playhead
+                // or still.
+                if s.opened.as_ref() != Some(&dir) || s.take.as_ref() != Some(&dir) {
                     return;
                 }
                 s.opening = false;
