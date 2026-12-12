@@ -501,6 +501,16 @@ impl Studio {
                 .bg(Tone::OnClip.hsla().opacity(0.28))
                 .hover(|style| style.bg(Tone::OnClip.hsla().opacity(0.55)))
                 .cursor(CursorStyle::ResizeLeftRight)
+                // Pointer-only handles; I and O do the same from the keyboard.
+                .role(Role::Button)
+                .aria_label(match edge {
+                    TrimEdge::Start => "Trim the start",
+                    TrimEdge::End => "Trim the end",
+                })
+                .aria_keyshortcuts(match edge {
+                    TrimEdge::Start => "I",
+                    TrimEdge::End => "O",
+                })
                 .tooltip(move |w, cx| {
                     Tooltip::new(match edge {
                         TrimEdge::Start => "Drag to trim the start (I)",
@@ -549,6 +559,8 @@ impl Studio {
                 el.child(
                     div()
                         .id("trim-reset")
+                        .role(Role::Button)
+                        .aria_label("Keep the whole take")
                         .px(px(space::XS))
                         .rounded(px(radius::CONTROL))
                         .cursor_pointer()
@@ -653,6 +665,8 @@ impl Studio {
                 .bg(Tone::Zoom)
                 .hover(|style| style.bg(Tone::ZoomHover))
                 .cursor_pointer()
+                .role(Role::Button)
+                .aria_label(tip.clone())
                 .when(fits, |el| el.child(small(label, Tone::OnAccent)))
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 // The block answers the press itself, so the timeline under it does
