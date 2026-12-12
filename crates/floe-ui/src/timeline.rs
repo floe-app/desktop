@@ -3,7 +3,7 @@
 //! playhead running through all of them. The position itself lives in `Playhead`.
 use super::playhead::{Playhead, timecode};
 use super::*;
-use gpui::component::tooltip::Tooltip;
+use gpui::component::{ActiveTheme as _, tooltip::Tooltip};
 
 /// Spacing between labelled ticks on the ruler, in seconds; the first that leaves
 /// enough room for a label is used.
@@ -22,6 +22,94 @@ pub(super) enum TrimEdge {
 
 /// Width of the grips on the clip's ends.
 const GRIP: f32 = 8.;
+
+/// Narrowest a zoom block is drawn, so a zoom of a few frames can still be seen and
+/// pressed.
+const ZOOM_MIN: f32 = 4.;
+/// Clear space between two zoom blocks that grew to show their labels, so they never
+/// read as one.
+const ZOOM_GAP: f32 = space::XXS;
+
+/// Where a zoom block is drawn on the lane, in pixels from the lane's left edge, and
+/// whether its label shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ZoomBlock {
+    left: f32,
+    width: f32,
+    labelled: bool,
+}
+
+/// Lay out the zoom blocks on a lane `lane` pixels wide.
+///
+/// `spans` are the zooms' own extents in pixels, sorted and apart, as
+/// `auto_zoom_segments` plans them; `needs` is the width each block's label takes
+/// with the block's padding. A block is drawn over its own span. One too narrow for
+/// its label, such as a single click on a long take, grows to fit it: rightwards
+/// from its start, where pressing it seeks to, and leftwards only when the lane's end
+/// or the next block leaves no room. It never grows past the middle of the gap to a
+/// neighbour, so blocks keep their order and stay apart whichever grows. A block
+/// that has no room for its label even so keeps its own width and shows only its
+/// colour; its tooltip still names it.
+fn zoom_blocks(spans: &[(f32, f32)], needs: &[f32], lane: f32) -> Vec<ZoomBlock> {
+    spans
+        .iter()
+        .zip(needs)
+        .enumerate()
+        .map(|(i, (&(start, end), &need))| {
+            let width = (end - start).max(ZOOM_MIN);
+            if width >= need {
+                return ZoomBlock {
+                    left: start,
+                    width,
+                    labelled: true,
+                };
+            }
+            // The free space this block may take: up to halfway to each neighbour, or
+            // to the lane's ends, and never less than its own span.
+            let floor = match i.checked_sub(1).map(|prev| spans[prev].1) {
+                Some(prev_end) => (prev_end + start) / 2. + ZOOM_GAP / 2.,
+                None => 0.,
+            }
+            .min(start);
+            let ceiling = match spans.get(i + 1) {
+                Some(&(next_start, _)) => (end + next_start) / 2. - ZOOM_GAP / 2.,
+                None => lane,
+            }
+            .max(end);
+            if ceiling - floor < need {
+                return ZoomBlock {
+                    left: start,
+                    width,
+                    labelled: false,
+                };
+            }
+            ZoomBlock {
+                left: start.min(ceiling - need).max(floor),
+                width: need,
+                labelled: true,
+            }
+        })
+        .collect()
+}
+
+/// Width of `label` in the interface font at the small size, to decide before layout
+/// whether a zoom block fits it. Glyph advances are summed and rounded up; kerning
+/// is left out, as it moves a label of a few characters by a fraction of a pixel
+/// that the block's padding absorbs. Where the font has no glyph for a character,
+/// `size::LANE_LABEL`, which fits every zoom label, stands in.
+fn label_width(label: &str, cx: &App) -> f32 {
+    let text = cx.text_system();
+    let font_id = text.resolve_font(&gpui::font(cx.theme().font_family.clone()));
+    let font_size = px(font::SMALL);
+    label
+        .chars()
+        .try_fold(0., |width, ch| {
+            text.advance(font_id, font_size, ch)
+                .map(|advance| width + f32::from(advance.width))
+        })
+        .map(f32::ceil)
+        .unwrap_or(size::LANE_LABEL)
+}
 
 /// The ruler's labelled step for a take `duration` seconds long drawn `width` pixels
 /// wide.
@@ -618,10 +706,10 @@ impl Studio {
             .unwrap_or_default();
     }
 
-    /// The zoom lane: a block for each segment the camera zooms in for. Pressing a
-    /// block moves the playhead to where the camera starts moving in.
+    /// The zoom lane: a block for each segment the camera zooms in for, labelled with
+    /// its depth. Pressing a block moves the playhead to where the camera starts
+    /// moving in. `zoom_blocks` decides where each block sits and which show labels.
     fn zoom_lane(&self, duration: f64, cx: &Context<Self>) -> Div {
-        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
         let lane = div()
             .relative()
             .w_full()
@@ -641,51 +729,150 @@ impl Studio {
                 .px(px(space::S))
                 .child(small(note, Tone::TextMuted));
         }
-        let segments = self.zooms.iter().enumerate().map(|(i, zoom)| {
-            let start = zoom.start.clamp(0., duration);
-            let end = zoom.end.clamp(start, duration);
-            let label = format!("{}\u{00d7}", zoom.scale);
-            let tip = format!("{label} zoom, {} to {}", timecode(start), timecode(end));
-            // A block too narrow for its label, such as a zoom cut short by the end of
-            // the take, shows only its colour; the tooltip still names it.
-            let fits = ((end - start) / duration) as f32 * self.lane_px >= size::LANE_LABEL;
-            div()
-                .id(("zoom", i))
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(at(start))
-                .w(at(end - start))
-                .min_w(px(4.))
-                .flex()
-                .items_center()
-                .px(px(space::XS))
-                .overflow_hidden()
-                .rounded(px(radius::CONTROL))
-                .bg(Tone::Zoom)
-                .hover(|style| style.bg(Tone::ZoomHover))
-                .cursor_pointer()
-                .role(Role::Button)
-                .aria_label(tip.clone())
-                .when(fits, |el| el.child(small(label, Tone::OnAccent)))
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                // The block answers the press itself, so the timeline under it does
-                // not start a drag.
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |s, _: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        s.seek_to(start, cx);
-                    }),
-                )
-        });
+        // Blocks are laid out in pixels, so they wait for the probe to measure the
+        // lane: one frame after the timeline first appears.
+        let lane_px = self.lane_px;
+        if lane_px <= 0. {
+            return lane;
+        }
+        let times: Vec<(f64, f64)> = self
+            .zooms
+            .iter()
+            .map(|zoom| {
+                let start = zoom.start.clamp(0., duration);
+                (start, zoom.end.clamp(start, duration))
+            })
+            .collect();
+        // The same text as the inspector's Zoom depth, such as "2×" or "1.75×".
+        let labels: Vec<String> = self
+            .zooms
+            .iter()
+            .map(|zoom| super::look::Dial::Zoom.label(zoom.scale))
+            .collect();
+        let to_px = |t: f64| (t / duration) as f32 * lane_px;
+        let spans: Vec<(f32, f32)> = times.iter().map(|&(s, e)| (to_px(s), to_px(e))).collect();
+        let needs: Vec<f32> = labels
+            .iter()
+            .map(|label| label_width(label, cx) + 2. * space::XS)
+            .collect();
+        let blocks = zoom_blocks(&spans, &needs, lane_px);
+        let segments = blocks.into_iter().zip(times).zip(labels).enumerate().map(
+            |(i, ((block, (start, end)), label))| {
+                let tip = format!("{label} zoom, {} to {}", timecode(start), timecode(end));
+                // Placed as shares of the lane, so in the frame after a resize, before the
+                // probe measures the new width, blocks still move with the ruler.
+                div()
+                    .id(("zoom", i))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(block.left / lane_px))
+                    .w(relative(block.width / lane_px))
+                    .flex()
+                    .items_center()
+                    .px(px(space::XS))
+                    .overflow_hidden()
+                    .rounded(px(radius::CONTROL))
+                    .bg(Tone::Zoom)
+                    .hover(|style| style.bg(Tone::ZoomHover))
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(tip.clone())
+                    .when(block.labelled, |el| el.child(small(label, Tone::OnAccent)))
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    // The block answers the press itself, so the timeline under it does
+                    // not start a drag.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |s, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            s.seek_to(start, cx);
+                        }),
+                    )
+            },
+        );
         lane.children(segments)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{tick_label, tick_step};
+    use super::{ZOOM_GAP, ZOOM_MIN, ZoomBlock, tick_label, tick_step, zoom_blocks};
+
+    /// Room a "2×" label takes with its padding, about what the interface font gives.
+    const NEED: f32 = 24.;
+
+    #[test]
+    fn a_zoom_wide_enough_for_its_label_keeps_its_span() {
+        let blocks = zoom_blocks(&[(100., 160.)], &[NEED], 1000.);
+        assert_eq!(
+            blocks,
+            [ZoomBlock {
+                left: 100.,
+                width: 60.,
+                labelled: true
+            }]
+        );
+    }
+
+    #[test]
+    fn a_short_zoom_grows_from_its_start_to_fit_its_label() {
+        // A single click on a two-minute take over 1000 px: 2.05 s is about 17 px.
+        let blocks = zoom_blocks(&[(400., 417.)], &[NEED], 1000.);
+        assert_eq!(
+            blocks,
+            [ZoomBlock {
+                left: 400.,
+                width: NEED,
+                labelled: true
+            }]
+        );
+    }
+
+    #[test]
+    fn a_short_zoom_at_the_end_of_the_lane_grows_leftwards() {
+        let blocks = zoom_blocks(&[(990., 1000.)], &[NEED], 1000.);
+        assert_eq!(blocks[0].left + blocks[0].width, 1000.);
+        assert_eq!(blocks[0].width, NEED);
+        assert!(blocks[0].labelled);
+    }
+
+    #[test]
+    fn grown_zooms_stay_apart_and_in_order() {
+        // Two short zooms 12 px apart: each may take up to the middle of the gap.
+        let spans = [(100., 110.), (122., 132.), (300., 310.)];
+        let blocks = zoom_blocks(&spans, &[NEED; 3], 1000.);
+        for pair in blocks.windows(2) {
+            assert!(pair[0].left + pair[0].width + ZOOM_GAP <= pair[1].left + 1e-3);
+        }
+        assert!(blocks.iter().all(|b| b.labelled));
+        // The first had no room to its right, so it grew leftwards instead.
+        assert!(blocks[0].left < 100.);
+        // Every block still covers its own span.
+        for (block, &(start, end)) in blocks.iter().zip(&spans) {
+            assert!(block.left <= start && block.left + block.width >= end);
+        }
+    }
+
+    #[test]
+    fn a_crowded_zoom_keeps_its_width_and_drops_its_label() {
+        // Neighbours on both sides leave about 10 px, too little for any label.
+        let spans = [(100., 104.), (106., 108.), (110., 114.)];
+        let blocks = zoom_blocks(&spans, &[NEED; 3], 1000.);
+        assert_eq!(
+            blocks[1],
+            ZoomBlock {
+                left: 106.,
+                width: ZOOM_MIN,
+                labelled: false
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_lane_lays_out_nothing() {
+        assert!(zoom_blocks(&[], &[], 1000.).is_empty());
+    }
 
     #[test]
     fn ruler_labels_leave_room_for_each_other() {

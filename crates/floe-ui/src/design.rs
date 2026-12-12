@@ -195,7 +195,9 @@ pub mod size {
     pub const CLIP: f32 = 40.;
     /// Height of a timeline lane under the clip.
     pub const LANE: f32 = 32.;
-    /// Narrowest block that fits a label such as "1.75×".
+    /// Room a zoom label such as "1.75×" takes with its padding, with margin to
+    /// spare. Labels are measured in the interface font; this stands in only where
+    /// that font cannot measure one.
     pub const LANE_LABEL: f32 = 56.;
     /// The frame never gets shorter than this.
     pub const CANVAS_MIN: f32 = 160.;
