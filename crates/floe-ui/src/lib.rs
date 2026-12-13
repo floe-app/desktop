@@ -176,6 +176,8 @@ pub struct Studio {
     resume_after_scrub: bool,
     /// The take list is shown beside the frame. Ctrl/Cmd+B folds it.
     takes_open: bool,
+    /// The inspector is shown beside the frame. Ctrl/Cmd+Alt+B folds it.
+    inspector_open: bool,
     /// Progress of the running export, shared with the exporting thread.
     export_watch: Option<session::ExportWatch>,
     /// A look is being written into its take.
@@ -302,6 +304,7 @@ impl Studio {
             plays: 0,
             resume_after_scrub: false,
             takes_open: true,
+            inspector_open: true,
             export_watch: None,
             saving: false,
             unsaved: vec![],
@@ -406,7 +409,8 @@ impl Studio {
                     el
                 }
             });
-        // The take list folds away so the frame gets the width.
+        // Each panel folds away so the frame gets the width. Their toggles sit at the
+        // window's edges, on the side of the panel they fold.
         let toggle = shortcut(
             "takes-tip",
             if self.takes_open {
@@ -427,7 +431,29 @@ impl Studio {
                 } else {
                     "Show the take list"
                 })
-                .on_click(cx.listener(|s, _, _, cx| s.toggle_takes(cx))),
+                .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Takes, cx))),
+        );
+        let inspector_toggle = shortcut(
+            "inspector-tip",
+            if self.inspector_open {
+                "Hide the inspector"
+            } else {
+                "Show the inspector"
+            },
+            Some("secondary-alt-b"),
+            Button::new("inspector-toggle")
+                .ghost()
+                .icon(if self.inspector_open {
+                    IconName::PanelRightClose
+                } else {
+                    IconName::PanelRightOpen
+                })
+                .accessibility_label(if self.inspector_open {
+                    "Hide the inspector"
+                } else {
+                    "Show the inspector"
+                })
+                .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Inspector, cx))),
         );
         let left = row()
             .flex_1()
@@ -462,7 +488,8 @@ impl Studio {
             .children(reason.map(|r| r.ml(px(space::S))))
             .child(div().w(px(space::XS)).flex_none())
             .child(self.record_button(cx))
-            .children(self.export_button(cx));
+            .children(self.export_button(cx))
+            .child(inspector_toggle);
         row()
             .w_full()
             .h(px(size::TOP_BAR))
@@ -526,14 +553,20 @@ impl Studio {
             .into_any_element()
         }
     }
-    fn toggle_takes(&mut self, cx: &mut Context<Self>) {
-        self.takes_open = !self.takes_open;
+    /// Fold `panel` away, or bring it back. While recording the desk is cached, so it
+    /// is asked to draw again.
+    fn fold(&mut self, panel: layout::Panel, cx: &mut Context<Self>) {
+        let open = match panel {
+            layout::Panel::Takes => &mut self.takes_open,
+            layout::Panel::Inspector => &mut self.inspector_open,
+        };
+        *open = !*open;
         self.repaint_desk(cx);
         cx.notify();
     }
     /// The take list, the frame with the transport row under it, and the inspector,
     /// side by side on the window's own ground; the timeline runs across the whole
-    /// window below all three. A folded take list leaves its width to the frame.
+    /// window below all three. A folded panel leaves its width to the frame.
     fn workspace(&self, cx: &Context<Self>) -> Stateful<Div> {
         let takes = self.takes_open.then(|| {
             panel()
@@ -556,7 +589,7 @@ impl Studio {
             .gap(px(space::S))
             .child(self.canvas(cx))
             .children(self.transport_row(cx));
-        let inspector = Some(
+        let inspector = self.inspector_open.then(|| {
             panel()
                 .id("look-scroll")
                 .overflow_y_scroll()
@@ -564,8 +597,8 @@ impl Studio {
                 .h_full()
                 .flex_none()
                 .p(px(space::L))
-                .child(self.inspector(cx)),
-        );
+                .child(self.inspector(cx))
+        });
         div()
             .id("desk")
             .size_full()
@@ -757,8 +790,9 @@ impl Render for Studio {
                     cx.stop_propagation();
                     return;
                 }
-                if k.key == "b" && m.secondary(cx) && !m.alt && !m.shift {
-                    s.toggle_takes(cx);
+                if let Some(panel) = layout::panel_for_key(&k.key, m.secondary(cx), m.alt, m.shift)
+                {
+                    s.fold(panel, cx);
                     cx.stop_propagation();
                     return;
                 }
