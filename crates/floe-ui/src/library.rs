@@ -227,6 +227,16 @@ impl Studio {
         }
     }
 
+    /// Read again what failed while FFmpeg was missing: thumbnails and the selected
+    /// take's size.
+    pub(super) fn retry_reads(&mut self, cx: &mut Context<Self>) {
+        for t in &mut self.takes {
+            t.thumb_asked &= t.thumb.is_some();
+            t.probed &= t.size.is_some();
+        }
+        self.load_size(cx);
+    }
+
     /// Source size of the selected take, probed once.
     fn load_size(&mut self, cx: &mut Context<Self>) {
         let Some(t) = self
@@ -428,10 +438,12 @@ impl Studio {
                 )
                 .child(new_take_row());
             day = Some(Some(today));
-        } else if n == 0 && !self.unreadable {
+        } else if n == 0 && !self.unreadable && (self.tools_checked || !self.can_record()) {
+            // The invitation to record waits for FFmpeg's check, so it is never
+            // taken back.
             group = group.child(
                 text(
-                    if self.supported {
+                    if self.can_record() {
                         "No takes yet. Press R to record."
                     } else {
                         "No takes in this folder."

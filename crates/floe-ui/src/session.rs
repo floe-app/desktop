@@ -105,7 +105,7 @@ impl Studio {
             cx.notify();
             return;
         }
-        if self.busy() || !self.supported {
+        if self.busy() || !self.can_record() {
             return;
         }
         match Recording::start(recording_look(self.scene()), &self.settings) {
@@ -196,7 +196,7 @@ impl Studio {
         self.recording().is_some()
     }
     pub(super) fn render_take(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.opening {
+        if self.busy() || self.opening || self.export_problem().is_some() {
             return;
         }
         let Some(path) = self.take.clone() else {

@@ -16,6 +16,7 @@ the root [AGENTS.md](../../AGENTS.md) for checks and boundaries.
 | `library.rs` | The take list, thumbnails |
 | `inspector.rs`, `look.rs` | The look: background, frame, cursor, zoom |
 | `review.rs`, `still.rs` | Reading stills off the UI thread |
+| `requirements.rs` | What the system lacks (session, FFmpeg), the controls it disables and its explanation in the frame area |
 
 ## Rules
 

@@ -18,7 +18,7 @@ floe (binary)
 
 ## Requirements
 
-Recording needs a session Floe can capture, and everything that reads a take needs FFmpeg. `crates/floe-capture/src/requirements.rs` checks both before first use: the session from its environment (a Wayland session, WSL or a missing X11 display rules recording out on Linux), and FFmpeg by starting `ffmpeg` and `ffprobe` and reading FFmpeg's encoder and device lists for `libx264` and the platform's screen input. Each problem says what it stops (recording; recording and export; or everything), what still works and what to do.
+Recording needs a session Floe can capture, and everything that reads a take needs FFmpeg. `crates/floe-capture/src/requirements.rs` checks both before first use: the session from its environment (a Wayland session, WSL or a missing X11 display rules recording out on Linux), and FFmpeg by starting `ffmpeg` and `ffprobe` and reading FFmpeg's encoder and device lists for `libx264` and the platform's screen input. Each problem says what it stops (recording; recording and export; or everything), what still works and what to do. The studio disables what a problem stops and explains it in the frame area while no take is open, or while no take can be read at all; FFmpeg is checked again on request.
 
 ## Recording
 

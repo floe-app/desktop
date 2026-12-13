@@ -68,7 +68,7 @@ impl Studio {
         let (Some(dir), Some(playhead)) = (self.take.clone(), self.playhead) else {
             return;
         };
-        if self.recording().is_some() || self.opening {
+        if self.recording().is_some() || self.opening || self.blocking_problem().is_some() {
             return;
         }
         self.still_on = true;
