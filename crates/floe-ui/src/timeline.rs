@@ -483,10 +483,7 @@ impl Studio {
     /// zooms on one time scale, and the playhead through all three. Press anywhere on
     /// it (outside a zoom) and drag to move the playhead. Its height is fixed so the
     /// frame area is known before layout.
-    ///
-    /// `inset` is the wide layout, where the timeline is its own band with a margin
-    /// and a rule above; in the stacked column it lines up with the frame instead.
-    pub(super) fn timeline_panel(&self, inset: bool, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
         let band = col()
             .w_full()
@@ -494,7 +491,7 @@ impl Studio {
             .flex_none()
             .pt(px(space::M))
             .pb(px(space::L))
-            .when(inset, |el| el.px(px(space::L)));
+            .px(px(space::L));
         // While recording, the band keeps its height and its lanes, empty, where the
         // new take lands when it is saved; nothing of the take open before stays.
         if self.recording().is_some() {

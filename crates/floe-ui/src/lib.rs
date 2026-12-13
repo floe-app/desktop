@@ -32,6 +32,7 @@ use gpui::{
     prelude::*,
     *,
 };
+pub use layout::min_window;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -173,7 +174,7 @@ pub struct Studio {
     plays: u64,
     /// Playback paused for a drag on the timeline, to carry on when it ends.
     resume_after_scrub: bool,
-    /// The take list is shown beside the frame (wide layout). Ctrl/Cmd+B folds it.
+    /// The take list is shown beside the frame. Ctrl/Cmd+B folds it.
     takes_open: bool,
     /// Progress of the running export, shared with the exporting thread.
     export_watch: Option<session::ExportWatch>,
@@ -195,7 +196,7 @@ pub struct Studio {
     unreadable: bool,
     review: Option<review::ReviewImage>,
     desk: Entity<Desk>,
-    /// The take list beside the frame, or the whole column when stacked.
+    /// The take list's scroll position.
     scroll: ScrollHandle,
     show_focus: FocusHandle,
     export_focus: FocusHandle,
@@ -204,11 +205,9 @@ pub struct Studio {
 /// images, and is drawn again only when the recording's phase changes.
 struct Desk(WeakEntity<Studio>);
 impl Render for Desk {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = w.viewport_size();
-        let l = layout::Layout::new(size.width.into(), size.height.into());
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.0
-            .update(cx, |s, cx| s.workspace(l, cx))
+            .update(cx, |s, cx| s.workspace(cx))
             .unwrap_or_else(|_| div().id("closed"))
     }
 }
@@ -388,7 +387,7 @@ impl Studio {
     /// in the middle what is open, or the elapsed time of a recording; on the right
     /// the tools, Record and Export. The sides share the width, so the title stays
     /// centred on the window whatever the sides hold.
-    fn top_bar(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
+    fn top_bar(&self, cx: &Context<Self>) -> Div {
         let title = row()
             .flex_none()
             .max_w(relative(0.5))
@@ -407,37 +406,34 @@ impl Studio {
                     el
                 }
             });
-        // The take list folds away so the frame gets the width; only the wide layout
-        // has it beside the frame.
-        let toggle = l.wide.then(|| {
-            shortcut(
-                "takes-tip",
-                if self.takes_open {
+        // The take list folds away so the frame gets the width.
+        let toggle = shortcut(
+            "takes-tip",
+            if self.takes_open {
+                "Hide the take list"
+            } else {
+                "Show the take list"
+            },
+            Some("secondary-b"),
+            Button::new("takes-toggle")
+                .ghost()
+                .icon(if self.takes_open {
+                    IconName::PanelLeftClose
+                } else {
+                    IconName::PanelLeftOpen
+                })
+                .accessibility_label(if self.takes_open {
                     "Hide the take list"
                 } else {
                     "Show the take list"
-                },
-                Some("secondary-b"),
-                Button::new("takes-toggle")
-                    .ghost()
-                    .icon(if self.takes_open {
-                        IconName::PanelLeftClose
-                    } else {
-                        IconName::PanelLeftOpen
-                    })
-                    .accessibility_label(if self.takes_open {
-                        "Hide the take list"
-                    } else {
-                        "Show the take list"
-                    })
-                    .on_click(cx.listener(|s, _, _, cx| s.toggle_takes(cx))),
-            )
-        });
+                })
+                .on_click(cx.listener(|s, _, _, cx| s.toggle_takes(cx))),
+        );
         let left = row()
             .flex_1()
             .min_w_0()
             .gap(px(space::XS))
-            .children(toggle)
+            .child(toggle)
             .children(self.show_button(cx));
         let settings = shortcut(
             "settings-tip",
@@ -532,84 +528,60 @@ impl Studio {
     }
     fn toggle_takes(&mut self, cx: &mut Context<Self>) {
         self.takes_open = !self.takes_open;
+        self.repaint_desk(cx);
         cx.notify();
     }
-    fn workspace(&self, l: layout::Layout, cx: &Context<Self>) -> Stateful<Div> {
-        if l.wide {
-            // Below `size::FULL` the inspector lives in the sidebar, so the sidebar stays
-            // even with the take list folded away.
-            let sidebar = (self.takes_open || !l.beside).then(|| {
-                panel()
-                    .id("takes-scroll")
-                    .track_scroll(&self.scroll)
-                    .overflow_y_scroll()
-                    .w(px(size::SIDEBAR))
-                    .h_full()
-                    .flex_none()
-                    .p(px(space::S))
-                    .gap(px(space::XL))
-                    .when(self.takes_open, |el| el.child(self.take_list(cx)))
-                    .when(!l.beside, |el| {
-                        el.child(self.inspector(cx).px(px(space::S)).pb(px(space::S)))
-                    })
-            });
-            // The frame and the transport row under it, between the take list and the
-            // inspector, on the window's own ground; the timeline runs across the
-            // whole window below all three.
-            let preview = col()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .relative()
-                .px(px(space::S))
-                .pt(px(space::S))
-                .gap(px(space::S))
-                .child(self.canvas(l, cx))
-                .children(self.transport_row(cx));
-            let inspector = l.beside.then(|| {
-                panel()
-                    .id("look-scroll")
-                    .overflow_y_scroll()
-                    .w(px(size::INSPECTOR))
-                    .h_full()
-                    .flex_none()
-                    .p(px(space::L))
-                    .child(self.inspector(cx))
-            });
-            div()
-                .id("desk")
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(
-                    row()
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .px(px(space::S))
-                        .children(sidebar)
-                        .child(preview)
-                        .children(inspector),
-                )
-                .children(self.timeline_panel(true, cx))
-        } else {
-            div()
-                .id("desk")
+    /// The take list, the frame with the transport row under it, and the inspector,
+    /// side by side on the window's own ground; the timeline runs across the whole
+    /// window below all three. A folded take list leaves its width to the frame.
+    fn workspace(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let takes = self.takes_open.then(|| {
+            panel()
+                .id("takes-scroll")
                 .track_scroll(&self.scroll)
                 .overflow_y_scroll()
-                .size_full()
-                .child(
-                    col()
-                        .w_full()
-                        .p(px(space::L))
-                        .gap(px(space::M))
-                        .child(self.canvas(l, cx))
-                        .children(self.transport_row(cx))
-                        .children(self.timeline_panel(false, cx))
-                        .child(panel().p(px(space::L)).child(self.inspector(cx)))
-                        .child(panel().p(px(space::S)).child(self.take_list(cx))),
-                )
-        }
+                .w(px(size::SIDEBAR))
+                .h_full()
+                .flex_none()
+                .p(px(space::S))
+                .child(self.take_list(cx))
+        });
+        let preview = col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .px(px(space::S))
+            .pt(px(space::S))
+            .gap(px(space::S))
+            .child(self.canvas(cx))
+            .children(self.transport_row(cx));
+        let inspector = Some(
+            panel()
+                .id("look-scroll")
+                .overflow_y_scroll()
+                .w(px(size::INSPECTOR))
+                .h_full()
+                .flex_none()
+                .p(px(space::L))
+                .child(self.inspector(cx)),
+        );
+        div()
+            .id("desk")
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                row()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(space::S))
+                    .children(takes)
+                    .child(preview)
+                    .children(inspector),
+            )
+            .children(self.timeline_panel(cx))
     }
     /// The toast over the frame: how far the export is, or what just happened.
     /// Every message about an export, from progress to the result, lands here.
@@ -714,9 +686,6 @@ impl Render for Studio {
         if self.opened != self.take {
             self.open_take(w, cx);
         }
-        let viewport = w.viewport_size();
-        let (vw, vh): (f32, f32) = (viewport.width.into(), viewport.height.into());
-        let l = layout::Layout::new(vw, vh);
         self.arm_toast(cx);
         // Without FFmpeg every thumbnail would fail; they are read once it is back.
         if self.blocking_problem().is_none() {
@@ -728,7 +697,7 @@ impl Render for Studio {
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element()
         } else {
-            self.workspace(l, cx).into_any_element()
+            self.workspace(cx).into_any_element()
         };
         col()
             .id("studio")
@@ -809,7 +778,7 @@ impl Render for Studio {
                 }
                 cx.stop_propagation();
             }))
-            .child(self.top_bar(l, cx))
+            .child(self.top_bar(cx))
             .child(div().flex_1().min_h_0().w_full().child(desk))
             // With a take's frame on screen the toast sits inside it; otherwise it
             // floats at the bottom of the window.

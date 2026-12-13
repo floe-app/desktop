@@ -46,7 +46,7 @@ fn main() {
             let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(550.), px(430.))),
+                window_min_size: Some(floe_ui::min_window()),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Floe".into()),
                     ..Default::default()
