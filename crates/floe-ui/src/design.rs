@@ -213,6 +213,9 @@ pub mod size {
     pub const DIALOG: f32 = 480.;
     /// Width of the control column in Settings.
     pub const SETTING_CONTROL: f32 = 176.;
+    /// Width of the choices in the export dialog: four segments of about 68 px, room
+    /// for "1440p" or "60 fps", leaving the names and notes 152 px in a dialog.
+    pub const EXPORT_CHOICES: f32 = 280.;
 }
 
 /// Corner radii in pixels.

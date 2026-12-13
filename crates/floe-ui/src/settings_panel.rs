@@ -1,5 +1,6 @@
 //! The one settings screen. Every change is saved at once and applies to the next
-//! recording or export; there is no separate apply step.
+//! recording; there is no separate apply step. Exports have their own options, in the
+//! export dialog.
 use super::*;
 use floe_capture::{FRAME_RATES, Quality, Resolution};
 use gpui::component::{
@@ -208,21 +209,21 @@ impl Render for SettingsPanel {
             .text_color(Tone::Text)
             .child(setting_row(
                 "Resolution",
-                None,
+                Some("For recording. Exports choose their own."),
                 Select::new(&self.resolution)
                     .id("resolution")
                     .accessibility_label("Resolution"),
             ))
             .child(setting_row(
                 "Frame rate",
-                None,
+                Some("For recording. Exports can use fewer."),
                 Select::new(&self.fps)
                     .id("fps")
                     .accessibility_label("Frame rate"),
             ))
             .child(setting_row(
                 "Quality",
-                None,
+                Some("For recording. Exports choose their own."),
                 Select::new(&self.quality)
                     .id("quality")
                     .accessibility_label("Quality"),

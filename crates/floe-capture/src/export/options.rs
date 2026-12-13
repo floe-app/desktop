@@ -54,15 +54,20 @@ impl ExportOptions {
     /// What these options make of a take whose source is `source` pixels and was
     /// recorded at `take_fps` frames per second.
     pub fn plan(&self, source: (u32, u32), take_fps: u32) -> ExportPlan {
-        let take_fps = take_fps.max(1);
         let (width, height) = render::output_size(source.0, source.1, self.size.bounds());
         ExportPlan {
             format: self.format,
             width,
             height,
-            fps: self.fps.map_or(take_fps, |f| f.clamp(1, take_fps)),
+            fps: self.frame_rate(take_fps),
             quality: self.quality,
         }
+    }
+    /// The frame rate these options give a take recorded at `take_fps`: the one
+    /// chosen, never above the take's.
+    pub fn frame_rate(&self, take_fps: u32) -> u32 {
+        let take_fps = take_fps.max(1);
+        self.fps.map_or(take_fps, |f| f.clamp(1, take_fps))
     }
     /// Replace a frame rate edited by hand that is not one of [`FRAME_RATES`] with
     /// the take's own.

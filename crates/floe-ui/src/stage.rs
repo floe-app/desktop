@@ -219,9 +219,9 @@ impl Studio {
         ))
     }
 
-    /// Export, at the right end of the top bar while a take is selected. While
-    /// exporting, the same button keeps its place, size and look and becomes Cancel;
-    /// progress is in a toast over the frame.
+    /// Export, at the right end of the top bar while a take is selected. It opens the
+    /// export dialog. While exporting, the same button keeps its place, size and look
+    /// and becomes Cancel; progress is in a toast over the frame.
     pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         self.selected()?;
         let exporting = self.export_watch.is_some();
@@ -230,7 +230,7 @@ impl Studio {
             if exporting {
                 "Stop the export. Nothing is saved."
             } else {
-                "Export a new MP4. The take is not changed."
+                "Export a new video. The take is not changed."
             },
             Some(if exporting { "escape" } else { "e" }),
             Button::new("export")
@@ -240,7 +240,7 @@ impl Studio {
                 .accessibility_label(if exporting {
                     "Cancel the export"
                 } else {
-                    "Export MP4"
+                    "Export…"
                 })
                 .w(px(size::ACTION))
                 .track_focus(&self.export_focus)
@@ -249,11 +249,11 @@ impl Studio {
                         || self.export_problem().is_some()
                         || self.export_watch.as_ref().is_some_and(|w| w.cancelling()),
                 )
-                .on_click(cx.listener(|s, _, _, cx| {
+                .on_click(cx.listener(|s, _, w, cx| {
                     if s.exporting() {
                         s.cancel_export(cx)
                     } else {
-                        s.render_take(cx)
+                        s.open_export(w, cx)
                     }
                 })),
         ))

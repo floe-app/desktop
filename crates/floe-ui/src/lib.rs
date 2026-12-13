@@ -2,6 +2,7 @@
 mod assets;
 mod components;
 mod design;
+mod export_panel;
 mod focus;
 mod history;
 mod inspector;
@@ -362,6 +363,53 @@ impl Studio {
                     ),
                 )
         });
+    }
+    /// The export dialog for the selected take. Playback stops, as an export would
+    /// stop it; the dialog's Export waits for the take to finish opening.
+    fn open_export(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() || self.selected().is_none() || self.export_problem().is_some() {
+            return;
+        }
+        self.pause();
+        let studio = cx.entity();
+        let settings = self.settings.clone();
+        let panel = cx.new(|cx| export_panel::ExportPanel::new(&studio, settings, cx));
+        w.open_dialog(cx, move |dialog, _, cx| {
+            let ready = panel.read(cx).ready(cx);
+            let start = panel.clone();
+            let enter = panel.clone();
+            dialog
+                .title("Export")
+                .w(px(size::DIALOG))
+                .child(panel.clone())
+                // Enter exports, like the button.
+                .on_ok(move |_, _, cx| enter.update(cx, |panel, cx| panel.export(cx)))
+                .footer(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(px(space::S))
+                        .child(
+                            Button::new("export-cancel")
+                                .ghost()
+                                .label("Cancel")
+                                .on_click(|_, w, cx| w.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("export-start")
+                                .primary()
+                                .icon(IconName::Upload)
+                                .label("Export")
+                                .disabled(!ready)
+                                .on_click(move |_, w, cx| {
+                                    if start.update(cx, |panel, cx| panel.export(cx)) {
+                                        w.close_dialog(cx)
+                                    }
+                                }),
+                        ),
+                )
+        });
+        cx.notify();
     }
     fn scene(&self) -> Scene {
         self.scene.clone()
@@ -798,7 +846,7 @@ impl Render for Studio {
                 }
                 match k.key.as_str() {
                     "r" if s.can_record() => s.toggle(w, cx),
-                    "e" => s.render_take(cx),
+                    "e" => s.open_export(w, cx),
                     "space" => s.toggle_play(cx),
                     "home" => s.seek_to(0., cx),
                     "end" => s.seek_to_end(cx),
