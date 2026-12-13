@@ -12,10 +12,12 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 
 ## Layout
 
-- One window: a top bar, the take list on the left, the frame with the transport row under it, the inspector on the right, and the timeline across the bottom.
+- One window: a top bar, the take list on the left, the frame with the transport row under it, the inspector and its rail on the right, and the timeline across the bottom.
 - The top bar has three parts. On the left, the take list toggle and Show in folder. In the middle, the open take or the elapsed time of a recording, centred on the window. On the right, Undo, Redo, Settings, Record and Export.
-- From 820 px wide, the take list is a panel beside the frame and folds away with Ctrl+B. From 1100 px the inspector has its own panel on the right; between the two widths it sits in the left panel under the take list. In narrower windows everything stacks in one scrolling column.
-- The inspector has three pages, Look, Cursor and Zoom, chosen in a segmented control at its top. Each page fits a short window, so no control is cut off at the panel's edge. Where the pointer is not recorded, only the look is shown, without the control.
+- The window is never narrower than 1016 px or shorter than 600 px, so the panels sit side by side and nothing stacks or overlaps. The take list folds away with Ctrl+B and the inspector with Ctrl+Alt+B; the frame takes their width.
+- The rail is a slim column at the window's right edge. At its top each page of the inspector, Look, Cursor and Zoom, is an icon tab; the open page is tinted in the accent with a short accent bar at the rail's inner edge. A tab opens its page and unfolds the inspector; the open page's tab folds it. The rail never folds. Up and Down move between the tabs, Home and End go to the first and last. Where the pointer is not recorded, Cursor and Zoom are disabled, their tooltip says why. The bottom of the rail is kept for tools that act on the whole take.
+- The inspector shows the open page's name over its controls. Each page fits a short window, so no control is cut off at the panel's edge.
+- The transport row under the frame has three groups: the time on the left, Go to start, Play and Go to end in the middle, the take's facts on the right. The middle stays centred; new tools for the frame join one of the groups.
 - The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three.
 - Events are reported in a toast over the bottom of the frame: a saved take with its measured frame rate, export progress, a finished export, an error.
 - When the window cannot open, a system dialog says why, and Floe closes.
