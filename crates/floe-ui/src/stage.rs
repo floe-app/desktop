@@ -5,7 +5,7 @@ use floe_core::Scene;
 use gpui::{Animation, AnimationExt as _, ObjectFit, RenderImage};
 
 impl Studio {
-    pub(super) fn canvas(&self, l: layout::Layout, cx: &Context<Self>) -> Div {
+    pub(super) fn canvas(&self, cx: &Context<Self>) -> Div {
         // Reports the well's laid-out size, so the still is composed for exactly the
         // room it is drawn in.
         let this = cx.entity().downgrade();
@@ -32,13 +32,8 @@ impl Studio {
             .when(self.take.is_none(), |el| el.bg(Tone::Canvas))
             .rounded(px(radius::LARGE))
             .overflow_hidden()
-            .map(|el| {
-                if l.wide {
-                    el.flex_1().min_h(px(size::CANVAS_MIN))
-                } else {
-                    el.h(px(l.canvas_h)).flex_none()
-                }
-            });
+            .flex_1()
+            .min_h(px(size::CANVAS_MIN));
         // While recording, the well says how to stop and what is being recorded. No
         // frame of the take open before stays: it would read as the one recording.
         if let Some(phase) = self.phase() {

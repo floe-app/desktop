@@ -9,6 +9,8 @@ gpui::assets::icon_assets!(
         FolderOpen,
         PanelLeftClose,
         PanelLeftOpen,
+        PanelRightClose,
+        PanelRightOpen,
         Pause,
         Play,
         Redo2,

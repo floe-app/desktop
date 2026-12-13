@@ -161,8 +161,6 @@ pub mod space {
 /// Fixed sizes of chrome and controls in pixels.
 pub mod size {
     use super::space;
-    /// Window width from which the take list sits beside the frame.
-    pub const WIDE: f32 = 820.;
     pub const TOP_BAR: f32 = 48.;
     /// Width of the take list panel beside the frame.
     pub const SIDEBAR: f32 = 240.;
@@ -173,8 +171,6 @@ pub mod size {
     /// Widest the frame area's explanation of a missing requirement grows before it
     /// wraps: about 60 characters of body text, a comfortable line to read.
     pub const NOTICE: f32 = 400.;
-    /// Window width from which the inspector has its own column beside the frame.
-    pub const FULL: f32 = 1100.;
     /// Width of the inspector panel, without its rail.
     pub const INSPECTOR: f32 = 272.;
     /// One background swatch in the inspector.
@@ -202,8 +198,21 @@ pub mod size {
     /// spare. Labels are measured in the interface font; this stands in only where
     /// that font cannot measure one.
     pub const LANE_LABEL: f32 = 56.;
-    /// The frame never gets shorter than this.
-    pub const CANVAS_MIN: f32 = 160.;
+    /// The narrowest the frame area gets: with both panels open in the smallest
+    /// window, a 16:9 take still shows at 416 × 234.
+    pub const FRAME_MIN_W: f32 = 416.;
+    /// The frame never gets shorter than this: a 16:9 frame at `FRAME_MIN_W`.
+    pub const CANVAS_MIN: f32 = FRAME_MIN_W * 9. / 16.;
+    /// Height the take list and the inspector get in the smallest window: the
+    /// tallest inspector page, Look with the page switcher above it, fits without
+    /// scrolling. The frame column beside them needs less.
+    pub const PANEL_MIN_H: f32 = 420.;
+    /// The smallest window: the take list, the narrowest frame area and the
+    /// inspector side by side, with the gaps around them.
+    pub const WINDOW_MIN_W: f32 =
+        space::S + SIDEBAR + space::S + FRAME_MIN_W + space::S + INSPECTOR + space::S;
+    /// The smallest window's height: the top bar, the panels and the timeline.
+    pub const WINDOW_MIN_H: f32 = TOP_BAR + PANEL_MIN_H + TIMELINE;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.
     pub const RECORD: f32 = 104.;
     /// Fixed width of Export, so Cancel does not move the controls beside it.

@@ -10,7 +10,7 @@ the root [AGENTS.md](../../AGENTS.md) for checks and boundaries.
 | `design.rs` | Every colour (`Tone`), space, size and radius. No literal colours or sizes elsewhere. |
 | `ui.rs`, `components/` | Shared pieces: text styles, rows, buttons with shortcut tooltips, inspector sections |
 | `lib.rs` | `Studio` state, the window layout, keys, toasts |
-| `layout.rs` | Wide and stacked layouts and their breakpoints |
+| `layout.rs` | The window's columns and its smallest size |
 | `stage.rs` | The frame: still, placeholder, export button |
 | `export_panel.rs` | The export dialog: format, size, frame rate and quality of the next export |
 | `timeline.rs`, `playhead.rs`, `player.rs` | Transport, ruler, clip and zoom lanes, trimming, playback |

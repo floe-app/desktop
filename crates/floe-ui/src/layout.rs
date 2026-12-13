@@ -1,63 +1,73 @@
-//! From `size::WIDE` up, the take list sits beside the frame and only the list
-//! scrolls. Narrower windows stack frame, actions and takes in one scrolling column.
-//! From `size::FULL` up, the inspector gets its own column on the right; below that it
-//! sits under the take list (wide) or under the actions (stacked).
-use crate::design::{size, space};
+//! The window's columns: the take list, the frame and the inspector side by side, with
+//! the timeline across the bottom. Either panel folds away and the frame takes its
+//! width. The window never gets smaller than all three need, so nothing has to stack
+//! or overlap to fit.
+use crate::design::size;
+use gpui::{Pixels, Size, px};
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Layout {
-    pub wide: bool,
-    /// The inspector has its own column beside the frame.
-    pub beside: bool,
-    /// Frame height in the stacked layout. The wide layout gives the frame what the
-    /// window leaves after the action bar.
-    pub canvas_h: f32,
+/// A panel beside the frame that folds away, leaving its width to the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Panel {
+    /// The take list, on the left.
+    Takes,
+    /// The inspector, on the right.
+    Inspector,
 }
-impl Layout {
-    pub fn new(width: f32, height: f32) -> Self {
-        let body = height - size::TOP_BAR;
-        // 16:9 across the column, but short enough to leave the actions in view.
-        let fit = (width - 2. * space::L) * 9. / 16.;
-        // The transport row and the timeline stay in view under the frame.
-        let room = body - size::ACTION_BAR - size::TIMELINE - 2. * space::M - 2. * space::L;
-        Self {
-            wide: width >= size::WIDE,
-            beside: width >= size::FULL,
-            canvas_h: fit.min(room).max(size::CANVAS_MIN),
-        }
+
+/// The panel a key press folds or unfolds: Ctrl+B (Cmd+B on macOS) the take list,
+/// and with Alt the inspector, as editors fold their left and right side bars.
+/// `secondary` is Ctrl, or Cmd on macOS.
+pub(super) fn panel_for_key(key: &str, secondary: bool, alt: bool, shift: bool) -> Option<Panel> {
+    if key != "b" || !secondary || shift {
+        return None;
     }
+    Some(if alt { Panel::Inspector } else { Panel::Takes })
 }
+
+/// The smallest window the studio lays out: both panels open beside a frame area of
+/// at least `size::FRAME_MIN_W` × `size::CANVAS_MIN`, the timeline under them.
+pub fn min_window() -> Size<Pixels> {
+    gpui::size(px(size::WINDOW_MIN_W), px(size::WINDOW_MIN_H))
+}
+
+// `crates/floe` opens the studio at 1280 × 720, which must not be below the minimum.
+const _: () = assert!(size::WINDOW_MIN_W <= 1280. && size::WINDOW_MIN_H <= 720.);
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Panel, panel_for_key};
+    use crate::design::{size, space};
 
     #[test]
-    fn takes_move_beside_the_frame_on_wide_windows() {
-        assert!(!Layout::new(size::WIDE - 1., 710.).wide);
-        assert!(Layout::new(size::WIDE, 710.).wide);
+    fn ctrl_b_folds_the_take_list_and_with_alt_the_inspector() {
+        assert_eq!(panel_for_key("b", true, false, false), Some(Panel::Takes));
+        assert_eq!(
+            panel_for_key("b", true, true, false),
+            Some(Panel::Inspector)
+        );
+        // B alone trims nothing and folds nothing; Shift is left for later use.
+        assert_eq!(panel_for_key("b", false, false, false), None);
+        assert_eq!(panel_for_key("b", false, true, false), None);
+        assert_eq!(panel_for_key("b", true, false, true), None);
+        assert_eq!(panel_for_key("n", true, true, false), None);
     }
 
     #[test]
-    fn the_inspector_gets_its_own_column_on_full_windows() {
-        assert!(!Layout::new(size::FULL - 1., 710.).beside);
-        let full = Layout::new(size::FULL, 710.);
-        assert!(full.wide && full.beside);
+    fn the_smallest_window_keeps_both_panels_beside_the_narrowest_frame() {
+        let frame = size::WINDOW_MIN_W - size::SIDEBAR - size::INSPECTOR - 4. * space::S;
+        assert_eq!(frame, size::FRAME_MIN_W);
+        assert_eq!(size::WINDOW_MIN_W, 960.);
+        // A 16:9 take fills the frame area's width at its smallest.
+        assert_eq!(size::CANVAS_MIN, size::FRAME_MIN_W * 9. / 16.);
     }
 
     #[test]
-    fn stacked_frame_keeps_16_9_and_leaves_transport_and_timeline_in_view() {
-        // The smallest window Floe opens is 550 × 430.
-        for (w, h) in [(550., 430.), (600., 900.), (819., 710.)] {
-            let l = Layout::new(w, h);
-            assert!(l.canvas_h >= size::CANVAS_MIN);
-            assert!(l.canvas_h <= (w - 2. * space::L) * 9. / 16.);
-            let below = h - size::TOP_BAR - l.canvas_h;
-            assert!(
-                below >= size::ACTION_BAR + size::TIMELINE + 2. * space::M,
-                "{w}×{h}"
-            );
-        }
-        assert!(Layout::new(550., 430.).canvas_h < Layout::new(550., 900.).canvas_h);
+    fn the_smallest_window_leaves_the_frame_and_transport_row_in_view() {
+        // The frame column: its top gap, the frame, the gap and the transport row.
+        let column = space::S + size::CANVAS_MIN + space::S + size::ACTION_BAR;
+        let between = size::WINDOW_MIN_H - size::TOP_BAR - size::TIMELINE;
+        assert_eq!(between, size::PANEL_MIN_H);
+        assert!(column <= between, "{column} > {between}");
+        assert_eq!(size::WINDOW_MIN_H, 600.);
     }
 }

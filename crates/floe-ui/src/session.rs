@@ -96,7 +96,7 @@ impl Studio {
     /// While recording, the desk under the top bar is cached and drawn again only
     /// when asked (see [`Desk`]): once per phase, so its hint and the take list
     /// follow Starting, Recording and Saving while the clock ticks on its own.
-    fn repaint_desk(&self, cx: &mut Context<Self>) {
+    pub(super) fn repaint_desk(&self, cx: &mut Context<Self>) {
         self.desk.update(cx, |_, cx| cx.notify());
     }
     pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
