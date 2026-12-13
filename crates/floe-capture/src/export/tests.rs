@@ -479,6 +479,59 @@ fn an_export_below_the_take_rate_keeps_its_length_with_fewer_frames() {
 }
 
 #[test]
+fn an_export_leaves_a_record_that_finds_it_again() {
+    let take = TestTake::new("record");
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=128x72:rate=30:duration=1")
+            .args(["-c:v", "ffv1", "-threads", "1", "source.mkv"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let options = ExportOptions {
+        size: crate::Resolution::P720,
+        fps: Some(15),
+        ..ExportOptions::default()
+    };
+    let look = Scene::default();
+    assert_eq!(existing_export(&take.0, &look, &options).unwrap(), None);
+    let output = render::export_as(&take.0, None, &options, |_| ControlFlow::Continue(())).unwrap();
+    let record = fs::read_to_string(output.parent().unwrap().join("export.json")).unwrap();
+    assert!(record.contains(r#""fps": 15"#), "{record}");
+    assert_eq!(
+        existing_export(&take.0, &look, &options).unwrap(),
+        Some(output.clone())
+    );
+    // Options that make the same file for this take find it too: it is smaller than
+    // 720p, so Native gives the same size.
+    let native = ExportOptions {
+        size: crate::Resolution::Native,
+        ..options
+    };
+    assert_eq!(
+        existing_export(&take.0, &look, &native).unwrap(),
+        Some(output.clone())
+    );
+    // Another look or frame rate is a new export.
+    let padded = Scene {
+        padding: 0.05,
+        ..Scene::default()
+    };
+    assert_eq!(existing_export(&take.0, &padded, &options).unwrap(), None);
+    let full_rate = ExportOptions {
+        fps: None,
+        ..options
+    };
+    assert_eq!(existing_export(&take.0, &look, &full_rate).unwrap(), None);
+    // A removed file stands for nothing.
+    fs::remove_file(&output).unwrap();
+    assert_eq!(existing_export(&take.0, &look, &options).unwrap(), None);
+}
+
+#[test]
 fn frames_are_read_whole_and_interrupted_reads_are_retried() {
     /// Fails the first read with `Interrupted`, then reads from `data`.
     struct Flaky<'a>(bool, &'a [u8]);

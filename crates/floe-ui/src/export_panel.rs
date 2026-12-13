@@ -1,9 +1,19 @@
 //! The export dialog: what the next export of the selected take makes. Like Settings,
 //! every change is saved at once, so the next export starts from the same choices;
-//! the export uses what the dialog shows even if saving fails.
+//! the export uses what the dialog shows even if saving fails. When the take already
+//! has an export like this one, the dialog shows that file instead of making it again.
 use super::*;
 use crate::components::{segment, segmented};
 use floe_capture::{ExportFormat, ExportOptions, Quality, Resolution, export_frame_rates};
+
+/// An export of the take like the one on screen, made before.
+#[derive(Clone, Debug, PartialEq)]
+enum Existing {
+    /// Being looked for in the background; Export waits for the answer.
+    Checking,
+    None,
+    Found(PathBuf),
+}
 
 pub(super) struct ExportPanel {
     studio: WeakEntity<Studio>,
@@ -11,20 +21,86 @@ pub(super) struct ExportPanel {
     settings: Settings,
     /// The options on screen; the export uses these.
     options: ExportOptions,
+    existing: Existing,
+    /// Numbers the looks for an existing export, so only the newest one applies.
+    checks: u64,
+    /// The studio could export when last seen.
+    was_ready: bool,
     error: Option<String>,
 }
 
 impl ExportPanel {
-    pub(super) fn new(studio: &Entity<Studio>, settings: Settings, cx: &mut Context<Self>) -> Self {
+    /// The dialog for the selected take of `studio`. The studio is being updated
+    /// while it opens the dialog, so it passes what the panel would read from it:
+    /// whether it can export now, and the selected take with its look.
+    pub(super) fn new(
+        studio: &Entity<Studio>,
+        settings: Settings,
+        ready: bool,
+        selected: Option<(PathBuf, Scene)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // The take's size and frame rate are read in the background, and the take may
-        // still be opening: show them, and allow Export, once they land.
-        cx.observe(studio, |_, _, cx| cx.notify()).detach();
-        Self {
+        // still be opening: show them, and look for an existing export, once they land.
+        cx.observe(studio, |this, _, cx| {
+            let ready = this.ready(cx);
+            if ready && !this.was_ready {
+                this.check(cx);
+            }
+            this.was_ready = ready;
+            cx.notify()
+        })
+        .detach();
+        let mut panel = Self {
             studio: studio.downgrade(),
             options: settings.export,
             settings,
+            existing: Existing::Checking,
+            checks: 0,
+            was_ready: false,
             error: None,
+        };
+        panel.was_ready = ready;
+        if ready {
+            panel.look_for(selected, cx);
         }
+        panel
+    }
+
+    /// Look again, for the selected take with its look as it is now.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        let selected = self.studio.upgrade().and_then(|studio| {
+            let studio = studio.read(cx);
+            studio.take.clone().map(|take| (take, studio.scene()))
+        });
+        self.look_for(selected, cx);
+    }
+
+    /// Look in the background for an export of `selected`, a take and its look, that
+    /// the options on screen would make again.
+    fn look_for(&mut self, selected: Option<(PathBuf, Scene)>, cx: &mut Context<Self>) {
+        let Some((take, scene)) = selected else {
+            self.existing = Existing::None;
+            return;
+        };
+        self.checks += 1;
+        let check = self.checks;
+        self.existing = Existing::Checking;
+        let options = self.options;
+        let job = cx
+            .background_executor()
+            .spawn(async move { floe_capture::existing_export(&take, &scene, &options) });
+        cx.spawn(async move |this, cx| {
+            // A take that cannot be read has no export to show; the export reports why.
+            let found = job.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                if this.checks == check {
+                    this.existing = found.map_or(Existing::None, Existing::Found);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut ExportOptions)) {
@@ -34,6 +110,7 @@ impl ExportPanel {
             return;
         }
         self.options = options;
+        self.check(cx);
         let next = Settings {
             export: options,
             ..self.settings.clone()
@@ -58,13 +135,35 @@ impl ExportPanel {
             .is_some_and(|studio| studio.read(cx).export_ready())
     }
 
-    /// Start the export with the options on screen. False when the studio cannot
-    /// export now, so the dialog stays open.
-    pub(super) fn export(&self, cx: &mut App) -> bool {
-        let options = self.options;
-        self.studio
-            .update(cx, |studio, cx| studio.render_take(options, cx))
-            .unwrap_or(false)
+    /// Still looking for an export like this one.
+    pub(super) fn checking(&self) -> bool {
+        self.existing == Existing::Checking
+    }
+
+    /// The take already has an export like this one.
+    pub(super) fn found(&self) -> bool {
+        matches!(self.existing, Existing::Found(_))
+    }
+
+    /// What Enter and the dialog's main button do: show the export made before, or
+    /// start a new one with the options on screen. False when neither can happen
+    /// now, so the dialog stays open.
+    pub(super) fn confirm(&self, cx: &mut App) -> bool {
+        match &self.existing {
+            Existing::Checking => false,
+            Existing::Found(file) => {
+                let file = file.clone();
+                self.studio
+                    .update(cx, |studio, cx| studio.show_export(file, cx))
+                    .is_ok()
+            }
+            Existing::None => {
+                let options = self.options;
+                self.studio
+                    .update(cx, |studio, cx| studio.render_take(options, cx))
+                    .unwrap_or(false)
+            }
+        }
     }
 }
 

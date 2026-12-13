@@ -553,7 +553,7 @@ fn taps(start: f32, span: f32, out: usize, src: usize) -> Filter {
 mod options;
 mod render;
 mod yuv;
-pub use options::{ExportFormat, ExportOptions, ExportPlan, export_frame_rates};
+pub use options::{ExportFormat, ExportOptions, ExportPlan, existing_export, export_frame_rates};
 pub use render::{ExportProgress, export, export_as, export_with};
 
 #[cfg(test)]

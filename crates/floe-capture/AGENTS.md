@@ -11,7 +11,7 @@ Capture, the take format, export, preview, playback and thumbnails. Read
 | `take.rs` | The take folder format and `take.json` |
 | `recording.rs`, `capture_command.rs`, `monitor.rs`, `windows_*.rs` | Live recording and pointer sampling |
 | `export.rs`, `export/render.rs` | Export: plan, decode, compose (`FrameLayout`, `Motion`), encode, publish |
-| `export/options.rs` | Export options (format, size, frame rate, quality) and the plan they give a take |
+| `export/options.rs` | Export options (format, size, frame rate, quality), the plan they give a take, and the record each export leaves |
 | `export/preview.rs` | One composed still, and the raw thumbnail |
 | `export/playback.rs` | Streaming composed frames for the studio |
 | `export/yuv.rs` | RGBA to BT.709 4:2:0 conversion |

@@ -277,6 +277,13 @@ impl Studio {
             cx.notify();
         }
     }
+    /// Show an export of the selected take made before, instead of making it again.
+    pub(super) fn show_export(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        cx.reveal_path(&file);
+        self.output = Some(file);
+        self.message = Notice::info("Already exported like this. Showing it in its folder.");
+        cx.notify();
+    }
     pub(super) fn reveal(&self, cx: &mut Context<Self>) {
         if let Some(p) = &self.output {
             cx.reveal_path(p)

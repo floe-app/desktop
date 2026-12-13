@@ -1,12 +1,13 @@
-//! What an export makes: the options chosen for it, and the plan they give for one
-//! take.
+//! What an export makes: the options chosen for it, the plan they give for one take,
+//! and the record each export leaves beside its file, so the same export is not made
+//! twice.
 use super::*;
 use crate::settings::{FRAME_RATES, Quality, Resolution};
 use serde::Serialize;
 
 /// The kind of file an export writes. MP4 (H.264 with AAC audio) is the only one so
 /// far; the choice is stored so other formats can join without changing the settings
-/// file.
+/// file or the record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportFormat {
@@ -91,7 +92,7 @@ pub fn export_frame_rates(take_fps: u32) -> Vec<u32> {
 /// An export as it will be written for one take: the options resolved against its
 /// source size and frame rate. Options that resolve to the same plan, such as 1440p
 /// and Native for a 1080p take, make the same file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportPlan {
     pub format: ExportFormat,
     pub width: u32,
@@ -100,9 +101,82 @@ pub struct ExportPlan {
     pub quality: Quality,
 }
 
+/// The record beside an export's file: what it was made from and by which version of
+/// Floe. A newer Floe may render the same look differently, so its exports never
+/// stand in for an older one's, nor the other way round.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Record {
+    version: u32,
+    floe: String,
+    plan: ExportPlan,
+    scene: Scene,
+}
+impl Record {
+    const FILE: &'static str = "export.json";
+    const VERSION: u32 = 1;
+    fn new(plan: ExportPlan, scene: &Scene) -> Self {
+        Self {
+            version: Self::VERSION,
+            floe: env!("CARGO_PKG_VERSION").to_owned(),
+            plan,
+            scene: scene.clone(),
+        }
+    }
+    fn read(job: &Path) -> io::Result<Self> {
+        Ok(serde_json::from_slice(&fs::read(job.join(Self::FILE))?)?)
+    }
+}
+
+/// Write the record of the export in `job` before its file is published, so every
+/// published file has one. Written whole or not at all.
+pub(super) fn write_record(job: &Path, plan: ExportPlan, scene: &Scene) -> io::Result<()> {
+    let record = Record::new(plan, scene);
+    crate::atomic::replace(
+        &job.join(Record::FILE),
+        &job.join("export.json.partial"),
+        |out| {
+            serde_json::to_writer_pretty(&mut *out, &record)?;
+            out.write_all(b"\n")
+        },
+    )
+}
+
+/// The newest export of the take in `dir` that exporting it with `scene` and
+/// `options` would make again: the same look, trim, format, size, frame rate and
+/// quality, made by this version of Floe, with its file still in place. Exports from
+/// before exports kept a record never match. Reads the take and probes its source,
+/// so call it off the UI thread. Nothing is written.
+pub fn existing_export(
+    dir: &Path,
+    scene: &Scene,
+    options: &ExportOptions,
+) -> io::Result<Option<PathBuf>> {
+    let take = crate::take::read_head(dir)?;
+    let src = probe(&dir.join("source.mkv"))?;
+    let plan = options.plan((src.w, src.h), take.info.fps);
+    Ok(newest_matching(&dir.join("renders"), plan, scene))
+}
+
+fn newest_matching(renders: &Path, plan: ExportPlan, scene: &Scene) -> Option<PathBuf> {
+    let mut jobs: Vec<PathBuf> = fs::read_dir(renders)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    // Render folders are named by the time they were made, so the newest sorts last.
+    jobs.sort();
+    let wanted = Record::new(plan, scene);
+    jobs.into_iter().rev().find_map(|job| {
+        let file = job.join(plan.format.file_name());
+        (Record::read(&job).ok()? == wanted && file.is_file()).then_some(file)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
+    use floe_core::Trim;
 
     #[test]
     fn a_plan_never_upscales_or_adds_frames() {
@@ -175,5 +249,90 @@ mod tests {
             ..ExportOptions::default()
         };
         assert_eq!(fine.sanitized(), fine);
+    }
+
+    /// A render folder as an export leaves it: the record and, unless `published` is
+    /// false, the file.
+    fn job(renders: &Path, name: &str, plan: ExportPlan, scene: &Scene, published: bool) {
+        let job = renders.join(name);
+        fs::create_dir_all(&job).unwrap();
+        write_record(&job, plan, scene).unwrap();
+        if published {
+            fs::write(job.join("Floe.mp4"), b"mp4").unwrap();
+        }
+    }
+
+    #[test]
+    fn the_newest_export_of_the_same_look_and_plan_is_found() {
+        let dir = Scratch::new("export-record");
+        let renders = dir.join("renders");
+        let plan = ExportOptions::default().plan((1920, 1080), 30);
+        let scene = Scene::default();
+        assert_eq!(newest_matching(&renders, plan, &scene), None, "no renders");
+        job(&renders, "Take-1000-000", plan, &scene, true);
+        job(&renders, "Take-2000-000", plan, &scene, true);
+        let found = newest_matching(&renders, plan, &scene).unwrap();
+        assert_eq!(found, renders.join("Take-2000-000").join("Floe.mp4"));
+        // A record whose file never landed or was removed stands for nothing.
+        job(&renders, "Take-3000-000", plan, &scene, false);
+        assert_eq!(newest_matching(&renders, plan, &scene), Some(found));
+        assert!(!renders.join("Take-1000-000/export.json.partial").exists());
+    }
+
+    #[test]
+    fn another_look_trim_or_plan_is_a_new_export() {
+        let dir = Scratch::new("export-record-other");
+        let renders = dir.join("renders");
+        let plan = ExportOptions::default().plan((1920, 1080), 30);
+        let scene = Scene::default();
+        job(&renders, "Take-1000-000", plan, &scene, true);
+        let trimmed = Scene {
+            trim: Some(Trim { start: 1., end: 2. }),
+            ..Scene::default()
+        };
+        assert_eq!(newest_matching(&renders, plan, &trimmed), None);
+        let padded = Scene {
+            padding: 0.05,
+            ..Scene::default()
+        };
+        assert_eq!(newest_matching(&renders, plan, &padded), None);
+        for other in [
+            ExportPlan { fps: 24, ..plan },
+            ExportPlan {
+                width: 1280,
+                height: 720,
+                ..plan
+            },
+            ExportPlan {
+                quality: Quality::Maximum,
+                ..plan
+            },
+        ] {
+            assert_eq!(newest_matching(&renders, other, &scene), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn exports_without_a_record_or_from_another_version_never_match() {
+        let dir = Scratch::new("export-record-legacy");
+        let renders = dir.join("renders");
+        let plan = ExportOptions::default().plan((1920, 1080), 30);
+        let scene = Scene::default();
+        // An export from before records: logs and the file only.
+        let old = renders.join("Take-1000-000");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("Floe.mp4"), b"mp4").unwrap();
+        assert_eq!(newest_matching(&renders, plan, &scene), None);
+        // Another version's record, and a record that does not parse.
+        let mut record = Record::new(plan, &scene);
+        record.floe = "0.0.1".to_owned();
+        fs::write(
+            old.join("export.json"),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(newest_matching(&renders, plan, &scene), None);
+        fs::write(old.join("export.json"), b"{not json").unwrap();
+        assert_eq!(newest_matching(&renders, plan, &scene), None);
     }
 }
