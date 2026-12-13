@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+mod cannot_start;
 #[cfg(windows)]
 mod window_icon;
 
@@ -28,6 +29,8 @@ fn main() {
         println!("floe {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    cannot_start::check_display();
     gpui::application()
         .with_assets(floe_ui::Assets)
         .run(|cx: &mut App| {
@@ -53,11 +56,13 @@ fn main() {
             };
             // The Kit wraps the studio in a Base Root, which hosts dialogs, tooltips and
             // notifications for GPUI Kit components.
+            // Without a window, as without a working graphics driver, nothing else
+            // can explain the problem: the system shows why Floe could not start.
             #[cfg_attr(not(windows), allow(unused_variables))]
             let (window, _studio) = gpui::open_window(options, cx, |window, cx| {
                 cx.new(|cx| floe_ui::Studio::new(window, cx))
             })
-            .expect("open the native Floe window");
+            .unwrap_or_else(|e| cannot_start::window_failed(e));
             #[cfg(windows)]
             window
                 .update(cx, |_, window, _| window_icon::apply(&*window))
