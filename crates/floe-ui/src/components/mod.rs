@@ -15,6 +15,7 @@ mod segmented;
 mod slider;
 mod swatch;
 mod switch;
+mod toolbar;
 
 pub use button::{Button, Kind};
 pub use icon_button::IconButton;
@@ -23,6 +24,7 @@ pub use segmented::{segment, segmented};
 pub use slider::Slider;
 pub use swatch::Swatch;
 pub use switch::Switch;
+pub use toolbar::Toolbar;
 
 use crate::design::*;
 use gpui::{assets::IconName, prelude::*, *};
