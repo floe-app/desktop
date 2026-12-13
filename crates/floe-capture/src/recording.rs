@@ -65,12 +65,6 @@ impl State {
     }
 }
 
-/// Whether this session can record. [`session_problem`] says why not.
-///
-/// [`session_problem`]: crate::session_problem
-pub fn supported() -> bool {
-    crate::session_problem().is_none()
-}
 /// Give the Matroska muxer a chance to write its trailer on unexpected exits
 /// from our loop. Never unlink or reopen the original, even if FFmpeg hangs.
 struct CaptureChild(Child);

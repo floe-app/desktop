@@ -22,7 +22,7 @@ pub use export::{
     thumbnail, zoom_segments,
 };
 pub use monitor::{Monitor, monitors};
-pub use recording::{CaptureRate, Recording, State, supported};
+pub use recording::{CaptureRate, Recording, State};
 pub use requirements::{Problem, Reach, session_problem, tool_problem};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 pub use take::{
