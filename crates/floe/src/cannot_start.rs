@@ -6,17 +6,29 @@
 //! where a release build has no console; `zenity` or `kdialog` on Linux desktops that
 //! have one; and `osascript` on macOS. The message also goes to standard error, for a
 //! terminal or a system log.
+//!
+//! GPUI reports some of these failures by panicking rather than with an error: on
+//! Windows when it cannot create its DirectX devices, on Linux when it cannot reach
+//! the display server. Until the window opens, a panic on the main thread therefore
+//! ends with the same message.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const TITLE: &str = "Floe could not start";
 
-/// What to do, for the platform's graphics stack.
+/// Set once the window is open. From then on a panic is a crash, not a failed start.
+static OPEN: AtomicBool = AtomicBool::new(false);
+
+/// What to do, for the platform's graphics stack. On Linux the cause can also be the
+/// session, as a display server Floe cannot reach.
 const NEXT_STEP: &str = if cfg!(windows) {
     "Update the graphics driver, restart the computer and open Floe again."
 } else if cfg!(target_os = "macos") {
     "Restart the Mac and open Floe again."
 } else {
-    "Floe draws its window with Vulkan or OpenGL. Install or update the graphics \
-     driver (on most systems, Mesa) and open Floe again."
+    "Floe needs a desktop session and a graphics driver with Vulkan or OpenGL (on \
+     most systems, Mesa). Open Floe from your desktop, and if it still can't start, \
+     install or update the driver."
 };
 
 /// What happened, what is unchanged and what to do, then the error for a report.
@@ -38,6 +50,24 @@ const NO_DISPLAY: &str = "Floe needs a desktop session, and this one has no disp
 pub fn window_failed(error: impl std::fmt::Display) -> ! {
     // `{:#}` gives an error's whole chain of causes, as in "a: b: c".
     exit(&message(&format!("{error:#}")))
+}
+
+/// Until [`opened`], end a panic on the main thread as a failed start, after the
+/// usual panic report.
+pub fn watch() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        let main = std::thread::current().name() == Some("main");
+        if main && !OPEN.load(Ordering::Acquire) {
+            window_failed(info.payload_as_str().unwrap_or("an unexpected error"))
+        }
+    }));
+}
+
+/// The window is open: from here a panic is reported as usual.
+pub fn opened() {
+    OPEN.store(true, Ordering::Release);
 }
 
 /// End the process before GPUI starts headless where there is no display to open a

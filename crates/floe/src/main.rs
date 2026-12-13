@@ -31,6 +31,7 @@ fn main() {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     cannot_start::check_display();
+    cannot_start::watch();
     gpui::application()
         .with_assets(floe_ui::Assets)
         .run(|cx: &mut App| {
@@ -63,6 +64,7 @@ fn main() {
                 cx.new(|cx| floe_ui::Studio::new(window, cx))
             })
             .unwrap_or_else(|e| cannot_start::window_failed(e));
+            cannot_start::opened();
             #[cfg(windows)]
             window
                 .update(cx, |_, window, _| window_icon::apply(&*window))
