@@ -19,11 +19,16 @@ pub fn segmented(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div>
 /// One choice in a segmented track. The one in use is raised; the others are quiet
 /// text that lights up under the pointer. Every choice has the same width, so
 /// choosing never shifts the row.
-pub fn segment(id: impl Into<ElementId>, name: &'static str, selected: bool) -> Stateful<Div> {
+pub fn segment(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    let name = name.into();
     div()
         .id(id)
         .role(Role::RadioButton)
-        .aria_label(name)
+        .aria_label(name.clone())
         .aria_toggled(selected.into())
         .flex_1()
         .min_w_0()

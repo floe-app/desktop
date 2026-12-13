@@ -395,8 +395,11 @@ fn export_keeps_take_rate_settings_and_a_longer_microphone_track() {
             .success()
     );
     let settings = Settings {
-        resolution: crate::Resolution::P720,
-        quality: crate::Quality::Standard,
+        export: ExportOptions {
+            size: crate::Resolution::P720,
+            quality: crate::Quality::Standard,
+            ..ExportOptions::default()
+        },
         ..Settings::default()
     };
     let output = export(&take.0, None, &settings).unwrap();
@@ -421,6 +424,58 @@ fn export_keeps_take_rate_settings_and_a_longer_microphone_track() {
             && render.contains("audio=true"),
         "{render}"
     );
+}
+
+#[test]
+fn an_export_below_the_take_rate_keeps_its_length_with_fewer_frames() {
+    let take = TestTake::new("rate");
+    let mut meta: Take =
+        serde_json::from_slice(&fs::read(take.0.join("take.json")).unwrap()).unwrap();
+    meta.fps = 60;
+    fs::write(take.0.join("take.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x180:rate=60:duration=1")
+            .args(["-c:v", "ffv1", "-threads", "1", "source.mkv"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let options = ExportOptions {
+        size: crate::Resolution::P720,
+        fps: Some(15),
+        ..ExportOptions::default()
+    };
+    let output = render::export_as(&take.0, None, &options, |_| ControlFlow::Continue(())).unwrap();
+    let streams = program("ffprobe")
+        .args(["-v", "error", "-count_frames", "-show_entries"])
+        .args([
+            "stream=width,height,nb_read_frames,avg_frame_rate:format=duration",
+            "-of",
+            "default=noprint_wrappers=1",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(streams.stdout).unwrap();
+    for line in [
+        "width=320",
+        "height=180",
+        "nb_read_frames=15",
+        "avg_frame_rate=15/1",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+    let duration: f64 = text
+        .lines()
+        .find_map(|l| l.strip_prefix("duration="))
+        .and_then(|d| d.parse().ok())
+        .unwrap();
+    assert!((duration - 1.).abs() < 0.1, "{text}");
+    let (_, render) = take.logs(output.parent().unwrap(), "export_status=success");
+    assert!(render.contains("fps=15 take_fps=60 "), "{render}");
 }
 
 #[test]

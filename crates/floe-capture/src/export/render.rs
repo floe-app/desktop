@@ -107,9 +107,9 @@ impl JobLog {
     }
 }
 
-/// Render a new MP4. A new exclusive directory and rename mean a failed or
-/// concurrent render never truncates an existing export. The raw source is never changed.
-/// Size and quality come from `settings`; the frame rate is the one the take was recorded at.
+/// Render a new MP4 with the export options in `settings`. A new exclusive directory
+/// and rename mean a failed or concurrent render never truncates an existing export.
+/// The raw source is never changed.
 pub fn export(
     dir: &Path,
     override_scene: Option<Scene>,
@@ -118,20 +118,35 @@ pub fn export(
     export_with(dir, override_scene, settings, |_| ControlFlow::Continue(()))
 }
 
-/// `export`, reporting progress after every frame. `on_progress` runs on the thread
-/// that called this; returning `Break` cancels the export, which then fails with
+/// `export`, reporting progress after every frame as [`export_as`] does.
+pub fn export_with(
+    dir: &Path,
+    override_scene: Option<Scene>,
+    settings: &Settings,
+    on_progress: impl FnMut(ExportProgress) -> ControlFlow<()>,
+) -> io::Result<PathBuf> {
+    export_as(dir, override_scene, &settings.export, on_progress)
+}
+
+/// Render a new file of the take in `dir` as `options` describe, kept within the
+/// take's size and frame rate (see [`ExportOptions::plan`]). Each export goes to a new
+/// exclusive folder and is renamed into place, so a failed or concurrent render never
+/// truncates an existing export. The raw source is never changed.
+///
+/// Progress is reported after every frame. `on_progress` runs on the thread that
+/// called this; returning `Break` cancels the export, which then fails with
 /// `ErrorKind::Interrupted` and leaves nothing behind.
 ///
 /// Exports always encode with libx264. Screen recordings are mostly still, which
 /// x264 compresses far better than the GPU encoders at the same quality, and it is
 /// fast enough not to hold an export back once frames reach it as 4:2:0.
-pub fn export_with(
+pub fn export_as(
     dir: &Path,
     override_scene: Option<Scene>,
-    settings: &Settings,
+    options: &ExportOptions,
     mut on_progress: impl FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
-    attempt(dir, override_scene, settings, &mut on_progress)
+    attempt(dir, override_scene, options, &mut on_progress)
 }
 
 /// libx264 options for an export at `quality`. Frames arrive as limited-range
@@ -166,7 +181,7 @@ const COLOUR_TAGS: [&str; 8] = [
 fn attempt(
     dir: &Path,
     override_scene: Option<Scene>,
-    settings: &Settings,
+    options: &ExportOptions,
     on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
     // Do not let fresh_dir create an absent take just to log the error.
@@ -176,7 +191,7 @@ fn attempt(
     let start = Instant::now();
     let job = fresh_dir(&dir.join("renders"))?;
     let mut log = JobLog::open(&job)?;
-    let result = render(dir, &job, override_scene, settings, &mut log, on_progress);
+    let result = render(dir, &job, override_scene, options, &mut log, on_progress);
     if let Err(e) = &result
         && e.kind() == io::ErrorKind::Interrupted
     {
@@ -199,7 +214,7 @@ fn render(
     dir: &Path,
     job: &Path,
     override_scene: Option<Scene>,
-    settings: &Settings,
+    options: &ExportOptions,
     log: &mut JobLog,
     on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
@@ -212,7 +227,7 @@ fn render(
         )),
         unsupported => unsupported.into(),
     })?;
-    let rate = take.frame_rate();
+    let take_rate = take.frame_rate();
     let scene = override_scene.unwrap_or(take.scene);
     let input = dir.join("source.mkv");
     log.stage = "probe";
@@ -224,10 +239,15 @@ fn render(
         start.elapsed().as_millis()
     )?;
     let src = probed?;
-    let (w, h) = output_size(src.w, src.h, settings.resolution.bounds());
+    let plan = options.plan((src.w, src.h), take_rate);
+    let (w, h) = (plan.width, plan.height);
     let dims = format!("{w}x{h}");
-    let fps = rate as f32;
-    let encoder_args = x264_args(settings.quality);
+    // Frames are taken from the source at the export's rate, which may be below the
+    // take's; the camera and pointer are planned at the take's rate either way, so
+    // they move as they do in the studio.
+    let rate = plan.fps;
+    let fps = f64::from(rate);
+    let encoder_args = x264_args(plan.quality);
     // A trimmed take keeps only its span of the source; the camera and pointer are
     // still planned over the whole take, so a zoom that crosses a cut looks the
     // same as in the studio.
@@ -240,7 +260,7 @@ fn render(
             format!("{:.6}", kept_to - kept_from),
         ]
     });
-    let expected = ((kept_to - kept_from) * fps as f64).round() as u64;
+    let expected = ((kept_to - kept_from) * fps).round() as u64;
     writeln!(
         log.decode,
         "floe decode: input_size={}x{} duration_s={:.6} kept_s={kept_from:.6}..{kept_to:.6} output_size={dims} expected_frames_approx={expected}",
@@ -248,11 +268,17 @@ fn render(
     )?;
     writeln!(
         log.render,
-        "floe render: size={dims} fps={rate} audio={} expected_frames_approx={expected} args={}",
+        "floe render: size={dims} fps={rate} take_fps={take_rate} audio={} expected_frames_approx={expected} args={}",
         src.audio,
         encoder_args.join(" ")
     )?;
-    let motion = Motion::new(&take.pointer, &scene, src.duration, src.duration, fps);
+    let motion = Motion::new(
+        &take.pointer,
+        &scene,
+        src.duration,
+        src.duration,
+        take_rate as f32,
+    );
     let (dw, dh) = decode_size(src.w, src.h, w, h, &scene);
     writeln!(log.decode, "floe decode: decode_size={dw}x{dh}")?;
     let layout =
@@ -332,7 +358,7 @@ fn render(
         encode.0.stdin.take().unwrap(),
         (dw * dh * 4, yuv::frame_len(w, h)),
         |index, frame, out| {
-            let t = kept_from + index as f64 / fps as f64;
+            let t = kept_from + index as f64 / fps;
             let start = Instant::now();
             layout.compose_frame(frame, &motion, t, scene.cursor.size, &mut composed);
             let composed_at = Instant::now();
@@ -367,7 +393,7 @@ fn render(
         )));
     }
     log.stage = "publish";
-    let result = job.join("Floe.mp4");
+    let result = job.join(plan.format.file_name());
     fs::rename(partial, &result)?;
     Ok(result)
 }

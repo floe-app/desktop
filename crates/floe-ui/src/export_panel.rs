@@ -1,0 +1,238 @@
+//! The export dialog: what the next export of the selected take makes. Like Settings,
+//! every change is saved at once, so the next export starts from the same choices;
+//! the export uses what the dialog shows even if saving fails.
+use super::*;
+use crate::components::{segment, segmented};
+use floe_capture::{ExportFormat, ExportOptions, Quality, Resolution, export_frame_rates};
+
+pub(super) struct ExportPanel {
+    studio: WeakEntity<Studio>,
+    /// The settings as last saved, which the next change is saved into.
+    settings: Settings,
+    /// The options on screen; the export uses these.
+    options: ExportOptions,
+    error: Option<String>,
+}
+
+impl ExportPanel {
+    pub(super) fn new(studio: &Entity<Studio>, settings: Settings, cx: &mut Context<Self>) -> Self {
+        // The take's size and frame rate are read in the background, and the take may
+        // still be opening: show them, and allow Export, once they land.
+        cx.observe(studio, |_, _, cx| cx.notify()).detach();
+        Self {
+            studio: studio.downgrade(),
+            options: settings.export,
+            settings,
+            error: None,
+        }
+    }
+
+    fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut ExportOptions)) {
+        let mut options = self.options;
+        edit(&mut options);
+        if options == self.options {
+            return;
+        }
+        self.options = options;
+        let next = Settings {
+            export: options,
+            ..self.settings.clone()
+        };
+        match next.save() {
+            Ok(()) => {
+                self.error = None;
+                self.settings = next.clone();
+                let _ = self
+                    .studio
+                    .update(cx, |studio, cx| studio.apply_settings(next, cx));
+            }
+            Err(e) => self.error = Some(format!("Not kept for the next export: {e}")),
+        }
+        cx.notify();
+    }
+
+    /// The studio can start this export now.
+    pub(super) fn ready(&self, cx: &App) -> bool {
+        self.studio
+            .upgrade()
+            .is_some_and(|studio| studio.read(cx).export_ready())
+    }
+
+    /// Start the export with the options on screen. False when the studio cannot
+    /// export now, so the dialog stays open.
+    pub(super) fn export(&self, cx: &mut App) -> bool {
+        let options = self.options;
+        self.studio
+            .update(cx, |studio, cx| studio.render_take(options, cx))
+            .unwrap_or(false)
+    }
+}
+
+/// One choice of the export: its name over a note on what the choice makes, and the
+/// choices beside them. Every note has room for two lines, so a longer one does not
+/// move the rows under it.
+fn choice_row(name: &'static str, note: impl Into<SharedString>, choices: Stateful<Div>) -> Div {
+    let note_lines = 2. * (font::SMALL * font::LEADING).round();
+    row()
+        .w_full()
+        .gap(px(space::L))
+        .justify_between()
+        .child(
+            col()
+                .min_w_0()
+                .flex_1()
+                .gap(px(space::XXS))
+                .child(strong(name))
+                .child(small(note.into(), Tone::TextMuted).min_h(px(note_lines))),
+        )
+        .child(div().w(px(size::EXPORT_CHOICES)).flex_none().child(choices))
+}
+
+fn format_note(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::Mp4 => "H.264 video. Plays almost anywhere.",
+    }
+}
+
+/// The size the export will have: in pixels once the take's size is known, and
+/// whether that is the size it was recorded at, since exports are never upscaled.
+fn size_note(options: &ExportOptions, source: Option<(u32, u32)>) -> String {
+    match source {
+        Some(source) => {
+            let plan = options.plan(source, 1);
+            let pixels = format!("{} \u{00d7} {} px", plan.width, plan.height);
+            if (plan.width, plan.height) == source {
+                format!("{pixels}, as recorded")
+            } else {
+                pixels
+            }
+        }
+        None => match options.size.bounds() {
+            Some((w, h)) => format!("Up to {w} \u{00d7} {h} px"),
+            None => "As recorded".to_owned(),
+        },
+    }
+}
+
+/// `take` is the take's frame rate when known.
+fn rate_note(options: &ExportOptions, take: Option<u32>) -> &'static str {
+    match take {
+        Some(take) if options.frame_rate(take) < take => "Fewer frames and a smaller file.",
+        _ => "As recorded.",
+    }
+}
+
+fn quality_note(quality: Quality) -> &'static str {
+    match quality {
+        Quality::Standard => "Smallest file. Fine text may look soft.",
+        Quality::High => "Sharp text at a moderate file size.",
+        Quality::Maximum => "Most detail, largest file, slower export.",
+    }
+}
+
+impl Render for ExportPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (source, take_fps) = self
+            .studio
+            .upgrade()
+            .and_then(|studio| {
+                let studio = studio.read(cx);
+                studio
+                    .selected()
+                    .map(|take| (take.size, take.info.map(|info| info.fps)))
+            })
+            .unwrap_or_default();
+        let o = self.options;
+        let format = segmented("export-format", "Format").children(ExportFormat::ALL.map(|f| {
+            segment(("export-format", f as usize), f.label(), o.format == f)
+                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |o| o.format = f)))
+        }));
+        let size = segmented("export-size", "Size").children(Resolution::ALL.map(|r| {
+            segment(("export-size", r as usize), r.label(), o.size == r)
+                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |o| o.size = r)))
+        }));
+        let rates = segmented("export-rate", "Frame rate").map(|el| match take_fps {
+            Some(take) => el.children(export_frame_rates(take).into_iter().map(|f| {
+                segment(
+                    ("export-rate", f as usize),
+                    format!("{f} fps"),
+                    o.frame_rate(take) == f,
+                )
+                // The take's own rate is kept as no choice, so a take recorded
+                // faster still exports at its own rate.
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change(cx, |o| o.fps = (f < take).then_some(f))
+                }))
+            })),
+            None => el.child(segment("export-rate-take", "As recorded", true)),
+        });
+        let quality = segmented("export-quality", "Quality").children(Quality::ALL.map(|q| {
+            segment(("export-quality", q as usize), q.label(), o.quality == q)
+                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |o| o.quality = q)))
+        }));
+        col()
+            .w_full()
+            .gap(px(space::L))
+            .text_color(Tone::Text)
+            .child(choice_row("Format", format_note(o.format), format))
+            .child(choice_row("Size", size_note(&o, source), size))
+            .child(choice_row("Frame rate", rate_note(&o, take_fps), rates))
+            .child(choice_row("Quality", quality_note(o.quality), quality))
+            .when_some(self.error.clone(), |el, e| el.child(small(e, Tone::Danger)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Named imports: the parent's glob brings GPUI's own `test` attribute.
+    use super::{quality_note, rate_note, size_note};
+    use floe_capture::{ExportOptions, Quality, Resolution};
+
+    #[test]
+    fn the_size_note_gives_pixels_once_the_take_size_is_known() {
+        let options = |size| ExportOptions {
+            size,
+            ..ExportOptions::default()
+        };
+        let p1080 = options(Resolution::P1080);
+        assert_eq!(size_note(&p1080, None), "Up to 1920 \u{00d7} 1080 px");
+        assert_eq!(
+            size_note(&p1080, Some((2560, 1440))),
+            "1920 \u{00d7} 1080 px"
+        );
+        // Never upscaled: a larger box keeps the take's own size.
+        assert_eq!(
+            size_note(&options(Resolution::P1440), Some((1920, 1080))),
+            "1920 \u{00d7} 1080 px, as recorded"
+        );
+        assert_eq!(size_note(&options(Resolution::Native), None), "As recorded");
+    }
+
+    #[test]
+    fn only_a_rate_below_the_take_says_it_drops_frames() {
+        let at = |fps| ExportOptions {
+            fps,
+            ..ExportOptions::default()
+        };
+        assert_eq!(rate_note(&at(None), Some(60)), "As recorded.");
+        assert_eq!(rate_note(&at(Some(60)), Some(30)), "As recorded.");
+        assert_eq!(rate_note(&at(Some(24)), None), "As recorded.");
+        assert_eq!(
+            rate_note(&at(Some(30)), Some(60)),
+            "Fewer frames and a smaller file."
+        );
+    }
+
+    #[test]
+    fn every_quality_says_what_it_trades() {
+        let notes: Vec<_> = Quality::ALL.into_iter().map(quality_note).collect();
+        assert!(notes.iter().all(|n| n.ends_with('.')));
+        assert_eq!(
+            notes.len(),
+            notes
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        );
+    }
+}

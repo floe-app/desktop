@@ -1,6 +1,6 @@
 //! Workers own capture and encoding. A state poll is not a request to paint.
 use super::*;
-use floe_capture::{CaptureRate, ExportProgress};
+use floe_capture::{CaptureRate, ExportOptions, ExportProgress};
 use std::{
     ops::ControlFlow,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -195,16 +195,21 @@ impl Studio {
         }
         self.recording().is_some()
     }
-    pub(super) fn render_take(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.opening || self.export_problem().is_some() {
-            return;
+    /// The selected take can be exported now: nothing else runs, it has finished
+    /// opening, and FFmpeg can encode.
+    pub(super) fn export_ready(&self) -> bool {
+        !self.busy() && !self.opening && self.take.is_some() && self.export_problem().is_none()
+    }
+    /// Export the selected take as `options` describe. False when it cannot start.
+    pub(super) fn render_take(&mut self, options: ExportOptions, cx: &mut Context<Self>) -> bool {
+        if !self.export_ready() {
+            return false;
         }
         let Some(path) = self.take.clone() else {
-            return;
+            return false;
         };
         self.pause();
         let scene = self.scene();
-        let settings = self.settings.clone();
         self.activity = Activity::Exporting;
         self.output = None;
         self.message = Notice::default();
@@ -218,7 +223,7 @@ impl Studio {
             started: Instant::now(),
         });
         let job = cx.background_executor().spawn(async move {
-            floe_capture::export_with(&path, Some(scene), &settings, |p| {
+            floe_capture::export_as(&path, Some(scene), &options, |p| {
                 frames.store(p.frames, Ordering::Relaxed);
                 expected.store(p.expected, Ordering::Relaxed);
                 if cancel.load(Ordering::Relaxed) {
@@ -263,6 +268,7 @@ impl Studio {
         })
         .detach();
         cx.notify();
+        true
     }
     /// Stop the running export. It ends at its next frame and leaves no files.
     pub(super) fn cancel_export(&mut self, cx: &mut Context<Self>) {
