@@ -44,6 +44,7 @@ Take-…/
 └── renders/Take-…/   one folder per export
     ├── decode.log
     ├── render.log
+    ├── export.json   plan, scene and Floe version the export was made from
     └── Floe.mp4
 ```
 
@@ -62,9 +63,11 @@ source.mkv ──ffmpeg decode──▶ RGBA frames ──compose (Rust)──�
 3. **Decode.** FFmpeg decodes `source.mkv` to raw RGBA at the export's frame rate: at the output size, or up to the zoom scale larger (never larger than the source) so zoomed frames show real source detail.
 4. **Compose.** For each frame, `FrameLayout::compose_frame` in `floe-capture/src/export.rs` draws the scene background, resamples the camera's viewport of the source with a Catmull-Rom filter, then draws click rings and the pointer. A frame with no zoom and no scene framing is copied as is.
 5. **Encode.** FFmpeg encodes H.264 (`yuv420p`) and re-encodes the microphone track from the source as AAC.
-6. **Publish.** The export is written as `render.partial.mp4` and renamed to `Floe.mp4` only after the decoded frame count matches the source duration.
+6. **Publish.** The export is written as `render.partial.mp4` and renamed to `Floe.mp4` only after the decoded frame count matches the source duration. `export.json` is written first, so every published file has one.
 
 The still and playback in the studio use the same `compose_frame` step, so they show what export writes.
+
+Before an export starts, the export dialog looks for a render folder whose `export.json` has the take's current scene, the same plan and this Floe version, and whose file is still there. When it finds one, it shows that file instead of making it again. Exports made before Floe kept this record have no `export.json` and never match.
 
 ### Camera
 
@@ -76,7 +79,7 @@ Floe looks for `ffmpeg` and `ffprobe` in this order: `FLOE_FFMPEG_DIR`, the fold
 
 ## Rules the code relies on
 
-- `source.mkv` is never written after a take is saved, and `take.json` changes only through `save_scene`, which replaces the scene atomically and keeps every other field. Each export goes to a new `renders/Take-…/` folder.
+- `source.mkv` is never written after a take is saved, and `take.json` changes only through `save_scene`, which replaces the scene atomically and keeps every other field. Each export goes to a new `renders/Take-…/` folder and leaves `export.json` beside its file.
 - Version-1 takes, including dither backgrounds, keep loading and exporting. Their pickers stay removed from the UI.
 - Decoding, export and capture control run off the UI thread.
 - Every shortcut the app advertises works. An unavailable feature is disabled with its reason, not shown as working.

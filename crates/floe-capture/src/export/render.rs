@@ -392,6 +392,8 @@ fn render(
             "Incomplete export: decoded {count} frames, expected about {expected}"
         )));
     }
+    log.stage = "record";
+    options::write_record(job, plan, &scene)?;
     log.stage = "publish";
     let result = job.join(plan.format.file_name());
     fs::rename(partial, &result)?;

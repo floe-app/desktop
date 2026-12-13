@@ -365,7 +365,9 @@ impl Studio {
         });
     }
     /// The export dialog for the selected take. Playback stops, as an export would
-    /// stop it; the dialog's Export waits for the take to finish opening.
+    /// stop it; the dialog's Export waits for the take to finish opening. When the
+    /// take already has an export like the one chosen, the main button shows that
+    /// file instead of exporting again.
     fn open_export(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy() || self.selected().is_none() || self.export_problem().is_some() {
             return;
@@ -373,22 +375,30 @@ impl Studio {
         self.pause();
         let studio = cx.entity();
         let settings = self.settings.clone();
-        let panel = cx.new(|cx| export_panel::ExportPanel::new(&studio, settings, cx));
+        let ready = self.export_ready();
+        let selected = self.take.clone().map(|take| (take, self.scene()));
+        let panel =
+            cx.new(|cx| export_panel::ExportPanel::new(&studio, settings, ready, selected, cx));
         w.open_dialog(cx, move |dialog, _, cx| {
-            let ready = panel.read(cx).ready(cx);
+            let (ready, found) = {
+                let panel = panel.read(cx);
+                (panel.ready(cx) && !panel.checking(), panel.found())
+            };
             let start = panel.clone();
             let enter = panel.clone();
             dialog
                 .title("Export")
                 .w(px(size::DIALOG))
                 .child(panel.clone())
-                // Enter exports, like the button.
-                .on_ok(move |_, _, cx| enter.update(cx, |panel, cx| panel.export(cx)))
+                // Enter does what the main button does.
+                .on_ok(move |_, _, cx| enter.update(cx, |panel, cx| panel.confirm(cx)))
                 .footer(
                     row()
                         .w_full()
-                        .justify_end()
                         .gap(px(space::S))
+                        .child(div().flex_1().min_w_0().when(found, |el| {
+                            el.child(small("Already exported like this.", Tone::TextMuted))
+                        }))
                         .child(
                             Button::new("export-cancel")
                                 .ghost()
@@ -398,11 +408,19 @@ impl Studio {
                         .child(
                             Button::new("export-start")
                                 .primary()
-                                .icon(IconName::Upload)
-                                .label("Export")
+                                .w(px(size::ACTION))
+                                .map(|b| {
+                                    if found {
+                                        b.icon(IconName::FolderOpen)
+                                            .label("Show file")
+                                            .accessibility_label("Show the earlier export")
+                                    } else {
+                                        b.icon(IconName::Upload).label("Export")
+                                    }
+                                })
                                 .disabled(!ready)
                                 .on_click(move |_, w, cx| {
-                                    if start.update(cx, |panel, cx| panel.export(cx)) {
+                                    if start.update(cx, |panel, cx| panel.confirm(cx)) {
                                         w.close_dialog(cx)
                                     }
                                 }),
