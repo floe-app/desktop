@@ -20,19 +20,13 @@ mod still;
 mod timeline;
 mod ui;
 pub use assets::Assets;
+use components::{Button, IconButton, Kind};
 use design::*;
 use floe_capture::{Recording, Settings, State};
 use floe_core::Scene;
 use gpui::assets::IconName;
 use gpui::component::{Sizable as _, progress::Progress};
-use gpui::{
-    component::{
-        Disableable, WindowExt,
-        button::{Button, ButtonVariants},
-    },
-    prelude::*,
-    *,
-};
+use gpui::{component::WindowExt, prelude::*, *};
 pub use layout::min_window;
 use std::{
     fs, io,
@@ -358,9 +352,7 @@ impl Studio {
                 .child(panel.clone())
                 .footer(
                     row().w_full().justify_end().child(
-                        Button::new("settings-done")
-                            .primary()
-                            .label("Done")
+                        Button::new("settings-done", Kind::Primary, "Done")
                             .on_click(|_, w, cx| w.close_dialog(cx)),
                     ),
                 )
@@ -402,30 +394,30 @@ impl Studio {
                             el.child(small("Already exported like this.", Tone::TextMuted))
                         }))
                         .child(
-                            Button::new("export-cancel")
-                                .ghost()
-                                .label("Cancel")
+                            Button::new("export-cancel", Kind::Ghost, "Cancel")
                                 .on_click(|_, w, cx| w.close_dialog(cx)),
                         )
                         .child(
-                            Button::new("export-start")
-                                .primary()
-                                .w(px(size::ACTION))
-                                .map(|b| {
-                                    if found {
-                                        b.icon(IconName::FolderOpen)
-                                            .label("Show file")
-                                            .accessibility_label("Show the earlier export")
-                                    } else {
-                                        b.icon(IconName::Upload).label("Export")
-                                    }
-                                })
-                                .disabled(!ready)
-                                .on_click(move |_, w, cx| {
-                                    if start.update(cx, |panel, cx| panel.confirm(cx)) {
-                                        w.close_dialog(cx)
-                                    }
-                                }),
+                            Button::new(
+                                "export-start",
+                                Kind::Primary,
+                                if found { "Show file" } else { "Export" },
+                            )
+                            .width(size::ACTION)
+                            .map(|b| {
+                                if found {
+                                    b.icon(IconName::FolderOpen)
+                                        .accessibility_label("Show the earlier export")
+                                } else {
+                                    b.icon(IconName::Upload)
+                                }
+                            })
+                            .disabled(!ready)
+                            .on_click(move |_, w, cx| {
+                                if start.update(cx, |panel, cx| panel.confirm(cx)) {
+                                    w.close_dialog(cx)
+                                }
+                            }),
                         ),
                 )
         });
@@ -477,67 +469,32 @@ impl Studio {
             });
         // Each panel folds away so the frame gets the width. Their toggles sit at the
         // window's edges, on the side of the panel they fold.
-        let toggle = shortcut(
-            "takes-tip",
-            if self.takes_open {
-                "Hide the take list"
-            } else {
-                "Show the take list"
-            },
-            Some("secondary-b"),
-            Button::new("takes-toggle")
-                .ghost()
-                .icon(if self.takes_open {
-                    IconName::PanelLeftClose
-                } else {
-                    IconName::PanelLeftOpen
-                })
-                .accessibility_label(if self.takes_open {
-                    "Hide the take list"
-                } else {
-                    "Show the take list"
-                })
-                .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Takes, cx))),
-        );
-        let inspector_toggle = shortcut(
-            "inspector-tip",
-            if self.inspector_open {
-                "Hide the inspector"
-            } else {
-                "Show the inspector"
-            },
-            Some("secondary-alt-b"),
-            Button::new("inspector-toggle")
-                .ghost()
-                .icon(if self.inspector_open {
-                    IconName::PanelRightClose
-                } else {
-                    IconName::PanelRightOpen
-                })
-                .accessibility_label(if self.inspector_open {
-                    "Hide the inspector"
-                } else {
-                    "Show the inspector"
-                })
-                .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Inspector, cx))),
-        );
+        let (icon, tip) = if self.takes_open {
+            (IconName::PanelLeftClose, "Hide the take list")
+        } else {
+            (IconName::PanelLeftOpen, "Show the take list")
+        };
+        let toggle = IconButton::new("takes-toggle", icon, tip)
+            .keys("secondary-b")
+            .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Takes, cx)));
+        let (icon, tip) = if self.inspector_open {
+            (IconName::PanelRightClose, "Hide the inspector")
+        } else {
+            (IconName::PanelRightOpen, "Show the inspector")
+        };
+        let inspector_toggle = IconButton::new("inspector-toggle", icon, tip)
+            .keys("secondary-alt-b")
+            .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Inspector, cx)));
         let left = row()
             .flex_1()
             .min_w_0()
             .gap(px(space::XS))
             .child(toggle)
             .children(self.show_button(cx));
-        let settings = shortcut(
-            "settings-tip",
-            "Settings",
-            Some("secondary-,"),
-            Button::new("settings")
-                .ghost()
-                .icon(IconName::Settings)
-                .accessibility_label("Settings")
-                .disabled(self.busy())
-                .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx))),
-        );
+        let settings = IconButton::new("settings", IconName::Settings, "Settings")
+            .keys("secondary-,")
+            .disabled(self.busy())
+            .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx)));
         // Where capture is unavailable Record stays in place, disabled, and the
         // reason sits beside it, unless the frame area already explains it.
         let reason = self
@@ -569,7 +526,8 @@ impl Studio {
     /// Record, which becomes Cancel, Stop and Saving… in the same place and width.
     /// Record is tinted red with a red dot, so it reads as the button that records
     /// without a second accent fill beside Export. While recording, Stop is solid red.
-    fn record_button(&self, cx: &Context<Self>) -> AnyElement {
+    fn record_button(&self, cx: &Context<Self>) -> Button {
+        let saving = self.phase() == Some(Phase::Saving);
         let (label, tip, enabled) = match self.phase() {
             Some(Phase::Starting) => ("Cancel", "Cancel recording start", true),
             Some(Phase::Recording) => ("Stop", "Stop recording", true),
@@ -581,42 +539,29 @@ impl Studio {
             ),
         };
         // Stop shows a square, the other states the dot; Saving… shows the spinner.
-        let stop = self.phase() == Some(Phase::Recording);
-        let mark = match self.phase() {
-            Some(Phase::Saving) => None,
-            Some(Phase::Recording) => Some(
-                div()
-                    .size(px(size::DOT))
-                    .rounded(px(space::XXS))
-                    .bg(Tone::OnStop)
-                    .flex_none(),
-            ),
-            _ => Some(record_mark().when(!enabled, |el| el.opacity(0.5))),
+        let (kind, mark) = if self.phase() == Some(Phase::Recording) {
+            let square = div()
+                .size(px(size::DOT))
+                .rounded(px(space::XXS))
+                .bg(Tone::OnStop)
+                .flex_none();
+            (Kind::Stop, square)
+        } else {
+            (Kind::Record, record_mark())
         };
-        // Kit's danger variant is themed as the tinted Record, its warning variant
-        // as the solid Stop (see `install_theme`).
-        let button = Button::new("record")
-            .map(|b| if stop { b.warning() } else { b.danger() })
-            .loading(self.phase() == Some(Phase::Saving))
-            .disabled(!enabled)
-            .w(px(size::RECORD))
-            .children(mark)
-            .child(label)
+        let button = Button::new("record", kind, label)
+            .mark(mark)
+            .loading(saving)
+            .disabled(!enabled && !saving)
+            .width(size::RECORD)
             .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
-        if let Some(problem) = self.recording_problem() {
+        match self.recording_problem() {
             // The reason beside it, or in the frame area, is the whole explanation:
             // no tooltip, no shortcut.
-            button
-                .accessibility_label(format!("Record. {}", problem.title()))
-                .into_any_element()
-        } else {
-            shortcut(
-                "record-tip",
-                tip,
-                enabled.then_some("r"),
-                button.accessibility_label(tip),
-            )
-            .into_any_element()
+            Some(problem) => button.accessibility_label(format!("Record. {}", problem.title())),
+            None => button
+                .accessibility_label(tip)
+                .tooltip(tip, enabled.then_some("r")),
         }
     }
     /// Fold `panel` away, or bring it back. While recording the desk is cached, so it
@@ -734,11 +679,8 @@ impl Studio {
                             .flex_none(),
                     ),
                     None => el.child(
-                        Button::new("toast-close")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
-                            .accessibility_label("Dismiss")
+                        IconButton::new("toast-close", IconName::X, "Dismiss")
+                            .small()
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.message = Notice::default();
                                 cx.notify();

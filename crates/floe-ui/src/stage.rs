@@ -190,54 +190,51 @@ impl Studio {
 
     /// Show the MP4 in its folder, or the take's source before any export. Beside the
     /// take's name in the top bar.
-    pub(super) fn show_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn show_button(&self, cx: &Context<Self>) -> Option<IconButton> {
         self.selected()?;
         if self.recording().is_some() {
             return None;
         }
-        let (tip, label) = if self.output.is_some() {
-            ("Show the MP4 in its folder", "Show MP4")
+        let tip = if self.output.is_some() {
+            "Show the MP4 in its folder"
         } else {
-            ("Show the source in its folder", "Show source")
+            "Show the source in its folder"
         };
-        Some(shortcut(
-            "show-tip",
-            tip,
-            None,
-            Button::new("show")
-                .ghost()
-                .icon(IconName::FolderOpen)
-                .accessibility_label(label)
+        Some(
+            IconButton::new("show", IconName::FolderOpen, tip)
                 .track_focus(&self.show_focus)
                 .disabled(self.busy())
                 .on_click(cx.listener(|s, _, _, cx| s.reveal(cx))),
-        ))
+        )
     }
 
     /// Export, at the right end of the top bar while a take is selected. It opens the
     /// export dialog. While exporting, the same button keeps its place, size and look
     /// and becomes Cancel; progress is in a toast over the frame.
-    pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Button> {
         self.selected()?;
         let exporting = self.export_watch.is_some();
-        Some(shortcut(
-            "export-tip",
-            if exporting {
-                "Stop the export. Nothing is saved."
-            } else {
-                "Export a new video. The take is not changed."
-            },
-            Some(if exporting { "escape" } else { "e" }),
-            Button::new("export")
-                .primary()
+        let (label, name, tip, keys) = if exporting {
+            (
+                "Cancel",
+                "Cancel the export",
+                "Stop the export. Nothing is saved.",
+                "escape",
+            )
+        } else {
+            (
+                "Export",
+                "Export…",
+                "Export a new video. The take is not changed.",
+                "e",
+            )
+        };
+        Some(
+            Button::new("export", Kind::Primary, label)
                 .when(!exporting, |b| b.icon(IconName::Upload))
-                .label(if exporting { "Cancel" } else { "Export" })
-                .accessibility_label(if exporting {
-                    "Cancel the export"
-                } else {
-                    "Export…"
-                })
-                .w(px(size::ACTION))
+                .accessibility_label(name)
+                .tooltip(tip, Some(keys))
+                .width(size::ACTION)
                 .track_focus(&self.export_focus)
                 .disabled(
                     self.recording().is_some()
@@ -251,7 +248,7 @@ impl Studio {
                         s.open_export(w, cx)
                     }
                 })),
-        ))
+        )
     }
 }
 

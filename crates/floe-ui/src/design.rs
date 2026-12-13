@@ -22,7 +22,8 @@ pub enum Tone {
     Surface,
     /// Hover fill on rows and quiet buttons; pressed fill on raised buttons.
     Hover,
-    /// The selected take, secondary buttons, keycaps and switch tracks.
+    /// Secondary buttons, keycaps, slider bars and switches that are off; the pressed
+    /// fill of quiet buttons.
     Raised,
     /// Hover fill on raised buttons and the scrollbar thumb.
     RaisedHover,
@@ -36,12 +37,16 @@ pub enum Tone {
     Text,
     /// Secondary text: facts, durations, hints and notes.
     TextMuted,
-    /// The one accent: the primary button, keyboard focus and switches that are on.
+    /// The one accent: the primary button, keyboard focus, switches that are on and
+    /// the icon of the inspector page on screen.
     Accent,
     AccentHover,
     AccentPressed,
     /// Text selection and drop targets.
     AccentSubtle,
+    /// The fill of what is chosen in a list: the selected take and the inspector page
+    /// on screen. The accent, faint, so the chosen row still reads as a row.
+    Selected,
     /// Text on an accent fill.
     OnAccent,
     /// A live recording: its mark and elapsed time, and the mark on Record. Nothing
@@ -94,6 +99,7 @@ impl Tone {
             Tone::AccentHover => (0x6cdcd1, 1.),
             Tone::AccentPressed => (0x3bb8ad, 1.),
             Tone::AccentSubtle => (0x4fd1c5, 0.18),
+            Tone::Selected => (0x4fd1c5, 0.16),
             Tone::OnAccent => (0x06201d, 1.),
             Tone::Record => (0xff453a, 1.),
             Tone::RecordButton => (0x3a1c1b, 1.),
@@ -158,10 +164,40 @@ pub mod space {
     pub const XL: f32 = 24.;
 }
 
+/// How strongly a control is drawn in a passing state, as a share of its normal look.
+pub mod opacity {
+    /// A control that cannot be used now. WCAG exempts it from contrast minimums.
+    pub const DISABLED: f32 = 0.5;
+    /// A control whose work is under way, such as Saving…: it cannot be pressed
+    /// again, but it is not unavailable, so it stays nearly at full strength.
+    pub const BUSY: f32 = 0.8;
+}
+
 /// Fixed sizes of chrome and controls in pixels.
 pub mod size {
     use super::space;
     pub const TOP_BAR: f32 = 48.;
+    /// Height of a button, and the side of an icon button.
+    pub const CONTROL: f32 = 32.;
+    /// The side of a small icon button, such as a toast's close button.
+    pub const CONTROL_SMALL: f32 = 24.;
+    /// An icon in a button.
+    pub const ICON: f32 = 16.;
+    /// An icon in a small icon button.
+    pub const ICON_SMALL: f32 = 14.;
+    /// Height of a slider's hit area. Its bar is thinner; the area around it is what
+    /// the pointer can catch.
+    pub const SLIDER: f32 = 20.;
+    /// The bar a slider's thumb runs along.
+    pub const SLIDER_BAR: f32 = 4.;
+    /// A slider's thumb, and a switch's.
+    pub const THUMB: f32 = 14.;
+    /// A hairline edge, such as the one around a switch's track.
+    pub const HAIRLINE: f32 = 1.;
+    /// A switch's track: the thumb with 2 px around it, and room for the thumb to
+    /// travel its own width between off and on.
+    pub const SWITCH_W: f32 = 2. * THUMB + 2. * space::XXS;
+    pub const SWITCH_H: f32 = THUMB + 2. * space::XXS;
     /// Width of the take list panel beside the frame.
     pub const SIDEBAR: f32 = 240.;
     /// Export progress in its toast.
@@ -175,7 +211,7 @@ pub mod size {
     pub const INSPECTOR: f32 = 272.;
     /// One background swatch in the inspector.
     pub const SWATCH: f32 = 40.;
-    /// Height of a choice in a segmented control, such as the inspector's pages.
+    /// Height of a choice in a segmented control, such as an export's format.
     pub const SEGMENT: f32 = 28.;
     /// One take in the list: its thumbnail with 8 px above and below.
     pub const ROW: f32 = THUMB_H + 2. * space::S;
@@ -357,7 +393,10 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
             (*fill, *hover, *active, *ink) =
                 (c(Accent), c(AccentHover), c(AccentPressed), c(OnAccent));
         }
-        // Secondary, and the info and success variants Floe does not use.
+        // Floe draws its own buttons (`components::button`); these colour only what
+        // GPUI Kit draws itself, such as a dialog's close button. Secondary is neutral,
+        // and so are the variants Floe has no use for: info, success, warning and
+        // danger. Nothing in Kit turns red, which is kept for recording.
         for (fill, hover, active, ink) in [
             (
                 &mut k.secondary,
@@ -413,12 +452,6 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
                 &mut k.button_warning_active,
                 &mut k.button_warning_foreground,
             ),
-        ] {
-            (*fill, *hover, *active, *ink) = (c(Raised), c(RaisedHover), c(Hover), c(Text));
-        }
-        // Floe has no destructive button. Kit's danger variant is Record, red-tinted;
-        // its warning variant, set after the neutral variants above, is Stop.
-        for (fill, hover, active, ink) in [
             (
                 &mut k.danger,
                 &mut k.danger_hover,
@@ -432,28 +465,7 @@ pub fn install_theme(font: &'static str, cx: &mut App) {
                 &mut k.button_danger_foreground,
             ),
         ] {
-            (*fill, *hover, *active, *ink) = (
-                c(RecordButton),
-                c(RecordButtonHover),
-                c(RecordButtonPressed),
-                c(Text),
-            );
-        }
-        for (fill, hover, active, ink) in [
-            (
-                &mut k.warning,
-                &mut k.warning_hover,
-                &mut k.warning_active,
-                &mut k.warning_foreground,
-            ),
-            (
-                &mut k.button_warning,
-                &mut k.button_warning_hover,
-                &mut k.button_warning_active,
-                &mut k.button_warning_foreground,
-            ),
-        ] {
-            (*fill, *hover, *active, *ink) = (c(Stop), c(StopHover), c(StopPressed), c(OnStop));
+            (*fill, *hover, *active, *ink) = (c(Raised), c(RaisedHover), c(Hover), c(Text));
         }
         k.red = c(Danger);
         k.green = c(Accent);
@@ -554,6 +566,35 @@ mod tests {
                 &format!("on a hovered button over {bg:?}"),
             );
         }
+    }
+
+    /// The selected take and the inspector page on screen are filled with Selected on
+    /// a panel's Surface: the take's name and facts stay readable, and the page's
+    /// icon, drawn in the accent, stands out as a mark.
+    #[test]
+    fn what_is_selected_stays_readable() {
+        let selected = over(Selected, opaque(Surface));
+        for fg in [Text, TextMuted] {
+            assert_ratio(fg, selected, 4.5, "on Selected over Surface");
+        }
+        assert_ratio(Accent, selected, 3., "page icon on Selected over Surface");
+    }
+
+    /// A switch shows its state by its thumb, on its track in both states, and an on
+    /// track and a slider's fill stand out from the panel and the bar they sit on.
+    #[test]
+    fn switches_and_sliders_show_their_state() {
+        assert_ratio(OnAccent, opaque(Accent), 3., "thumb of a switch that is on");
+        assert_ratio(
+            TextMuted,
+            opaque(Raised),
+            3.,
+            "thumb of a switch that is off",
+        );
+        for bg in [Surface, Raised] {
+            assert_ratio(Accent, opaque(bg), 3., &format!("accent mark on {bg:?}"));
+        }
+        assert_ratio(Text, opaque(Surface), 3., "slider thumb on Surface");
     }
 
     /// The elapsed time and the Settings error sit on Surface; Kit dialogs use the

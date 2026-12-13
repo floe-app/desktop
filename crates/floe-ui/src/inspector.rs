@@ -1,13 +1,10 @@
 //! The look of the selected take, beside the frame. Every change is saved into the
 //! take and the still is read again with it.
-use super::components::{section, segment, segmented, slider_row, swatch};
+use super::components::{Slider, Swatch, Switch, section, segment, segmented};
 use super::look::{BACKDROPS, Backdrop, Dial};
 use super::*;
 use floe_core::Smoothing;
-use gpui::component::{
-    slider::{Slider, SliderEvent},
-    switch::Switch,
-};
+use gpui::component::slider::SliderEvent;
 
 /// The inspector's pages. Each holds a few controls, so it fits a short window
 /// without a heading cut off at the panel's edge, and each has room to grow.
@@ -103,42 +100,33 @@ impl Studio {
     }
 
     /// Undo and Redo in the top bar, while a take is open.
-    pub(super) fn history_buttons(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+    pub(super) fn history_buttons(&self, cx: &Context<Self>) -> Vec<IconButton> {
         if self.selected().is_none() || self.recording().is_some() {
             return Vec::new();
         }
         let locked = self.style_locked();
         let button = |back: bool| {
-            let (id, tip_id, tip, keys, icon, enabled) = if back {
+            let (id, icon, tip, keys, enabled) = if back {
                 (
                     "undo",
-                    "undo-tip",
+                    IconName::Undo2,
                     "Undo",
                     "secondary-z",
-                    IconName::Undo2,
                     self.history.can_undo(),
                 )
             } else {
                 (
                     "redo",
-                    "redo-tip",
+                    IconName::Redo2,
                     "Redo",
                     "secondary-shift-z",
-                    IconName::Redo2,
                     self.history.can_redo(),
                 )
             };
-            shortcut(
-                tip_id,
-                tip,
-                Some(keys),
-                Button::new(id)
-                    .ghost()
-                    .icon(icon)
-                    .accessibility_label(tip)
-                    .disabled(locked || !enabled)
-                    .on_click(cx.listener(move |s, _, w, cx| s.step_history(back, w, cx))),
-            )
+            IconButton::new(id, icon, tip)
+                .keys(keys)
+                .disabled(locked || !enabled)
+                .on_click(cx.listener(move |s, _, w, cx| s.step_history(back, w, cx)))
         };
         vec![button(true), button(false)]
     }
@@ -234,12 +222,10 @@ impl Studio {
             ),
             Toggle::Ripple => ("ripple", "Show clicks", self.scene.cursor.click_ripple),
         };
-        Switch::new(id)
-            .label(name)
-            .accessibility_label(name)
-            .checked(on)
+        Switch::new(id, name, on)
+            .labelled()
             .disabled(locked)
-            .on_click(cx.listener(move |s, checked: &bool, _, cx| s.flip(toggle, *checked, cx)))
+            .on_change(cx.listener(move |s, on: &bool, _, cx| s.flip(toggle, *on, cx)))
     }
 
     /// Show one page of the inspector.
@@ -259,13 +245,7 @@ impl Studio {
         }
         let locked = self.style_locked();
         let dial = |d: Dial| {
-            slider_row(
-                d.name(),
-                d.label(d.get(&self.scene)),
-                Slider::new(self.look.state(d))
-                    .disabled(locked)
-                    .accessibility_label(d.name()),
-            )
+            Slider::new(self.look.state(d), d.name(), d.label(d.get(&self.scene))).disabled(locked)
         };
         let swatches = row()
             .id("backdrops")
@@ -274,15 +254,14 @@ impl Studio {
             .flex_wrap()
             .gap(px(space::XS))
             .children(BACKDROPS.iter().enumerate().map(|(i, &b)| {
-                swatch(
+                Swatch::new(
                     ("backdrop", i),
                     b.name(),
                     b.fill(),
                     self.scene.background == b.background(),
                 )
-                .when(!locked, |el| {
-                    el.on_click(cx.listener(move |s, _, w, cx| s.pick_backdrop(b, w, cx)))
-                })
+                .disabled(locked)
+                .on_click(cx.listener(move |s, _, w, cx| s.pick_backdrop(b, w, cx)))
             }));
         // Only Windows records the pointer, so elsewhere the look is the only page.
         let pointer = cfg!(windows);

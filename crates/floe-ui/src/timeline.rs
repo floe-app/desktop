@@ -396,47 +396,23 @@ impl Studio {
         }
         let playing = self.playing();
         let still = self.busy() || self.opening || playhead.last() == 0;
-        let to_start = shortcut(
-            "start-tip",
-            "Go to the start",
-            Some("home"),
-            Button::new("to-start")
-                .ghost()
-                .icon(IconName::SkipBack)
-                .accessibility_label("Go to the start")
-                .disabled(still)
-                .on_click(cx.listener(|s, _, _, cx| s.seek_to(0., cx))),
-        );
-        let play = shortcut(
-            "play-tip",
-            if playing {
-                "Pause"
-            } else {
-                "Play from the playhead"
-            },
-            Some("space"),
-            Button::new("play")
-                .ghost()
-                .icon(if playing {
-                    IconName::Pause
-                } else {
-                    IconName::Play
-                })
-                .accessibility_label(if playing { "Pause" } else { "Play" })
-                .disabled(still)
-                .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx))),
-        );
-        let to_end = shortcut(
-            "end-tip",
-            "Go to the end",
-            Some("end"),
-            Button::new("to-end")
-                .ghost()
-                .icon(IconName::SkipForward)
-                .accessibility_label("Go to the end")
-                .disabled(still)
-                .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx))),
-        );
+        let to_start = IconButton::new("to-start", IconName::SkipBack, "Go to the start")
+            .keys("home")
+            .disabled(still)
+            .on_click(cx.listener(|s, _, _, cx| s.seek_to(0., cx)));
+        let (icon, tip) = if playing {
+            (IconName::Pause, "Pause")
+        } else {
+            (IconName::Play, "Play from the playhead")
+        };
+        let play = IconButton::new("play", icon, tip)
+            .keys("space")
+            .disabled(still)
+            .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx)));
+        let to_end = IconButton::new("to-end", IconName::SkipForward, "Go to the end")
+            .keys("end")
+            .disabled(still)
+            .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx)));
         let time = format!(
             "{} / {}",
             timecode(playhead.time()),
