@@ -6,6 +6,7 @@ mod capture_progress;
 mod export;
 mod monitor;
 mod recording;
+mod requirements;
 #[cfg(test)]
 mod scratch;
 pub mod settings;
@@ -22,6 +23,7 @@ pub use export::{
 };
 pub use monitor::{Monitor, monitors};
 pub use recording::{CaptureRate, Recording, State, supported};
+pub use requirements::{Problem, Reach, session_problem, tool_problem};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 pub use take::{
     OpenedTake, Take, TakeHead, TakeInfo, default_library, open_take, read_head, save_scene,

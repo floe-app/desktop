@@ -57,7 +57,7 @@ pub(super) struct Inventory {
     pub encoder: Encoder,
     auto_probed: bool,
 }
-fn listing(args: &[&str]) -> String {
+pub(crate) fn listing(args: &[&str]) -> String {
     program("ffmpeg")
         .args(args)
         .stdin(Stdio::null())
@@ -67,7 +67,7 @@ fn listing(args: &[&str]) -> String {
         .map(|r| String::from_utf8_lossy(&r.stdout).into_owned())
         .unwrap_or_default()
 }
-fn names(list: &str, filters: bool) -> Vec<String> {
+pub(crate) fn names(list: &str, filters: bool) -> Vec<String> {
     list.lines()
         .filter_map(|l| {
             let mut cols = l.split_ascii_whitespace();
@@ -107,7 +107,7 @@ fn works(encoder: Encoder) -> bool {
     cmd.args(["-f", "null", "-"]);
     finishes(&mut cmd, Duration::from_secs(4))
 }
-fn finishes(cmd: &mut Command, timeout: Duration) -> bool {
+pub(crate) fn finishes(cmd: &mut Command, timeout: Duration) -> bool {
     let limit = Instant::now() + timeout;
     let Ok(mut child) = cmd
         .stdin(Stdio::null())

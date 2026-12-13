@@ -65,13 +65,11 @@ impl State {
     }
 }
 
+/// Whether this session can record. [`session_problem`] says why not.
+///
+/// [`session_problem`]: crate::session_problem
 pub fn supported() -> bool {
-    cfg!(windows)
-        || cfg!(target_os = "macos")
-        || (cfg!(target_os = "linux")
-            && std::env::var_os("DISPLAY").is_some()
-            && std::env::var_os("WAYLAND_DISPLAY").is_none()
-            && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland"))
+    crate::session_problem().is_none()
 }
 /// Give the Matroska muxer a chance to write its trailer on unexpected exits
 /// from our loop. Never unlink or reopen the original, even if FFmpeg hangs.
@@ -132,10 +130,8 @@ pub struct Recording {
 }
 impl Recording {
     pub fn start(scene: Scene, settings: &Settings) -> io::Result<Self> {
-        if !supported() {
-            return Err(err(
-                "Capture is unavailable in this session. Use native Windows, macOS or X11. Saved takes can still be reviewed here.",
-            ));
+        if let Some(problem) = crate::session_problem() {
+            return Err(err(problem.message()));
         }
         let root = settings.library()?;
         let native =
