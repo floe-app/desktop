@@ -7,6 +7,8 @@ gpui::assets::icon_assets!(
     StudioIcons,
     [
         FolderOpen,
+        MousePointer2,
+        Palette,
         PanelLeftClose,
         PanelLeftOpen,
         PanelRightClose,
@@ -19,7 +21,8 @@ gpui::assets::icon_assets!(
         SkipForward,
         Undo2,
         Upload,
-        X
+        X,
+        ZoomIn
     ]
 );
 

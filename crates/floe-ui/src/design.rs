@@ -209,6 +209,9 @@ pub mod size {
     pub const NOTICE: f32 = 400.;
     /// Width of the inspector panel, without its rail.
     pub const INSPECTOR: f32 = 272.;
+    /// Width of the rail at the window's right edge: one `CONTROL` square with 8 px
+    /// on either side, the panel's edge included.
+    pub const RAIL: f32 = CONTROL + 2. * space::S;
     /// One background swatch in the inspector.
     pub const SWATCH: f32 = 40.;
     /// Height of a choice in a segmented control, such as an export's format.
@@ -219,7 +222,7 @@ pub mod size {
     pub const THUMB_W: f32 = 80.;
     pub const THUMB_H: f32 = 45.;
     /// Height of the transport row under the frame: the time, Play and the take's
-    /// facts.
+    /// facts, with room for tools in each group.
     pub const ACTION_BAR: f32 = 36.;
     /// Height of the timeline across the bottom of the window: its padding, the
     /// ruler and the lanes. Fixed, so the frame area is known before layout.
@@ -240,13 +243,20 @@ pub mod size {
     /// The frame never gets shorter than this: a 16:9 frame at `FRAME_MIN_W`.
     pub const CANVAS_MIN: f32 = FRAME_MIN_W * 9. / 16.;
     /// Height the take list and the inspector get in the smallest window: the
-    /// tallest inspector page, Look with the page switcher above it, fits without
-    /// scrolling. The frame column beside them needs less.
+    /// tallest inspector page, Look under its heading, fits without scrolling. The
+    /// frame column beside them needs less.
     pub const PANEL_MIN_H: f32 = 420.;
-    /// The smallest window: the take list, the narrowest frame area and the
-    /// inspector side by side, with the gaps around them.
-    pub const WINDOW_MIN_W: f32 =
-        space::S + SIDEBAR + space::S + FRAME_MIN_W + space::S + INSPECTOR + space::S;
+    /// The smallest window: the take list, the narrowest frame area, the inspector
+    /// and the rail side by side, with the gaps around them.
+    pub const WINDOW_MIN_W: f32 = space::S
+        + SIDEBAR
+        + space::S
+        + FRAME_MIN_W
+        + space::S
+        + INSPECTOR
+        + space::S
+        + RAIL
+        + space::S;
     /// The smallest window's height: the top bar, the panels and the timeline.
     pub const WINDOW_MIN_H: f32 = TOP_BAR + PANEL_MIN_H + TIMELINE;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.

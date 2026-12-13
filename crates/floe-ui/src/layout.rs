@@ -1,6 +1,6 @@
-//! The window's columns: the take list, the frame and the inspector side by side, with
-//! the timeline across the bottom. Either panel folds away and the frame takes its
-//! width. The window never gets smaller than all three need, so nothing has to stack
+//! The window's columns: the take list, the frame, the inspector and its rail side by
+//! side, with the timeline across the bottom. Either panel folds away and the frame
+//! takes its width; the rail stays. The window never gets smaller than all three need, so nothing has to stack
 //! or overlap to fit.
 use crate::design::size;
 use gpui::{Pixels, Size, px};
@@ -24,8 +24,8 @@ pub(super) fn panel_for_key(key: &str, secondary: bool, alt: bool, shift: bool) 
     Some(if alt { Panel::Inspector } else { Panel::Takes })
 }
 
-/// The smallest window the studio lays out: both panels open beside a frame area of
-/// at least `size::FRAME_MIN_W` × `size::CANVAS_MIN`, the timeline under them.
+/// The smallest window the studio lays out: both panels and the rail beside a frame
+/// area of at least `size::FRAME_MIN_W` × `size::CANVAS_MIN`, the timeline under them.
 pub fn min_window() -> Size<Pixels> {
     gpui::size(px(size::WINDOW_MIN_W), px(size::WINDOW_MIN_H))
 }
@@ -53,10 +53,11 @@ mod tests {
     }
 
     #[test]
-    fn the_smallest_window_keeps_both_panels_beside_the_narrowest_frame() {
-        let frame = size::WINDOW_MIN_W - size::SIDEBAR - size::INSPECTOR - 4. * space::S;
+    fn the_smallest_window_keeps_both_panels_and_the_rail_beside_the_narrowest_frame() {
+        let panels = size::SIDEBAR + size::INSPECTOR + size::RAIL;
+        let frame = size::WINDOW_MIN_W - panels - 5. * space::S;
         assert_eq!(frame, size::FRAME_MIN_W);
-        assert_eq!(size::WINDOW_MIN_W, 960.);
+        assert_eq!(size::WINDOW_MIN_W, 1016.);
         // A 16:9 take fills the frame area's width at its smallest.
         assert_eq!(size::CANVAS_MIN, size::FRAME_MIN_W * 9. / 16.);
     }
