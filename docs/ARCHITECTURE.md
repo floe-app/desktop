@@ -57,9 +57,9 @@ Export streams frames through three stages. Nothing is buffered per take.
 source.mkv ──ffmpeg decode──▶ RGBA frames ──compose (Rust)──▶ RGBA frames ──ffmpeg libx264──▶ Floe.mp4
 ```
 
-1. **Probe.** `ffprobe` reads the source size, duration and audio streams.
-2. **Plan.** `floe-core` builds the smoothed cursor path, the zoom segments from the clicks and the camera path, sampled at the take's frame rate.
-3. **Decode.** FFmpeg decodes `source.mkv` to raw RGBA at the take's frame rate: at the output size, or up to the zoom scale larger (never larger than the source) so zoomed frames show real source detail.
+1. **Probe.** `ffprobe` reads the source size, duration and audio streams. The export options (size, frame rate and quality, kept in the settings) become the plan for this take: the size fitted to the source and never upscaled, the frame rate the take's own or a lower one.
+2. **Plan.** `floe-core` builds the smoothed cursor path, the zoom segments from the clicks and the camera path, sampled at the take's frame rate whatever the export's, so motion matches the studio.
+3. **Decode.** FFmpeg decodes `source.mkv` to raw RGBA at the export's frame rate: at the output size, or up to the zoom scale larger (never larger than the source) so zoomed frames show real source detail.
 4. **Compose.** For each frame, `FrameLayout::compose_frame` in `floe-capture/src/export.rs` draws the scene background, resamples the camera's viewport of the source with a Catmull-Rom filter, then draws click rings and the pointer. A frame with no zoom and no scene framing is copied as is.
 5. **Encode.** FFmpeg encodes H.264 (`yuv420p`) and re-encodes the microphone track from the source as AAC.
 6. **Publish.** The export is written as `render.partial.mp4` and renamed to `Floe.mp4` only after the decoded frame count matches the source duration.

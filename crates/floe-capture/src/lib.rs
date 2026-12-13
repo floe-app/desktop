@@ -18,8 +18,8 @@ mod windows_pointer;
 mod windows_timing;
 
 pub use export::{
-    ExportProgress, Next, Playback, PreviewFrame, export, export_with, preview, source_size,
-    thumbnail, zoom_segments,
+    ExportFormat, ExportOptions, ExportPlan, ExportProgress, Next, Playback, PreviewFrame, export,
+    export_as, export_frame_rates, export_with, preview, source_size, thumbnail, zoom_segments,
 };
 pub use monitor::{Monitor, monitors};
 pub use recording::{CaptureRate, Recording, State};

@@ -1,6 +1,8 @@
-//! User preferences, saved as JSON in the platform config folder. One small screen:
-//! resolution, frame rate, quality, microphone and output folder. Every field has a
-//! default, so files written by older or newer versions still load.
+//! User preferences, saved as JSON in the platform config folder: one small screen
+//! for recording (resolution, frame rate, quality, microphone and output folder) and
+//! the options of the last export. Every field has a default, so files written by
+//! older or newer versions still load.
+use crate::export::ExportOptions;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -79,7 +81,8 @@ impl Quality {
     }
 }
 
-/// Capture frame rates offered in the UI. Exports keep the rate of the take.
+/// Capture frame rates offered in the UI. An export can also have any of them below
+/// its take's rate.
 pub const FRAME_RATES: [u32; 4] = [15, 24, 30, 60];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -96,6 +99,10 @@ pub struct Settings {
     pub microphone: bool,
     /// Output folder for takes. `None` uses `Videos/Floe`.
     pub library: Option<PathBuf>,
+    /// Format, size, frame rate and quality of the next export, as last chosen. Files
+    /// from before exports had options carry over the recording's size and quality,
+    /// which exports used then.
+    pub export: ExportOptions,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -108,6 +115,7 @@ impl Default for Settings {
             quality: Quality::High,
             microphone: false,
             library: None,
+            export: ExportOptions::default(),
         }
     }
 }
@@ -127,7 +135,16 @@ impl Settings {
             .unwrap_or_default()
     }
     pub fn load_from(path: &Path) -> io::Result<Self> {
-        let s: Self = serde_json::from_slice(&fs::read(path)?)?;
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+        let carry_over = value.get("export").is_none();
+        let mut s: Self = serde_json::from_value(value)?;
+        if carry_over {
+            s.export = ExportOptions {
+                size: s.resolution,
+                quality: s.quality,
+                ..ExportOptions::default()
+            };
+        }
         Ok(s.sanitized())
     }
     /// Replace values edited by hand that the encoder would reject.
@@ -142,6 +159,7 @@ impl Settings {
         {
             self.library = None;
         }
+        self.export = self.export.sanitized();
         self
     }
     pub fn save(&self) -> io::Result<()> {
@@ -209,6 +227,43 @@ mod tests {
         assert!(s.microphone && !s.cpu_encoder && !s.force_gdi && s.monitor.is_none());
     }
     #[test]
+    fn a_file_without_export_options_exports_as_it_records() {
+        let dir = Scratch::new("settings-export-carry-over");
+        let p = dir.join("settings.json");
+        fs::write(&p, r#"{"resolution":"720p","fps":60,"quality":"standard"}"#).unwrap();
+        let s = Settings::load_from(&p).unwrap();
+        assert_eq!(
+            s.export,
+            ExportOptions {
+                size: Resolution::P720,
+                quality: Quality::Standard,
+                fps: None,
+                ..ExportOptions::default()
+            }
+        );
+        // Once saved, export options stand on their own.
+        let s = Settings {
+            resolution: Resolution::Native,
+            ..s
+        };
+        s.save_to(&p).unwrap();
+        assert_eq!(
+            Settings::load_from(&p).unwrap().export.size,
+            Resolution::P720
+        );
+        // An export object missing fields keeps their defaults, not the recording's.
+        fs::write(&p, r#"{"resolution":"720p","export":{"fps":24}}"#).unwrap();
+        let s = Settings::load_from(&p).unwrap();
+        assert_eq!(
+            s.export,
+            ExportOptions {
+                fps: Some(24),
+                ..ExportOptions::default()
+            }
+        );
+    }
+
+    #[test]
     fn round_trips_through_disk() {
         let dir = Scratch::new("settings-round-trip");
         let path = dir.join("nested").join("settings.json");
@@ -218,6 +273,12 @@ mod tests {
             quality: Quality::Maximum,
             microphone: true,
             library: Some(dir.join("takes")),
+            export: ExportOptions {
+                size: Resolution::P720,
+                quality: Quality::Standard,
+                fps: Some(15),
+                ..ExportOptions::default()
+            },
             ..Settings::default()
         };
         s.save_to(&path).unwrap();
@@ -236,9 +297,14 @@ mod tests {
     fn hand_edited_values_are_sanitized() {
         let dir = Scratch::new("settings-sanitize");
         let path = dir.join("settings.json");
-        fs::write(&path, r#"{"fps":7,"library":"","quality":"high"}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"fps":7,"library":"","quality":"high","export":{"fps":5}}"#,
+        )
+        .unwrap();
         let fixed = Settings::load_from(&path).unwrap();
         assert_eq!((fixed.fps, fixed.library), (30, None));
+        assert_eq!(fixed.export.fps, None);
     }
 
     #[test]
