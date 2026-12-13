@@ -18,7 +18,7 @@ through GPUI Kit, imported as `gpui`.
 | `crates/floe-core` | Pure engine: cursor smoothing, zoom segments, camera, scenes (`Scene`, `Trim`). No UI, no I/O. | `src/scene.rs`, `src/zoom.rs` |
 | `crates/floe-capture` | FFmpeg commands, take folders, settings, export, preview, playback, thumbnails | [`crates/floe-capture/AGENTS.md`](crates/floe-capture/AGENTS.md) |
 | `crates/floe-ui` | The studio | [`crates/floe-ui/AGENTS.md`](crates/floe-ui/AGENTS.md) |
-| `crates/floe` | The binary: window, icon, platform resources | `src/main.rs` |
+| `crates/floe` | The binary: window, icon, platform resources, the message when the window cannot open | `src/main.rs` |
 
 Background reading, in this order when it applies: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 before touching capture, export or the take format; [docs/DESIGN.md](docs/DESIGN.md)

@@ -55,7 +55,8 @@ impl Studio {
         let (Some(dir), Some(playhead)) = (self.take.clone(), self.playhead) else {
             return;
         };
-        if self.busy() || self.opening || playhead.last() == 0 {
+        if self.busy() || self.opening || playhead.last() == 0 || self.blocking_problem().is_some()
+        {
             return;
         }
         let area = self.still_size;

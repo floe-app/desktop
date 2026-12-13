@@ -15,6 +15,7 @@ Capture, the take format, export, preview, playback and thumbnails. Read
 | `export/playback.rs` | Streaming composed frames for the studio |
 | `export/yuv.rs` | RGBA to BT.709 4:2:0 conversion |
 | `tools.rs` | Finding and running `ffmpeg`/`ffprobe` |
+| `requirements.rs` | What recording, review and export need from the session and FFmpeg, and how each problem is explained |
 
 ## Rules
 

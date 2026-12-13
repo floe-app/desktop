@@ -170,6 +170,9 @@ pub mod size {
     pub const PROGRESS: f32 = 160.;
     /// Widest a toast grows before its message wraps.
     pub const TOAST: f32 = 480.;
+    /// Widest the frame area's explanation of a missing requirement grows before it
+    /// wraps: about 60 characters of body text, a comfortable line to read.
+    pub const NOTICE: f32 = 400.;
     /// Window width from which the inspector has its own column beside the frame.
     pub const FULL: f32 = 1100.;
     /// Width of the inspector panel, without its rail.

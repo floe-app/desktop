@@ -44,13 +44,24 @@ impl Studio {
         if let Some(phase) = self.phase() {
             return well.child(self.recording_hint(phase));
         }
+        // A missing requirement is explained where its absence shows: in place of a
+        // frame that cannot be read, or of the hint to record.
+        if let Some(problem) = self.problem_in_frame() {
+            return well.child(self.problem_view(problem, cx));
+        }
         if self.take.is_some() {
             return well.child(self.frame_view(cx));
         }
-        // Without a take, the well says how to start.
-        well.when(!self.busy() && self.supported && !self.unreadable, |el| {
-            el.child(key_hint("r", "to record"))
-        })
+        // Without a take, the well says how to start, once FFmpeg is known to work.
+        well.when(
+            !self.busy() && self.tools_checked && !self.unreadable,
+            |el| el.child(key_hint("r", "to record")),
+        )
+    }
+
+    /// The selected take's frame is on screen, so messages sit inside it.
+    pub(super) fn shows_frame(&self) -> bool {
+        self.take.is_some() && self.phase().is_none() && self.problem_in_frame().is_none()
     }
 
     /// The well while recording: the key that ends it, and under it what the take
@@ -235,6 +246,7 @@ impl Studio {
                 .track_focus(&self.export_focus)
                 .disabled(
                     self.recording().is_some()
+                        || self.export_problem().is_some()
                         || self.export_watch.as_ref().is_some_and(|w| w.cancelling()),
                 )
                 .on_click(cx.listener(|s, _, _, cx| {

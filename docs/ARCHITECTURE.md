@@ -16,6 +16,10 @@ floe (binary)
 - **`floe-capture`** runs FFmpeg to record and export, owns the take folder format and the user settings, and on Windows samples the pointer and picks the monitor and encoder.
 - **`floe-ui`** is the studio: record and stop, the takes list, preview and export. It never reads takes, decodes or encodes on the UI thread.
 
+## Requirements
+
+Recording needs a session Floe can capture, and everything that reads a take needs FFmpeg. `crates/floe-capture/src/requirements.rs` checks both before first use: the session from its environment (a Wayland session, WSL or a missing X11 display rules recording out on Linux), and FFmpeg by starting `ffmpeg` and `ffprobe` and reading FFmpeg's encoder and device lists for `libx264` and the platform's screen input. Each problem says what it stops (recording; recording and export; or everything), what still works and what to do. The studio disables what a problem stops and explains it in the frame area while no take is open, or while no take can be read at all; FFmpeg is checked again on request. When the window itself cannot open, as without a working graphics driver or outside a desktop session, `crates/floe/src/cannot_start.rs` shows why in a system dialog and Floe exits.
+
 ## Recording
 
 1. Floe creates a new take folder, `Take-<unix millis>-<n>`, in the takes folder.

@@ -10,6 +10,7 @@ mod library;
 mod look;
 mod player;
 mod playhead;
+mod requirements;
 mod review;
 mod session;
 mod settings_panel;
@@ -118,7 +119,14 @@ impl Render for Elapsed {
 pub struct Studio {
     focus: FocusHandle,
     font: &'static str,
-    supported: bool,
+    /// Why this session cannot record, judged from its environment at start.
+    session_problem: Option<floe_capture::Problem>,
+    /// What FFmpeg lacks, from the last check in the background.
+    tool_problem: Option<floe_capture::Problem>,
+    /// FFmpeg is being checked.
+    checking_tools: bool,
+    /// FFmpeg has been checked once, so the empty frame may invite a recording.
+    tools_checked: bool,
     settings: Settings,
     /// The look of the selected take, as saved in it.
     scene: Scene,
@@ -238,12 +246,6 @@ fn name(p: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
-/// Shown beside the disabled Record button where this build cannot capture.
-const NO_CAPTURE: &str = if cfg!(target_os = "linux") {
-    "Recording needs an X11 session."
-} else {
-    "Recording is not available on this system."
-};
 impl Studio {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
@@ -274,7 +276,10 @@ impl Studio {
         let mut studio = Self {
             focus,
             font,
-            supported: floe_capture::supported(),
+            session_problem: floe_capture::session_problem(),
+            tool_problem: None,
+            checking_tools: false,
+            tools_checked: false,
             settings: Settings::load(),
             scene: Scene::default(),
             opened: None,
@@ -318,6 +323,7 @@ impl Studio {
         };
         studio.watch_look(w, cx);
         studio.refresh_takes(cx);
+        studio.check_tools(cx);
         studio
     }
     /// Adopt settings saved by the settings screen.
@@ -445,9 +451,11 @@ impl Studio {
                 .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx))),
         );
         // Where capture is unavailable Record stays in place, disabled, and the
-        // reason sits beside it.
-        let reason =
-            (!self.supported).then(|| small(NO_CAPTURE, Tone::TextMuted).min_w_0().truncate());
+        // reason sits beside it, unless the frame area already explains it.
+        let reason = self
+            .recording_problem()
+            .filter(|_| self.problem_in_frame().is_none())
+            .map(|p| small(p.title(), Tone::TextMuted).min_w_0().truncate());
         let right = row()
             .flex_1()
             .min_w_0()
@@ -480,7 +488,7 @@ impl Studio {
             None => (
                 "Record",
                 "Start recording",
-                self.supported && !self.exporting(),
+                self.can_record() && !self.exporting(),
             ),
         };
         // Stop shows a square, the other states the dot; Saving… shows the spinner.
@@ -506,7 +514,13 @@ impl Studio {
             .children(mark)
             .child(label)
             .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
-        if self.supported {
+        if let Some(problem) = self.recording_problem() {
+            // The reason beside it, or in the frame area, is the whole explanation:
+            // no tooltip, no shortcut.
+            button
+                .accessibility_label(format!("Record. {}", problem.title()))
+                .into_any_element()
+        } else {
             shortcut(
                 "record-tip",
                 tip,
@@ -514,11 +528,6 @@ impl Studio {
                 button.accessibility_label(tip),
             )
             .into_any_element()
-        } else {
-            // The reason beside it is the whole explanation: no tooltip, no shortcut.
-            button
-                .accessibility_label(format!("Record. {NO_CAPTURE}"))
-                .into_any_element()
         }
     }
     fn toggle_takes(&mut self, cx: &mut Context<Self>) {
@@ -709,7 +718,10 @@ impl Render for Studio {
         let (vw, vh): (f32, f32) = (viewport.width.into(), viewport.height.into());
         let l = layout::Layout::new(vw, vh);
         self.arm_toast(cx);
-        self.load_thumbs(w.scale_factor(), cx);
+        // Without FFmpeg every thumbnail would fail; they are read once it is back.
+        if self.blocking_problem().is_none() {
+            self.load_thumbs(w.scale_factor(), cx);
+        }
         let desk = if self.recording().is_some() {
             self.desk
                 .clone()
@@ -785,7 +797,7 @@ impl Render for Studio {
                     return;
                 }
                 match k.key.as_str() {
-                    "r" if s.supported => s.toggle(w, cx),
+                    "r" if s.can_record() => s.toggle(w, cx),
                     "e" => s.render_take(cx),
                     "space" => s.toggle_play(cx),
                     "home" => s.seek_to(0., cx),
@@ -801,7 +813,7 @@ impl Render for Studio {
             .child(div().flex_1().min_h_0().w_full().child(desk))
             // With a take's frame on screen the toast sits inside it; otherwise it
             // floats at the bottom of the window.
-            .when(self.take.is_none() || self.recording().is_some(), |el| {
+            .when(!self.shows_frame(), |el| {
                 el.children(self.toast_layer(space::L, cx))
             })
     }
