@@ -18,6 +18,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 - The inspector has three pages, Look, Cursor and Zoom, chosen in a segmented control at its top. Each page fits a short window, so no control is cut off at the panel's edge. Where the pointer is not recorded, only the look is shown, without the control.
 - The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three.
 - Events are reported in a toast over the bottom of the frame: a saved take with its measured frame rate, export progress, a finished export, an error.
+- When the window cannot open, a system dialog says why, and Floe closes.
 - Nothing shifts when state changes. Record and Export have fixed widths, so Stop, Cancel and Saving… don't push their neighbours. List rows reserve the edge that keyboard focus colours.
 - While recording, nothing of the take open before stays on screen. The frame area says which key ends the recording and what it holds: size, frame rate and microphone. The transport row and the timeline keep their height, the lanes empty. The take list shows the new take at the top, selected, with the recording mark where its thumbnail will be; the saved take lands in that row.
 
@@ -33,12 +34,12 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 - Text has two levels: Text and TextMuted.
 - Teal is the only accent: the primary button, keyboard focus, sliders and switches that are on, and zoom blocks on the timeline.
 - The clip on the timeline is the one warm colour, so the kept span reads apart from the zooms under it.
-- Red means recording and nothing else: Record is tinted dark red with a red mark, Stop is solid red while a recording runs, and the elapsed time and the new take in the take list have a red mark. Errors (muted red) and warnings (amber) appear only as text, in toasts or, for a folder error, in Settings.
+- Red means recording and nothing else: Record is tinted dark red with a red mark, Stop is solid red while a recording runs, and the elapsed time and the new take in the take list have a red mark. Errors (muted red) and warnings (amber) appear only as text, in toasts, in the frame area for a missing requirement, or, for a folder error, in Settings.
 - GPUI Kit components get the palette through `install_theme`, which maps every Kit colour to a token. A unit test checks every text and background pair the studio draws: 4.5:1 for text, 3:1 for the focus edge, the recording mark, Stop and timeline blocks. Disabled controls are exempt.
 
 ## Controls
 
-- There is one filled accent button on screen: Export. Where recording is unavailable, Record stays in place, disabled, with the reason next to it.
+- There is one filled accent button on screen: Export. Where recording is unavailable, Record stays in place, disabled. With no take open, the frame area explains why and what to do; with a take open, the reason sits next to Record.
 - Record is tinted dark red with a red mark, so it reads as the button that records without competing with Export. It becomes a solid red Stop in the same place while recording.
 - A selected take is shown by its fill alone, without a check mark or icon. There are no decorative icons.
 
