@@ -1,6 +1,6 @@
 //! Non-destructive interior cut fragments on a take's timeline.
 //!
-//! The source recording is never rewritten: a take's kept output is its [`Trim`]
+//! The source recording is never rewritten: a take's kept output is its [`crate::Trim`]
 //! span minus any [`CutRange`] gaps stored in [`Scene::cuts`]. Preview playback,
 //! timeline rendering and MP4/GIF export all derive the kept clip segments through
 //! the pure functions here so they stay frame-accurate and consistent.

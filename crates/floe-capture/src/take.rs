@@ -176,7 +176,7 @@ pub fn take_started(dir: &Path) -> Option<SystemTime> {
         .ok()?;
     UNIX_EPOCH.checked_add(Duration::from_millis(millis))
 }
-/// `FLOE_LIBRARY`, otherwise `Videos/Floe`. [`Settings::library`] adds the chosen folder.
+/// `FLOE_LIBRARY`, otherwise `Videos/Floe`. [`crate::Settings::library`] adds the chosen folder.
 pub fn default_library() -> io::Result<PathBuf> {
     if let Some(p) = std::env::var_os("FLOE_LIBRARY") {
         return Ok(p.into());

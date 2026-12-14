@@ -45,7 +45,7 @@ pub enum State {
     Finalizing,
     Saved(PathBuf, CaptureRate),
     /// Stopped while still starting, before it showed as recording. Nothing is kept,
-    /// and the take folder the recording reserved is gone again (see [`discard`]).
+    /// and the take folder the recording reserved is gone again (see `discard`).
     Cancelled,
     Error(String),
 }
