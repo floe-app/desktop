@@ -1,0 +1,38 @@
+version: 2
+
+updates:
+  # Keep SHA-pinned GitHub Actions fresh in a single weekly grouped PR.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # Keep Rust dependencies fresh without noisy per-crate PRs.
+  # gpui-kit is intentionally exact-pinned (=0.11.0) and upgraded manually.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      - dependency-name: gpui-kit
+    groups:
+      cargo-minor-patch:
+        update-types:
+          - minor
+          - patch
