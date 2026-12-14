@@ -213,6 +213,8 @@ pub mod size {
     pub const RAIL: f32 = CONTROL;
     /// One background swatch in the inspector.
     pub const SWATCH: f32 = 40.;
+    /// Height of the 2D target aim pad for manual zooms inside the inspector (~16:9).
+    pub const TARGET_PAD_H: f32 = 128.;
     /// Height of a choice in a segmented control, such as an export's format.
     pub const SEGMENT: f32 = 28.;
     /// One take in the list: its thumbnail with 8 px above and below.

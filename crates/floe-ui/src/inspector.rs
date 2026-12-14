@@ -1,9 +1,11 @@
 //! The look of the selected take, beside the frame. Every change is saved into the
 //! take and the still is read again with it.
-use super::components::{Rail, RailTab, Slider, Swatch, Switch, divider, section};
+use super::components::{
+    Rail, RailTab, Slider, Swatch, Switch, TargetPad, divider, section, segment, segmented,
+};
 use super::look::{BACKDROPS, Backdrop, Dial};
 use super::*;
-use floe_core::Smoothing;
+use floe_core::{Smoothing, Vec2, ZoomFocus};
 use gpui::{Animation, AnimationExt as _, component::slider::SliderEvent, ease_out_quint};
 use std::time::Instant;
 
@@ -93,14 +95,11 @@ impl Page {
     }
 
     /// Why the page has nothing to style on this system, if so. Only Windows
-    /// records the pointer, and the cursor and the zooms both follow it.
+    /// records the pointer for cursor styling; manual zooms work on every platform.
     fn unavailable(self) -> Option<&'static str> {
-        let pointer = cfg!(windows);
         match self {
-            Page::Look => None,
-            Page::Cursor | Page::Zoom => {
-                (!pointer).then_some("the pointer is recorded only on Windows")
-            }
+            Page::Look | Page::Zoom => None,
+            Page::Cursor => (!cfg!(windows)).then_some("the pointer is recorded only on Windows"),
         }
     }
 }
@@ -115,7 +114,7 @@ enum Toggle {
 impl Studio {
     /// Recording and export read the look, so it cannot change under them. Reading the
     /// still does not lock it: a change made meanwhile is read once that frame lands.
-    fn style_locked(&self) -> bool {
+    pub(super) fn style_locked(&self) -> bool {
         self.recording().is_some() || self.exporting() || self.opening
     }
 
@@ -129,6 +128,12 @@ impl Studio {
             )
             .detach();
         }
+        cx.subscribe_in(
+            &self.selected_zoom_slider,
+            w,
+            |s: &mut Self, _, e: &SliderEvent, _, cx| s.turn_selected_zoom(e, cx),
+        )
+        .detach();
     }
 
     /// Show `scene` as the look of the take just opened, with nothing to undo.
@@ -170,6 +175,7 @@ impl Studio {
             self.save_scene(dir, self.scene.clone(), cx);
         }
         self.refresh_zooms();
+        self.reconcile_selected_zoom(w, cx);
         self.clamp_to_kept();
         self.show_still(cx);
         cx.notify();
@@ -238,7 +244,10 @@ impl Studio {
             return;
         }
         match toggle {
-            Toggle::Zoom => self.scene.zoom.enabled = on,
+            Toggle::Zoom => {
+                self.toggle_auto_zoom(on, cx);
+                return;
+            }
             Toggle::Smooth => {
                 self.scene.cursor.smoothing = if on {
                     Smoothing::Smooth
@@ -461,10 +470,170 @@ impl Studio {
                 .child(dial(Dial::Cursor))
                 .child(self.switch_for(Toggle::Smooth, locked, cx))
                 .child(self.switch_for(Toggle::Ripple, locked, cx)),
-            Page::Zoom => controls()
-                .child(self.switch_for(Toggle::Zoom, locked, cx))
-                .child(dial(Dial::Zoom)),
+            Page::Zoom => self.zoom_page(locked, cx),
         }
+    }
+
+    /// The Zoom inspector page: edit the currently selected zoom segment (its exact
+    /// depth, Auto/Manual focus and aim point, or delete it), or add a zoom at the
+    /// playhead, above the take-wide auto-zoom defaults.
+    fn zoom_page(&self, locked: bool, cx: &Context<Self>) -> Div {
+        let can_auto_clicks = cfg!(windows);
+        let auto_section = section("Auto-zoom").child(
+            col()
+                .w_full()
+                .gap(px(space::M))
+                .child(self.switch_for(Toggle::Zoom, locked || !can_auto_clicks, cx))
+                .when(!can_auto_clicks, |el| {
+                    el.child(small(
+                        "Click tracking is recorded on Windows.",
+                        Tone::TextMuted,
+                    ))
+                })
+                .child(
+                    Slider::new(
+                        self.look.state(Dial::Zoom),
+                        "Default depth",
+                        Dial::Zoom.label(Dial::Zoom.get(&self.scene)),
+                    )
+                    .disabled(locked),
+                ),
+        );
+
+        let top = if let Some(seg) = self.selected_zoom().copied() {
+            let span = format!(
+                "{} \u{2013} {}",
+                playhead::timecode(seg.start),
+                playhead::timecode(seg.end)
+            );
+            let is_auto = matches!(seg.focus, ZoomFocus::FollowCursor);
+            let can_follow = self.has_pointer_track();
+            let auto_seg = segment("zoom-focus-auto", "Auto", is_auto)
+                .disabled(locked || !can_follow)
+                .when(!can_follow, |s| {
+                    s.cursor_default()
+                        .opacity(opacity::DISABLED)
+                        .tooltip(tooltip("Follows the recorded pointer (Windows only)", None))
+                })
+                .when(!locked && can_follow, |s| {
+                    s.on_click(cx.listener(|s, _, _, cx| {
+                        s.set_selected_zoom_focus(ZoomFocus::FollowCursor, true, cx)
+                    }))
+                });
+            let manual_seg = segment("zoom-focus-manual", "Manual", !is_auto)
+                .disabled(locked)
+                .when(!locked, |s| {
+                    s.on_click(cx.listener(|s, _, _, cx| {
+                        s.set_selected_zoom_focus(
+                            ZoomFocus::Fixed {
+                                point: Vec2::CENTER,
+                            },
+                            true,
+                            cx,
+                        )
+                    }))
+                });
+            let focus_control = segmented("zoom-focus", "Zoom focus")
+                .child(auto_seg)
+                .child(manual_seg);
+            let target_pad = match seg.focus {
+                ZoomFocus::Fixed { point } => {
+                    let entity = cx.entity().downgrade();
+                    Some(
+                        TargetPad::new(("zoom-target", seg.id), point)
+                            .disabled(locked)
+                            .on_pick(move |pt, commit, _, cx| {
+                                let _ = entity.update(cx, |s, cx| {
+                                    s.set_selected_zoom_focus(
+                                        ZoomFocus::Fixed { point: pt },
+                                        commit,
+                                        cx,
+                                    )
+                                });
+                            }),
+                    )
+                }
+                ZoomFocus::FollowCursor => None,
+            };
+
+            col()
+                .w_full()
+                .gap(px(space::M))
+                .child(
+                    row()
+                        .w_full()
+                        .justify_between()
+                        .gap(px(space::S))
+                        .child(
+                            row()
+                                .min_w_0()
+                                .gap(px(space::S))
+                                .child(
+                                    small("Selected zoom", Tone::Accent)
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(mono(span, font::SMALL, Tone::TextMuted)),
+                        )
+                        .child(
+                            IconButton::new("delete-zoom", IconName::Trash, "Delete zoom")
+                                .keys("backspace")
+                                .small()
+                                .disabled(locked)
+                                .on_click(cx.listener(|s, _, w, cx| s.delete_selected_zoom(w, cx))),
+                        ),
+                )
+                .child(
+                    Slider::new(
+                        &self.selected_zoom_slider,
+                        "Zoom depth",
+                        Dial::Zoom.label(seg.scale),
+                    )
+                    .disabled(locked),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(px(space::XS))
+                        .child(small("Focus", Tone::TextMuted))
+                        .child(focus_control),
+                )
+                .children(target_pad)
+        } else {
+            let at = self.playhead.map_or(0.0, |p| p.time());
+            let can_add = self.can_add_zoom_at(at);
+            let count_text = match self.zooms.len() {
+                0 => "No zooms yet. Press + on the timeline or add one at the playhead.".to_owned(),
+                1 => "1 zoom on the timeline. Click it to edit its depth or position.".to_owned(),
+                n => {
+                    format!("{n} zooms on the timeline. Click one to edit its depth or position.")
+                }
+            };
+            let tip = if can_add {
+                "Add a zoom at the playhead"
+            } else {
+                "Move the playhead to an open spot on the timeline"
+            };
+            section("Timeline").child(
+                col()
+                    .w_full()
+                    .gap(px(space::M))
+                    .child(small(count_text, Tone::TextMuted))
+                    .child(
+                        Button::new("add-zoom", Kind::Secondary, "Add zoom")
+                            .icon(IconName::Plus)
+                            .tooltip(tip, can_add.then_some("z"))
+                            .disabled(!can_add)
+                            .on_click(cx.listener(move |s, _, w, cx| s.add_zoom_at(at, w, cx))),
+                    ),
+            )
+        };
+
+        col()
+            .w_full()
+            .gap(px(space::M))
+            .child(top)
+            .child(divider())
+            .child(auto_section)
     }
 
     /// The backdrops to choose from, one swatch each, the one in use selected.

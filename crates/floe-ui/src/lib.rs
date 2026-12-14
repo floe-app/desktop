@@ -19,6 +19,7 @@ mod stage;
 mod still;
 mod timeline;
 mod ui;
+mod zoom_edit;
 pub use assets::Assets;
 use components::{Button, IconButton, Kind};
 use design::*;
@@ -147,8 +148,14 @@ pub struct Studio {
     /// Window scale the still was sized for, so it is drawn one image pixel per
     /// screen pixel.
     still_scale: f32,
-    /// The open take's zoom segments, as export plans them from its clicks.
+    /// The open take's zoom segments, as export plans them from its clicks or edits.
     zooms: Vec<floe_core::ZoomSegment>,
+    /// The zoom segment currently selected on the timeline for editing.
+    selected_zoom: Option<u64>,
+    /// Active drag (move or edge resize) on a timeline zoom segment.
+    zoom_drag: Option<zoom_edit::ZoomDrag>,
+    /// Slider state for the currently selected zoom segment's magnification.
+    selected_zoom_slider: Entity<gpui::component::slider::SliderState>,
     /// The inspector page on screen.
     page: inspector::Page,
     /// Counts page switches while open, driving the directional crossfade.
@@ -305,6 +312,15 @@ impl Studio {
             still_size: (960, 540),
             still_scale: 1.,
             zooms: Vec::new(),
+            selected_zoom: None,
+            zoom_drag: None,
+            selected_zoom_slider: cx.new(|_| {
+                gpui::component::slider::SliderState::new()
+                    .min(floe_core::MIN_ZOOM_SCALE)
+                    .max(floe_core::MAX_ZOOM_SCALE)
+                    .step(0.25)
+                    .default_value(2.0)
+            }),
             page: inspector::Page::default(),
             page_transition: 0,
             page_direction: 1.,
@@ -919,7 +935,16 @@ impl Render for Studio {
                     "end" => s.seek_to_end(cx),
                     "i" => s.trim_at_playhead(timeline::TrimEdge::Start, cx),
                     "o" => s.trim_at_playhead(timeline::TrimEdge::End, cx),
+                    "z" => {
+                        if let Some(playhead) = s.playhead {
+                            s.add_zoom_at(playhead.time(), w, cx);
+                        }
+                    }
+                    "backspace" | "delete" if s.selected_zoom.is_some() => {
+                        s.delete_selected_zoom(w, cx)
+                    }
                     "escape" if s.exporting() => s.cancel_export(cx),
+                    "escape" if s.selected_zoom.is_some() => s.select_zoom(None, false, w, cx),
                     _ => return,
                 }
                 cx.stop_propagation();

@@ -35,6 +35,8 @@ pub(super) enum TrimEdge {
 
 /// Width of the grips on the clip's ends.
 const GRIP: f32 = 8.;
+/// Width of the left and right resize grips on a zoom block.
+const ZOOM_GRIP: f32 = 6.;
 
 /// Narrowest a zoom block is drawn, so a zoom of a few frames can still be seen and
 /// pressed.
@@ -357,11 +359,12 @@ impl Studio {
     }
 
     /// A press on the timeline: playback pauses for the drag and carries on from
-    /// where it ends.
+    /// where it ends. Pressing outside a zoom block clears any zoom selection.
     fn start_scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
         if self.recording().is_some() || self.opening || self.playhead.is_none() {
             return;
         }
+        self.selected_zoom = None;
         if self.playing() {
             self.pause();
             self.resume_after_scrub = true;
@@ -371,6 +374,10 @@ impl Studio {
     }
 
     fn end_scrub(&mut self, cx: &mut Context<Self>) {
+        if self.zoom_drag.is_some() {
+            self.finish_zoom_drag(cx);
+            return;
+        }
         if self.trimming.take().is_some() {
             self.save_trim(cx);
             return;
@@ -533,7 +540,9 @@ impl Studio {
                 cx.listener(|s, e: &MouseDownEvent, _, cx| s.start_scrub(e.position.x, cx)),
             )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                if let Some(edge) = s.trimming {
+                if s.zoom_drag.is_some() {
+                    s.drag_zoom_to(e.position.x, cx);
+                } else if let Some(edge) = s.trimming {
                     s.trim_to(edge, e.position.x, cx);
                 } else if s.scrubbing {
                     s.scrub_to(e.position.x, cx);
@@ -748,17 +757,23 @@ impl Studio {
     /// Plan the open take's zoom segments again, after it opens or its look changes.
     /// They come from the pointer track read when the take opened, as export plans them.
     pub(super) fn refresh_zooms(&mut self) {
-        self.zooms = self
-            .pointer
-            .as_ref()
-            .map(|(pointer, duration)| self.scene.resolve_zooms(pointer, *duration))
-            .unwrap_or_default();
+        self.zooms = match &self.pointer {
+            Some((pointer, duration)) => self.scene.resolve_zooms(pointer, *duration),
+            None => self
+                .playhead
+                .map(|p| {
+                    self.scene
+                        .resolve_zooms(&floe_core::CursorTrack::default(), p.duration())
+                })
+                .unwrap_or_default(),
+        };
     }
 
     /// The zoom lane: a block for each segment the camera zooms in for, labelled with
     /// its depth. Pressing a block moves the playhead to where the camera starts
     /// moving in. `zoom_blocks` decides where each block sits and which show labels.
     fn zoom_lane(&self, duration: f64, cx: &Context<Self>) -> Div {
+        let locked = self.busy() || self.opening;
         let lane = div()
             .relative()
             .w_full()
@@ -767,16 +782,52 @@ impl Studio {
             .rounded(px(radius::CONTROL))
             .bg(Tone::Hover.hsla());
         if self.zooms.is_empty() {
-            let note = if self.scene().zoom.enabled {
-                "No clicks to zoom in on"
-            } else {
-                "Zoom on clicks is off"
-            };
-            return lane
+            let at = self
+                .playhead
+                .map_or(duration / 2.0, |p| p.time())
+                .clamp(0.0, duration);
+            let can_add = !locked && duration >= floe_core::MIN_ZOOM_DURATION;
+            let add_pill = div()
+                .id("zoom-lane-add-empty")
+                .group("zoom-add-empty")
+                .role(Role::Button)
+                .aria_label("Add zoom")
                 .flex()
                 .items_center()
-                .px(px(space::S))
-                .child(small(note, Tone::TextMuted));
+                .gap(px(space::XS))
+                .px(px(space::M))
+                .h(px(size::CONTROL_SMALL))
+                .rounded(px(radius::CONTROL))
+                .bg(Tone::Surface)
+                .border_1()
+                .border_color(Tone::BorderStrong)
+                .when(can_add, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(Tone::Selected).border_color(Tone::Accent))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _: &MouseDownEvent, w, cx| {
+                                cx.stop_propagation();
+                                s.add_zoom_at(at, w, cx);
+                            }),
+                        )
+                })
+                .when(!can_add, |el| el.opacity(opacity::DISABLED))
+                .child(
+                    svg()
+                        .path(IconName::Plus.path())
+                        .flex_none()
+                        .size(px(size::ICON_SMALL))
+                        .text_color(Tone::TextMuted)
+                        .when(can_add, |el| {
+                            el.group_hover("zoom-add-empty", |s| s.text_color(Tone::Accent))
+                        }),
+                )
+                .child(small("Add zoom", Tone::TextMuted).when(can_add, |el| {
+                    el.group_hover("zoom-add-empty", |s| s.text_color(Tone::Text))
+                }))
+                .tooltip(ui::tooltip("Add a zoom at the playhead", Some("z")));
+            return lane.flex().items_center().justify_center().child(add_pill);
         }
         // Blocks are laid out in pixels, so they wait for the probe to measure the
         // lane: one frame after the timeline first appears.
@@ -792,59 +843,205 @@ impl Studio {
                 (start, zoom.end.clamp(start, duration))
             })
             .collect();
-        // The same text as the inspector's Zoom depth, such as "2×" or "1.75×".
-        let labels: Vec<String> = self
+        let short_labels: Vec<String> = self
             .zooms
             .iter()
             .map(|zoom| super::look::Dial::Zoom.label(zoom.scale))
             .collect();
+        let full_labels: Vec<String> = self
+            .zooms
+            .iter()
+            .zip(&short_labels)
+            .map(|(zoom, depth)| {
+                let mode = match zoom.focus {
+                    floe_core::ZoomFocus::FollowCursor => "Auto",
+                    floe_core::ZoomFocus::Fixed { .. } => "Manual",
+                };
+                format!("{depth} \u{00b7} {mode}")
+            })
+            .collect();
         let to_px = |t: f64| (t / duration) as f32 * lane_px;
         let spans: Vec<(f32, f32)> = times.iter().map(|&(s, e)| (to_px(s), to_px(e))).collect();
-        let needs: Vec<f32> = labels
+        let font_family = cx.theme().font_family.clone();
+        let needs: Vec<f32> = short_labels
             .iter()
             .map(|label| {
                 // Where the font lacks a glyph, the widest zoom label stands in.
-                label_width(label, cx.theme().font_family.clone(), cx).unwrap_or(size::LANE_LABEL)
+                label_width(label, font_family.clone(), cx).unwrap_or(size::LANE_LABEL)
                     + 2. * space::XS
             })
             .collect();
+        let full_needs: Vec<f32> = full_labels
+            .iter()
+            .map(|label| {
+                label_width(label, font_family.clone(), cx).unwrap_or(size::LANE_LABEL * 2.)
+                    + 2. * (ZOOM_GRIP + space::XS)
+            })
+            .collect();
         let blocks = zoom_blocks(&spans, &needs, lane_px);
-        let segments = blocks.into_iter().zip(times).zip(labels).enumerate().map(
-            |(i, ((block, (start, end)), label))| {
-                let tip = format!("{label} zoom, {} to {}", timecode(start), timecode(end));
-                // Placed as shares of the lane, so in the frame after a resize, before the
-                // probe measures the new width, blocks still move with the ruler.
-                div()
-                    .id(("zoom", i))
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(block.left / lane_px))
-                    .w(relative(block.width / lane_px))
-                    .flex()
-                    .items_center()
-                    .px(px(space::XS))
-                    .overflow_hidden()
-                    .rounded(px(radius::CONTROL))
-                    .bg(Tone::Zoom)
-                    .hover(|style| style.bg(Tone::ZoomHover))
-                    .cursor_pointer()
-                    .role(Role::Button)
-                    .aria_label(tip.clone())
-                    .when(block.labelled, |el| el.child(small(label, Tone::OnAccent)))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                    // The block answers the press itself, so the timeline under it does
-                    // not start a drag.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |s, _: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            s.seek_to(start, cx);
-                        }),
-                    )
-            },
-        );
-        lane.children(segments)
+        let dragging_id = match self.zoom_drag {
+            Some(zoom_edit::ZoomDrag::Move { id, .. }) => Some(id),
+            _ => None,
+        };
+
+        let segments = blocks
+            .into_iter()
+            .zip(&self.zooms)
+            .zip(times)
+            .zip(short_labels)
+            .zip(full_labels)
+            .zip(full_needs)
+            .enumerate()
+            .map(
+                |(i, (((((block, seg), (start, end)), short), full), full_need))| {
+                    let id = seg.id;
+                    let selected = self.selected_zoom == Some(id);
+                    let show_full = block.labelled && block.width >= full_need;
+                    let shown_label = if show_full { full.clone() } else { short };
+                    let tip = format!(
+                        "{full} zoom, {} to {} · Drag to move, edges to resize",
+                        timecode(start),
+                        timecode(end)
+                    );
+                    let can_resize = !locked && block.width >= 2. * ZOOM_GRIP + 8.;
+                    let handle = |edge: floe_core::ZoomEdge| {
+                        let edge_name = match edge {
+                            floe_core::ZoomEdge::Start => "start",
+                            floe_core::ZoomEdge::End => "end",
+                        };
+                        div()
+                            .id((
+                                "zoom-grip",
+                                i * 2 + usize::from(edge == floe_core::ZoomEdge::End),
+                            ))
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(ZOOM_GRIP))
+                            .map(|el| match edge {
+                                floe_core::ZoomEdge::Start => el.left_0(),
+                                floe_core::ZoomEdge::End => el.right_0(),
+                            })
+                            .bg(Tone::OnAccent.hsla().opacity(0.18))
+                            .hover(|style| style.bg(Tone::OnAccent.hsla().opacity(0.45)))
+                            .cursor(CursorStyle::ResizeLeftRight)
+                            .role(Role::Button)
+                            .aria_label(format!("Resize zoom {edge_name}"))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _: &MouseDownEvent, w, cx| {
+                                    cx.stop_propagation();
+                                    s.begin_zoom_resize(id, edge, w, cx);
+                                }),
+                            )
+                    };
+                    // Placed as shares of the lane, so in the frame after a resize, before
+                    // the probe measures the new width, blocks still move with the ruler.
+                    div()
+                        .id(("zoom", i))
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(block.left / lane_px))
+                        .w(relative(block.width / lane_px))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px(px(space::XS))
+                        .overflow_hidden()
+                        .rounded(px(radius::CONTROL))
+                        .border_1()
+                        .map(|el| {
+                            if selected {
+                                el.bg(Tone::ZoomHover).border_color(Tone::Text)
+                            } else {
+                                el.bg(Tone::Zoom)
+                                    .border_color(transparent_black())
+                                    .hover(|style| style.bg(Tone::ZoomHover))
+                            }
+                        })
+                        .when(!locked, |el| {
+                            el.cursor(if dragging_id == Some(id) {
+                                CursorStyle::ClosedHand
+                            } else {
+                                CursorStyle::OpenHand
+                            })
+                        })
+                        .role(Role::Button)
+                        .aria_label(tip.clone())
+                        .when(block.labelled, |el| {
+                            el.child(
+                                small(shown_label, Tone::OnAccent)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .whitespace_nowrap(),
+                            )
+                        })
+                        .when(can_resize, |el| {
+                            el.child(handle(floe_core::ZoomEdge::Start))
+                                .child(handle(floe_core::ZoomEdge::End))
+                        })
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        // The block answers the press itself, so the timeline under it does
+                        // not start a scrub.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                                cx.stop_propagation();
+                                s.begin_zoom_move(id, e.position.x, w, cx);
+                            }),
+                        )
+                },
+            );
+
+        // ScreenStudio-style inline `+` pills inside open gaps wide enough for a new zoom.
+        let add_pills = if !locked {
+            zoom_edit::zoom_add_slots(&self.zooms, duration, lane_px)
+                .into_iter()
+                .enumerate()
+                .map(|(i, slot)| {
+                    let at = slot.at;
+                    div()
+                        .id(("zoom-add-gap", i))
+                        .group("zoom-add")
+                        .role(Role::Button)
+                        .aria_label("Add zoom")
+                        .absolute()
+                        .top(px(space::XS))
+                        .bottom(px(space::XS))
+                        .left(relative(slot.left / lane_px))
+                        .w(relative(slot.width / lane_px))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(radius::CONTROL))
+                        .bg(Tone::Surface)
+                        .border_1()
+                        .border_color(Tone::BorderStrong)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(Tone::Selected).border_color(Tone::Accent))
+                        .child(
+                            svg()
+                                .path(IconName::Plus.path())
+                                .flex_none()
+                                .size(px(size::ICON_SMALL))
+                                .text_color(Tone::TextMuted)
+                                .group_hover("zoom-add", |s| s.text_color(Tone::Accent)),
+                        )
+                        .tooltip(ui::tooltip("Add zoom here", Some("z")))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _: &MouseDownEvent, w, cx| {
+                                cx.stop_propagation();
+                                s.add_zoom_at(at, w, cx);
+                            }),
+                        )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+
+        lane.children(add_pills).children(segments)
     }
 }
 

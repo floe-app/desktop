@@ -16,6 +16,7 @@ mod segmented;
 mod slider;
 mod swatch;
 mod switch;
+mod target_pad;
 mod toolbar;
 
 pub use button::{Button, Kind};
@@ -26,6 +27,7 @@ pub use segmented::{segment, segmented};
 pub use slider::Slider;
 pub use swatch::Swatch;
 pub use switch::Switch;
+pub use target_pad::TargetPad;
 pub use toolbar::Toolbar;
 
 use crate::design::*;

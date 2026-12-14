@@ -303,6 +303,8 @@ impl Studio {
         self.clear_review(w, cx);
         self.pointer = None;
         self.zooms.clear();
+        self.selected_zoom = None;
+        self.zoom_drag = None;
         // Any read still under way is now stale, including one for this same take
         // when the selection went A, B, A: it must not land after this one.
         let read = self.reads.start();
@@ -357,6 +359,7 @@ impl Studio {
         self.apply_look(scene, w, cx);
         self.place_playhead(info, w, cx);
         self.refresh_zooms();
+        self.reconcile_selected_zoom(w, cx);
         self.show_still(cx);
     }
 
