@@ -6,7 +6,9 @@ use std::borrow::Cow;
 gpui::assets::icon_assets!(
     StudioIcons,
     [
+        Film,
         FolderOpen,
+        Image,
         MousePointer2,
         Palette,
         PanelLeftClose,

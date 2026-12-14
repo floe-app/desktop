@@ -1,10 +1,14 @@
-//! The export dialog: what the next export of the selected take makes. Like Settings,
-//! every change is saved at once, so the next export starts from the same choices;
-//! the export uses what the dialog shows even if saving fails. When the take already
-//! has an export like this one, the dialog shows that file instead of making it again.
+//! The export dialog: a live summary of what the next export will produce, format
+//! cards (MP4 or GIF), and output controls kept within what the recording holds.
+//! Every change is saved immediately so the next export starts from the same choices;
+//! when an identical export already exists, the primary action reveals it instead of
+//! re-encoding.
 use super::*;
-use crate::components::{segment, segmented};
-use floe_capture::{ExportFormat, ExportOptions, Quality, Resolution, export_frame_rates};
+use crate::components::{divider, segment, segmented};
+use floe_capture::{
+    ExportFormat, ExportOptions, Quality, Resolution, export_frame_rates_for, export_resolutions,
+};
+use gpui::{ObjectFit, base};
 
 /// An export of the take like the one on screen, made before.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,6 +17,15 @@ enum Existing {
     Checking,
     None,
     Found(PathBuf),
+}
+
+/// Snapshot of the selected take's live facts read from `Studio`.
+#[derive(Default)]
+struct TakeSummary {
+    source: Option<(u32, u32)>,
+    take_fps: Option<u32>,
+    kept_duration: Option<f64>,
+    preview: Option<Arc<RenderImage>>,
 }
 
 pub(super) struct ExportPanel {
@@ -145,6 +158,11 @@ impl ExportPanel {
         matches!(self.existing, Existing::Found(_))
     }
 
+    /// The format selected on screen.
+    pub(super) fn format(&self) -> ExportFormat {
+        self.options.format
+    }
+
     /// What Enter and the dialog's main button do: show the export made before, or
     /// start a new one with the options on screen. False when neither can happen
     /// now, so the dialog stays open.
@@ -165,12 +183,225 @@ impl ExportPanel {
             }
         }
     }
+
+    fn take_summary(&self, cx: &App) -> TakeSummary {
+        let Some(studio) = self.studio.upgrade() else {
+            return TakeSummary::default();
+        };
+        let studio = studio.read(cx);
+        let Some(take) = studio.selected() else {
+            return TakeSummary::default();
+        };
+        let kept_duration = take.info.map(|info| {
+            let (from, to) = studio.scene.kept(info.duration);
+            (to - from).max(0.0)
+        });
+        let preview = studio
+            .review
+            .as_ref()
+            .map(|r| r.image.clone())
+            .or_else(|| take.thumb.clone());
+        TakeSummary {
+            source: take.size,
+            take_fps: take.info.map(|info| info.fps),
+            kept_duration,
+            preview,
+        }
+    }
+
+    /// Top summary card: mini-preview frame, filename, live spec badges and size estimate.
+    fn preview_card(&self, summary: &TakeSummary) -> Div {
+        let o = self.options;
+        let plan = summary
+            .source
+            .map(|src| o.plan(src, summary.take_fps.unwrap_or(30)));
+        let dims = match plan {
+            Some(plan) => format!("{} \u{00d7} {}", plan.width, plan.height),
+            None => size_note(&o, None),
+        };
+        let fps_badge = summary
+            .take_fps
+            .map(|take| format!("{} fps", o.frame_rate(take)))
+            .unwrap_or_else(|| "Take fps".to_owned());
+        let duration_badge = summary
+            .kept_duration
+            .map(|secs| library::clock(secs.round() as u64));
+        let estimate = plan.zip(summary.kept_duration).map(|(plan, secs)| {
+            format_bytes(plan.estimated_bytes(secs, o.format.supports_audio()))
+        });
+
+        let thumb = div()
+            .relative()
+            .flex_none()
+            .w(px(size::EXPORT_PREVIEW_W))
+            .h(px(size::EXPORT_PREVIEW_H))
+            .rounded(px(radius::CONTROL))
+            .overflow_hidden()
+            .border_1()
+            .border_color(Tone::Border)
+            .bg(Tone::Surface)
+            .when_some(summary.preview.clone(), |el, image| {
+                el.child(img(image).size_full().object_fit(ObjectFit::Cover))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(space::XS))
+                    .left(px(space::XS))
+                    .px(px(space::XS))
+                    .py(px(space::XXS))
+                    .rounded(px(radius::THUMB))
+                    .bg(Tone::Overlay)
+                    .border_1()
+                    .border_color(Tone::Border)
+                    .child(mono(o.format.label(), font::SMALL, Tone::Text)),
+            );
+
+        let badge = |value: String| {
+            div()
+                .px(px(space::S))
+                .py(px(space::XXS))
+                .rounded(px(radius::THUMB))
+                .bg(Tone::Surface)
+                .border_1()
+                .border_color(Tone::Border)
+                .child(mono(value, font::SMALL, Tone::TextMuted))
+        };
+
+        let status_line = if self.found() {
+            small(
+                "Identical export exists \u{00b7} opens file directly",
+                Tone::Accent,
+            )
+        } else if o.format.supports_audio() {
+            small(
+                "H.264 video \u{00b7} AAC audio if recorded",
+                Tone::TextMuted,
+            )
+        } else {
+            small(
+                "Looping GIF \u{00b7} silent (no audio track)",
+                Tone::TextMuted,
+            )
+        };
+
+        row()
+            .w_full()
+            .p(px(space::M))
+            .gap(px(space::L))
+            .rounded(px(radius::LARGE))
+            .bg(Tone::Canvas)
+            .border_1()
+            .border_color(Tone::Border)
+            .child(thumb)
+            .child(
+                col()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(space::S))
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .gap(px(space::S))
+                            .child(strong(o.format.file_name()))
+                            .children(
+                                estimate
+                                    .map(|est| mono(est, font::SMALL, Tone::Accent).flex_none()),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap(px(space::XS))
+                            .child(badge(dims))
+                            .child(badge(fps_badge))
+                            .children(duration_badge.map(badge)),
+                    )
+                    .child(status_line),
+            )
+    }
+
+    /// Interactive MP4 and GIF format cards.
+    fn format_cards(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let current = self.options.format;
+        row()
+            .id("export-format")
+            .role(Role::RadioGroup)
+            .aria_label("Format")
+            .w_full()
+            .gap(px(space::S))
+            .children(ExportFormat::ALL.map(|format| {
+                let selected = current == format;
+                let (icon, title, subtitle) = match format {
+                    ExportFormat::Mp4 => {
+                        (IconName::Film, "MP4 Video", "H.264 · Crisp text & audio")
+                    }
+                    ExportFormat::Gif => {
+                        (IconName::Image, "Animated GIF", "Looping · Share anywhere")
+                    }
+                };
+                base::Button::new(("export-format", format as usize))
+                    .role(Role::RadioButton)
+                    .aria_toggled(selected.into())
+                    .accessibility_label(title)
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(space::M))
+                    .rounded(px(radius::LARGE))
+                    .border_1()
+                    .cursor_pointer()
+                    .on_any_mouse_down(|_, w, _| w.prevent_default())
+                    .focus_visible(|s| s.border_color(Tone::Accent))
+                    .map(|el| {
+                        if selected {
+                            el.bg(Tone::Selected).border_color(Tone::Accent)
+                        } else {
+                            el.bg(Tone::Canvas)
+                                .border_color(Tone::Border)
+                                .hover(|s| s.bg(Tone::Hover).border_color(Tone::BorderStrong))
+                        }
+                    })
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(px(space::M))
+                            .child(
+                                svg()
+                                    .path(icon.path())
+                                    .flex_none()
+                                    .size(px(size::ICON))
+                                    .text_color(if selected {
+                                        Tone::Accent
+                                    } else {
+                                        Tone::TextMuted
+                                    }),
+                            )
+                            .child(
+                                col()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .gap(px(space::XXS))
+                                    .child(strong(title))
+                                    .child(small(subtitle, Tone::TextMuted).truncate()),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change(cx, |o| {
+                            if o.format != format {
+                                o.format = format;
+                                // Reset explicit frame rate so each format starts at its
+                                // sensible default (take rate for MP4, 15 fps for GIF).
+                                o.fps = None;
+                            }
+                        });
+                    }))
+            }))
+    }
 }
 
-/// One choice of the export: its name over a note on what the choice makes, and the
-/// choices beside them. Every note has room for two lines, so a longer one does not
-/// move the rows under it.
-fn choice_row(name: &'static str, note: impl Into<SharedString>, choices: Stateful<Div>) -> Div {
+/// One setting row inside the export options card.
+fn choice_row(name: &'static str, note: impl Into<SharedString>, control: impl IntoElement) -> Div {
     let note_lines = 2. * (font::SMALL * font::LEADING).round();
     row()
         .w_full()
@@ -184,14 +415,7 @@ fn choice_row(name: &'static str, note: impl Into<SharedString>, choices: Statef
                 .child(strong(name))
                 .child(small(note.into(), Tone::TextMuted).min_h(px(note_lines))),
         )
-        .child(div().w(px(size::EXPORT_CHOICES)).flex_none().child(choices))
-}
-
-fn format_note(format: ExportFormat) -> &'static str {
-    match format {
-        ExportFormat::Mp4 => "H.264 video. Plays almost anywhere.",
-        ExportFormat::Gif => "Looping animation with adaptive palette.",
-    }
+        .child(div().w(px(size::EXPORT_CHOICES)).flex_none().child(control))
 }
 
 /// The size the export will have: in pixels once the take's size is known, and
@@ -202,9 +426,9 @@ fn size_note(options: &ExportOptions, source: Option<(u32, u32)>) -> String {
             let plan = options.plan(source, 1);
             let pixels = format!("{} \u{00d7} {} px", plan.width, plan.height);
             if (plan.width, plan.height) == source {
-                format!("{pixels}, as recorded")
+                format!("{pixels} \u{00b7} as recorded")
             } else {
-                pixels
+                format!("{pixels} \u{00b7} downscaled")
             }
         }
         None => match options.size.bounds() {
@@ -216,68 +440,146 @@ fn size_note(options: &ExportOptions, source: Option<(u32, u32)>) -> String {
 
 /// `take` is the take's frame rate when known.
 fn rate_note(options: &ExportOptions, take: Option<u32>) -> &'static str {
-    match take {
-        Some(take) if options.frame_rate(take) < take => "Fewer frames and a smaller file.",
-        _ => "As recorded.",
+    match options.format {
+        ExportFormat::Gif => match take.map(|t| options.frame_rate(t)) {
+            Some(fps) if fps >= 24 => "Smoother GIF with a noticeably larger file.",
+            Some(fps) if fps <= 10 => "Smallest GIF file with lighter motion.",
+            _ => "Balanced motion and file size for GIF.",
+        },
+        ExportFormat::Mp4 => match take {
+            Some(take) if options.frame_rate(take) < take => "Fewer frames and a smaller file.",
+            _ => "As recorded.",
+        },
     }
 }
 
-fn quality_note(quality: Quality) -> &'static str {
-    match quality {
-        Quality::Standard => "Smallest file. Fine text may look soft.",
-        Quality::High => "Sharp text at a moderate file size.",
-        Quality::Maximum => "Most detail, largest file, slower export.",
+fn quality_note(format: ExportFormat, quality: Quality) -> &'static str {
+    match (format, quality) {
+        (ExportFormat::Mp4, Quality::Standard) => "Smallest file. Fine text may look soft.",
+        (ExportFormat::Mp4, Quality::High) => "Sharp text at a moderate file size.",
+        (ExportFormat::Mp4, Quality::Maximum) => "Most detail, largest file, slower export.",
+        (ExportFormat::Gif, Quality::Standard) => "128 colours, ordered dither. Smallest GIF.",
+        (ExportFormat::Gif, Quality::High) => "256 colours, ordered dither. Crisp UI text.",
+        (ExportFormat::Gif, Quality::Maximum) => "256 colours, Floyd-Steinberg. Best gradients.",
+    }
+}
+
+/// Human-readable approximate file size, e.g. `~840 KB` or `~4.2 MB`.
+fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("~{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("~{:.1} MB", b / MB)
+    } else {
+        format!("~{} KB", (b / KB).round().max(1.0) as u64)
     }
 }
 
 impl Render for ExportPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (source, take_fps) = self
-            .studio
-            .upgrade()
-            .and_then(|studio| {
-                let studio = studio.read(cx);
-                studio
-                    .selected()
-                    .map(|take| (take.size, take.info.map(|info| info.fps)))
-            })
-            .unwrap_or_default();
+        let summary = self.take_summary(cx);
         let o = self.options;
-        let format = segmented("export-format", "Format").children(ExportFormat::ALL.map(|f| {
-            segment(("export-format", f as usize), f.label(), o.format == f)
-                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |o| o.format = f)))
-        }));
-        let size = segmented("export-size", "Size").children(Resolution::ALL.map(|r| {
-            segment(("export-size", r as usize), r.label(), o.size == r)
-                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |o| o.size = r)))
-        }));
-        let rates = segmented("export-rate", "Frame rate").map(|el| match take_fps {
-            Some(take) => el.children(export_frame_rates(take).into_iter().map(|f| {
-                segment(
-                    ("export-rate", f as usize),
-                    format!("{f} fps"),
-                    o.frame_rate(take) == f,
-                )
-                // The take's own rate is kept as no choice, so a take recorded
-                // faster still exports at its own rate.
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change(cx, |o| o.fps = (f < take).then_some(f))
+
+        // Only offer resolutions that fit the source without upscaling or duplicating Native.
+        let size_control: AnyElement = match summary.source {
+            Some(src) => {
+                let choices = export_resolutions(src);
+                if choices.len() <= 1 {
+                    row()
+                        .w_full()
+                        .h(px(size::SEGMENT + 2. * space::XXS))
+                        .px(px(space::M))
+                        .justify_center()
+                        .rounded(px(radius::CONTROL))
+                        .bg(Tone::Surface)
+                        .border_1()
+                        .border_color(Tone::Border)
+                        .child(small("Native only (no upscaling)", Tone::TextMuted))
+                        .into_any_element()
+                } else {
+                    let active = o.effective_size(src);
+                    segmented("export-size", "Size")
+                        .children(choices.into_iter().map(|r| {
+                            segment(("export-size", r as usize), r.label(), active == r).on_click(
+                                cx.listener(move |this, _, _, cx| this.change(cx, |o| o.size = r)),
+                            )
+                        }))
+                        .into_any_element()
+                }
+            }
+            None => segmented("export-size", "Size")
+                .children(Resolution::ALL.map(|r| {
+                    segment(("export-size", r as usize), r.label(), o.size == r).on_click(
+                        cx.listener(move |this, _, _, cx| this.change(cx, |o| o.size = r)),
+                    )
                 }))
-            })),
+                .into_any_element(),
+        };
+
+        let rates = segmented("export-rate", "Frame rate").map(|el| match summary.take_fps {
+            Some(take) => {
+                let active_fps = o.frame_rate(take);
+                el.children(export_frame_rates_for(o.format, take).into_iter().map(|f| {
+                    segment(
+                        ("export-rate", f as usize),
+                        format!("{f} fps"),
+                        active_fps == f,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change(cx, |o| {
+                            o.fps = match o.format {
+                                ExportFormat::Mp4 => (f < take).then_some(f),
+                                ExportFormat::Gif => Some(f),
+                            };
+                        });
+                    }))
+                }))
+            }
             None => el.child(segment("export-rate-take", "As recorded", true)),
         });
+
         let quality = segmented("export-quality", "Quality").children(Quality::ALL.map(|q| {
             segment(("export-quality", q as usize), q.label(), o.quality == q)
                 .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |o| o.quality = q)))
         }));
+
+        let controls_card = col()
+            .w_full()
+            .p(px(space::M))
+            .gap(px(space::M))
+            .rounded(px(radius::LARGE))
+            .bg(Tone::Surface)
+            .border_1()
+            .border_color(Tone::Border)
+            .child(choice_row(
+                "Size",
+                size_note(&o, summary.source),
+                size_control,
+            ))
+            .child(divider())
+            .child(choice_row(
+                "Frame rate",
+                rate_note(&o, summary.take_fps),
+                rates,
+            ))
+            .child(divider())
+            .child(choice_row(
+                "Quality",
+                quality_note(o.format, o.quality),
+                quality,
+            ));
+
         col()
             .w_full()
-            .gap(px(space::L))
+            .gap(px(space::M))
             .text_color(Tone::Text)
-            .child(choice_row("Format", format_note(o.format), format))
-            .child(choice_row("Size", size_note(&o, source), size))
-            .child(choice_row("Frame rate", rate_note(&o, take_fps), rates))
-            .child(choice_row("Quality", quality_note(o.quality), quality))
+            .child(self.preview_card(&summary))
+            .child(self.format_cards(cx))
+            .child(controls_card)
             .when_some(self.error.clone(), |el, e| el.child(small(e, Tone::Danger)))
     }
 }
@@ -285,8 +587,8 @@ impl Render for ExportPanel {
 #[cfg(test)]
 mod tests {
     // Named imports: the parent's glob brings GPUI's own `test` attribute.
-    use super::{quality_note, rate_note, size_note};
-    use floe_capture::{ExportOptions, Quality, Resolution};
+    use super::{format_bytes, quality_note, rate_note, size_note};
+    use floe_capture::{ExportFormat, ExportOptions, Quality, Resolution};
 
     #[test]
     fn the_size_note_gives_pixels_once_the_take_size_is_known() {
@@ -298,12 +600,12 @@ mod tests {
         assert_eq!(size_note(&p1080, None), "Up to 1920 \u{00d7} 1080 px");
         assert_eq!(
             size_note(&p1080, Some((2560, 1440))),
-            "1920 \u{00d7} 1080 px"
+            "1920 \u{00d7} 1080 px \u{00b7} downscaled"
         );
         // Never upscaled: a larger box keeps the take's own size.
         assert_eq!(
             size_note(&options(Resolution::P1440), Some((1920, 1080))),
-            "1920 \u{00d7} 1080 px, as recorded"
+            "1920 \u{00d7} 1080 px \u{00b7} as recorded"
         );
         assert_eq!(size_note(&options(Resolution::Native), None), "As recorded");
     }
@@ -321,18 +623,37 @@ mod tests {
             rate_note(&at(Some(30)), Some(60)),
             "Fewer frames and a smaller file."
         );
+        let gif = ExportOptions {
+            format: ExportFormat::Gif,
+            fps: Some(15),
+            ..ExportOptions::default()
+        };
+        assert!(rate_note(&gif, Some(60)).contains("GIF"));
     }
 
     #[test]
-    fn every_quality_says_what_it_trades() {
-        let notes: Vec<_> = Quality::ALL.into_iter().map(quality_note).collect();
-        assert!(notes.iter().all(|n| n.ends_with('.')));
-        assert_eq!(
-            notes.len(),
-            notes
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-        );
+    fn every_quality_says_what_it_trades_for_each_format() {
+        for format in ExportFormat::ALL {
+            let notes: Vec<_> = Quality::ALL
+                .into_iter()
+                .map(|q| quality_note(format, q))
+                .collect();
+            assert!(notes.iter().all(|n| n.ends_with('.')));
+            assert_eq!(
+                notes.len(),
+                notes
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+            );
+        }
+    }
+
+    #[test]
+    fn format_bytes_scales_units_cleanly() {
+        assert_eq!(format_bytes(512), "~1 KB");
+        assert_eq!(format_bytes(500 * 1024), "~500 KB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 + 512 * 1024), "~3.5 MB");
+        assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "~2.0 GB");
     }
 }

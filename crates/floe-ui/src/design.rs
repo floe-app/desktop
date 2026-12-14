@@ -265,11 +265,18 @@ pub mod size {
     /// The recording mark.
     pub const DOT: f32 = 8.;
     pub const DIALOG: f32 = 480.;
+    /// Width of the export dialog: room for the live preview card and format cards.
+    pub const EXPORT_DIALOG: f32 = 540.;
+    /// Mini-preview thumbnail inside the export dialog (16:9).
+    pub const EXPORT_PREVIEW_W: f32 = 136.;
+    pub const EXPORT_PREVIEW_H: f32 = 76.;
+    /// Fixed width of the export dialog's primary action ("Export MP4" / "Export GIF").
+    pub const EXPORT_ACTION: f32 = 128.;
     /// Width of the control column in Settings.
     pub const SETTING_CONTROL: f32 = 176.;
-    /// Width of the choices in the export dialog: four segments of about 68 px, room
-    /// for "1440p" or "60 fps", leaving the names and notes 152 px in a dialog.
-    pub const EXPORT_CHOICES: f32 = 280.;
+    /// Width of the choices in the export dialog: up to four segments with breathing
+    /// room for "1440p" or "60 fps".
+    pub const EXPORT_CHOICES: f32 = 276.;
 }
 
 /// Corner radii in pixels.
@@ -585,6 +592,7 @@ mod tests {
         for fg in [Text, TextMuted] {
             assert_ratio(fg, selected, 4.5, "on Selected over Surface");
         }
+        assert_ratio(Accent, selected, 3., "accent icon on Selected over Surface");
         assert_ratio(Accent, opaque(Canvas), 3., "page icon on Canvas");
         assert_ratio(AccentHover, opaque(Hover), 3., "hovered page icon on Hover");
     }

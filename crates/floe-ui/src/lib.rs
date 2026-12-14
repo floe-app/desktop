@@ -398,15 +398,24 @@ impl Studio {
         let panel =
             cx.new(|cx| export_panel::ExportPanel::new(&studio, settings, ready, selected, cx));
         w.open_dialog(cx, move |dialog, _, cx| {
-            let (ready, found) = {
+            let (ready, found, format) = {
                 let panel = panel.read(cx);
-                (panel.ready(cx) && !panel.checking(), panel.found())
+                (
+                    panel.ready(cx) && !panel.checking(),
+                    panel.found(),
+                    panel.format(),
+                )
             };
             let start = panel.clone();
             let enter = panel.clone();
+            let action_label = if found {
+                "Show file".to_owned()
+            } else {
+                format!("Export {}", format.label())
+            };
             dialog
                 .title("Export")
-                .w(px(size::DIALOG))
+                .w(px(size::EXPORT_DIALOG))
                 .child(panel.clone())
                 // Enter does what the main button does.
                 .on_ok(move |_, _, cx| enter.update(cx, |panel, cx| panel.confirm(cx)))
@@ -414,34 +423,35 @@ impl Studio {
                     row()
                         .w_full()
                         .gap(px(space::S))
-                        .child(div().flex_1().min_w_0().when(found, |el| {
-                            el.child(small("Already exported like this.", Tone::TextMuted))
-                        }))
+                        .child(div().flex_1().min_w_0().child(small(
+                            if found {
+                                "Already exported like this."
+                            } else {
+                                "Source recording is never modified."
+                            },
+                            Tone::TextMuted,
+                        )))
                         .child(
                             Button::new("export-cancel", Kind::Ghost, "Cancel")
                                 .on_click(|_, w, cx| w.close_dialog(cx)),
                         )
                         .child(
-                            Button::new(
-                                "export-start",
-                                Kind::Primary,
-                                if found { "Show file" } else { "Export" },
-                            )
-                            .width(size::ACTION)
-                            .map(|b| {
-                                if found {
-                                    b.icon(IconName::FolderOpen)
-                                        .accessibility_label("Show the earlier export")
-                                } else {
-                                    b.icon(IconName::Upload)
-                                }
-                            })
-                            .disabled(!ready)
-                            .on_click(move |_, w, cx| {
-                                if start.update(cx, |panel, cx| panel.confirm(cx)) {
-                                    w.close_dialog(cx)
-                                }
-                            }),
+                            Button::new("export-start", Kind::Primary, action_label)
+                                .width(size::EXPORT_ACTION)
+                                .map(|b| {
+                                    if found {
+                                        b.icon(IconName::FolderOpen)
+                                            .accessibility_label("Show the earlier export")
+                                    } else {
+                                        b.icon(IconName::Upload)
+                                    }
+                                })
+                                .disabled(!ready)
+                                .on_click(move |_, w, cx| {
+                                    if start.update(cx, |panel, cx| panel.confirm(cx)) {
+                                        w.close_dialog(cx)
+                                    }
+                                }),
                         ),
                 )
         });
