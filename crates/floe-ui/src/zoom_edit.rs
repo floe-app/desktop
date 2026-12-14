@@ -22,9 +22,17 @@ const HOVER_PILL_MAX_W: f32 = 68.;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ZoomDrag {
     /// Sliding a segment along the timeline while keeping `grab_offset` under the pointer.
-    Move { id: u64, grab_offset: f64 },
+    Move {
+        id: u64,
+        grab_offset: f64,
+        moved: bool,
+    },
     /// Dragging a segment's start or end handle.
-    Resize { id: u64, edge: ZoomEdge },
+    Resize {
+        id: u64,
+        edge: ZoomEdge,
+        moved: bool,
+    },
 }
 
 /// Geometry of the single ScreenStudio-style hover `+` ghost pill on the zoom lane.
@@ -212,13 +220,26 @@ impl Studio {
         }
     }
 
-    /// Inserts a new manual zoom segment around `at`, selects it, opens the Zoom
-    /// inspector and seeks into the new zoom so the frame shows its effect at once.
+    /// Inserts a new manual zoom segment around `at` inside its enclosing kept clip
+    /// segment, selects it, opens the Zoom inspector and seeks into the new zoom so
+    /// the frame shows its effect at once.
     pub(super) fn add_zoom_at(&mut self, at: f64, w: &mut Window, cx: &mut Context<Self>) {
         if self.style_locked() || self.take.is_none() {
             return;
         }
         let duration = self.zoom_duration();
+        let kept = self.kept_segments();
+        let Some(&(clip_lo, clip_hi)) = kept
+            .iter()
+            .find(|&&(s, e)| at >= s - 1e-6 && at <= e + 1e-6)
+        else {
+            return;
+        };
+        if clip_hi - clip_lo + 1e-9 < MIN_ZOOM_DURATION {
+            return;
+        }
+        self.exit_cut_mode(cx);
+        self.zoom_hover_t = None;
         let default_scale = self.scene.zoom.scale;
         let focus = if self.has_pointer_track() {
             ZoomFocus::FollowCursor
@@ -229,7 +250,46 @@ impl Studio {
         };
         let created = {
             let segs = self.materialize_zooms();
-            add_zoom(segs, at, duration, default_scale, focus)
+            // Insert inside the free gap intersected with the enclosing kept clip so a
+            // new zoom never spills across a cut gap or into a trimmed-off end.
+            let free = free_gaps(segs, duration, MIN_ZOOM_DURATION)
+                .into_iter()
+                .filter_map(|(lo, hi)| {
+                    let lo = lo.max(clip_lo);
+                    let hi = hi.min(clip_hi);
+                    (hi - lo + 1e-9 >= MIN_ZOOM_DURATION && at >= lo - 1e-9 && at <= hi + 1e-9)
+                        .then_some((lo, hi))
+                })
+                .next();
+            if let Some((lo, hi)) = free {
+                let span = floe_core::DEFAULT_NEW_ZOOM_DURATION.min(hi - lo);
+                let start = (at - span / 2.0).clamp(lo, hi - span);
+                let end = (start + span).min(hi);
+                let id = floe_core::next_zoom_id(segs);
+                segs.push(ZoomSegment {
+                    id,
+                    start,
+                    end,
+                    scale: default_scale
+                        .clamp(floe_core::MIN_ZOOM_SCALE, floe_core::MAX_ZOOM_SCALE),
+                    focus: focus.clamped(),
+                    origin: floe_core::ZoomOrigin::Manual,
+                });
+                segs.sort_by(|a, b| a.start.total_cmp(&b.start));
+                Some(id)
+            } else {
+                add_zoom(segs, at, duration, default_scale, focus).filter(|&id| {
+                    // Reject fallback if it would lie outside the kept clip.
+                    let ok = segs
+                        .iter()
+                        .find(|s| s.id == id)
+                        .is_some_and(|s| s.start >= clip_lo - 1e-6 && s.end <= clip_hi + 1e-6);
+                    if !ok {
+                        delete_zoom(segs, id);
+                    }
+                    ok
+                })
+            }
         };
         let Some(id) = created else {
             return;
@@ -238,10 +298,14 @@ impl Studio {
         self.selected_zoom = Some(id);
         self.sync_selected_zoom_slider(w, cx);
         self.show_zoom_page(cx);
-        if let Some(seg) = self.zooms.iter().find(|z| z.id == id).copied() {
-            let mid = (seg.start + seg.end) / 2.0;
-            self.seek_to(mid, cx);
+        if let Some(seg) = self.zooms.iter().find(|z| z.id == id).copied()
+            && let Some(playhead) = self.playhead.as_mut()
+        {
+            playhead.seek((seg.start + seg.end) / 2.0);
+            self.clamp_to_kept();
+            self.keep_playhead_visible();
         }
+        // One commit and one still decode at the new playhead position.
         self.restyled_scene(cx);
         cx.notify();
     }
@@ -301,7 +365,7 @@ impl Studio {
         self.exit_cut_mode(cx);
         self.zoom_hover_t = None;
         if self.playing() {
-            self.pause();
+            self.pause(cx);
         }
         let Some(seg) = self.zooms.iter().find(|z| z.id == id).copied() else {
             return;
@@ -315,7 +379,11 @@ impl Studio {
         if !inside {
             self.seek_to((seg.start + seg.end) / 2.0, cx);
         }
-        self.zoom_drag = Some(ZoomDrag::Move { id, grab_offset });
+        self.zoom_drag = Some(ZoomDrag::Move {
+            id,
+            grab_offset,
+            moved: false,
+        });
     }
 
     /// Starts dragging the start or end handle of zoom segment `id`.
@@ -329,11 +397,17 @@ impl Studio {
         if self.style_locked() || self.take.is_none() {
             return;
         }
+        self.exit_cut_mode(cx);
+        self.zoom_hover_t = None;
         if self.playing() {
-            self.pause();
+            self.pause(cx);
         }
         self.select_zoom(Some(id), true, w, cx);
-        self.zoom_drag = Some(ZoomDrag::Resize { id, edge });
+        self.zoom_drag = Some(ZoomDrag::Resize {
+            id,
+            edge,
+            moved: false,
+        });
     }
 
     /// Updates the dragged zoom segment live as the pointer moves across the timeline.
@@ -348,25 +422,35 @@ impl Studio {
         let changed = {
             let segs = self.materialize_zooms();
             match drag {
-                ZoomDrag::Move { id, grab_offset } => {
-                    move_zoom(segs, id, t - grab_offset, duration)
-                }
-                ZoomDrag::Resize { id, edge } => resize_zoom(segs, id, edge, t, duration),
+                ZoomDrag::Move {
+                    id, grab_offset, ..
+                } => move_zoom(segs, id, t - grab_offset, duration),
+                ZoomDrag::Resize { id, edge, .. } => resize_zoom(segs, id, edge, t, duration),
             }
         };
         if changed {
+            if let Some(ZoomDrag::Move { moved, .. } | ZoomDrag::Resize { moved, .. }) =
+                &mut self.zoom_drag
+            {
+                *moved = true;
+            }
             self.refresh_zooms();
             cx.notify();
         }
     }
 
     /// Finalises a zoom move or resize drag, saving one undoable step and refreshing
-    /// the frame still.
+    /// the frame still only when the segment actually changed.
     pub(super) fn finish_zoom_drag(&mut self, cx: &mut Context<Self>) {
-        if self.zoom_drag.take().is_none() {
+        let Some(drag) = self.zoom_drag.take() else {
             return;
+        };
+        let moved = match drag {
+            ZoomDrag::Move { moved, .. } | ZoomDrag::Resize { moved, .. } => moved,
+        };
+        if moved {
+            self.restyled_scene(cx);
         }
-        self.restyled_scene(cx);
         cx.notify();
     }
 

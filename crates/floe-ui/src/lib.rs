@@ -436,6 +436,21 @@ impl Studio {
                 )
         });
     }
+    /// Clears every transient timeline drag, hover, pan and Cut-mode state so switching
+    /// takes or starting a recording/export never leaves a stuck gesture behind.
+    fn clear_timeline_interactions(&mut self) {
+        self.scrubbing = false;
+        self.resume_after_scrub = false;
+        self.trimming = None;
+        self.zoom_drag = None;
+        self.zoom_hover_t = None;
+        self.cut_mode = false;
+        self.cut_pending_start = None;
+        self.cut_drag = None;
+        self.clip_hover_t = None;
+        self.timeline_pan = None;
+    }
+
     /// The export dialog for the selected take. Playback stops, as an export would
     /// stop it; the dialog's Export waits for the take to finish opening. When the
     /// take already has an export like the one chosen, the main button shows that
@@ -444,7 +459,8 @@ impl Studio {
         if self.busy() || self.selected().is_none() || self.export_problem().is_some() {
             return;
         }
-        self.pause();
+        self.pause(cx);
+        self.clear_timeline_interactions();
         let studio = cx.entity();
         let settings = self.settings.clone();
         let ready = self.export_ready();

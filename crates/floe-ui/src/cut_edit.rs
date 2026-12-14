@@ -60,7 +60,7 @@ impl Studio {
             self.exit_cut_mode(cx);
         } else {
             if self.playing() {
-                self.pause();
+                self.pause(cx);
             }
             self.cut_mode = true;
             self.selected_zoom = None;
@@ -148,7 +148,7 @@ impl Studio {
             return;
         }
         if self.playing() {
-            self.pause();
+            self.pause(cx);
         }
         self.selected_zoom = None;
         self.cut_drag = Some(CutDrag::Select {
@@ -164,7 +164,7 @@ impl Studio {
             return;
         }
         if self.playing() {
-            self.pause();
+            self.pause(cx);
         }
         self.selected_zoom = None;
         self.cut_pending_start = None;

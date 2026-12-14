@@ -161,10 +161,16 @@ impl Studio {
         }
     }
 
-    /// Undo (`back`) or redo one change to the look or the trim: the scene is saved
-    /// into the take again, and the sliders, zooms, playhead and still follow it.
+    /// Undo (`back`) or redo one change to the look, zooms, cuts or trim: the scene
+    /// is saved into the take again, and the sliders, zooms, playhead and still follow.
     pub(super) fn step_history(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.style_locked() || self.take.is_none() || self.trimming.is_some() {
+        if self.style_locked()
+            || self.take.is_none()
+            || self.trimming.is_some()
+            || self.zoom_drag.is_some()
+            || self.cut_drag.is_some()
+            || self.timeline_pan.is_some()
+        {
             return;
         }
         let state = if back {
@@ -175,6 +181,7 @@ impl Studio {
         let Some(scene) = state else {
             return;
         };
+        self.cut_pending_start = None;
         self.scene = scene;
         self.look.sync(&self.scene, w, cx);
         if let Some(dir) = self.take.clone() {
@@ -183,6 +190,7 @@ impl Studio {
         self.refresh_zooms();
         self.reconcile_selected_zoom(w, cx);
         self.clamp_to_kept();
+        self.keep_playhead_visible();
         self.show_still(cx);
         cx.notify();
     }
@@ -225,6 +233,9 @@ impl Studio {
             return;
         }
         dial.set(&mut self.scene, value.start());
+        if dial == Dial::Zoom && self.scene.zooms.is_none() {
+            self.refresh_zooms();
+        }
         if matches!(e, SliderEvent::Release(_)) {
             self.restyled(cx);
         }
@@ -546,7 +557,7 @@ impl Studio {
                 ZoomFocus::Fixed { point } => {
                     let entity = cx.entity().downgrade();
                     Some(
-                        TargetPad::new(("zoom-target", seg.id), point)
+                        TargetPad::new("zoom-target", point)
                             .disabled(locked)
                             .on_pick(move |pt, commit, _, cx| {
                                 let _ = entity.update(cx, |s, cx| {

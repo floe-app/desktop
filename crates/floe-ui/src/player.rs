@@ -30,12 +30,24 @@ impl Studio {
         self.play.is_some()
     }
 
+    /// Release any queued GPU textures owned by a finished or cancelled playback run.
+    fn release_play(play: Play, cx: &mut Context<Self>) {
+        if let Some(frame) = play.next {
+            cx.drop_image(frame.image, None);
+        }
+        while let Next::Frame(frame) = play.playback.next() {
+            cx.drop_image(frame.image, None);
+        }
+    }
+
     /// Space and the Play button. At the last kept frame, playing starts over.
     pub(super) fn toggle_play(&mut self, cx: &mut Context<Self>) {
         if self.opening {
             return;
         }
-        if self.play.take().is_none() {
+        if let Some(old) = self.play.take() {
+            Self::release_play(old, cx);
+        } else {
             self.exit_cut_mode(cx);
             let segments = self.kept_segments();
             if let (Some(&(first_s, _)), Some(&(_, last_e)), Some(playhead)) =
@@ -50,9 +62,11 @@ impl Studio {
         cx.notify();
     }
 
-    /// Stop playing; the frame on screen stays.
-    pub(super) fn pause(&mut self) {
-        self.play = None;
+    /// Stop playing and return any buffered frames' GPU textures; the frame on screen stays.
+    pub(super) fn pause(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.play.take() {
+            Self::release_play(old, cx);
+        }
     }
 
     /// Play from the playhead with the current look and size, replacing any run.
@@ -63,6 +77,9 @@ impl Studio {
         if self.busy() || self.opening || playhead.last() == 0 || self.blocking_problem().is_some()
         {
             return;
+        }
+        if let Some(old) = self.play.take() {
+            Self::release_play(old, cx);
         }
         let area = self.still_size;
         let playback = Playback::start(&dir, &self.scene(), playhead.time(), area, move |frame| {
@@ -142,7 +159,9 @@ impl Studio {
         match ended {
             None => true,
             Some(failure) => {
-                self.play = None;
+                if let Some(old) = self.play.take() {
+                    Self::release_play(old, cx);
+                }
                 if let Some(e) = failure {
                     self.message = Notice::error(format!("Playback stopped: {e}"));
                 }

@@ -38,7 +38,7 @@ pub(super) fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> std::io::Result<
 }
 impl Studio {
     pub(super) fn clear_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.pause();
+        self.pause(cx);
         if let Some(old) = self.review.take() {
             cx.drop_image(old.image, Some(w))
         }

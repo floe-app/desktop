@@ -373,9 +373,14 @@ impl Studio {
     }
 
     fn begin_scrollbar_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if self.busy() || self.opening {
+            return;
+        }
         let Some(bounds) = self.timeline_viewport else {
             return;
         };
+        self.zoom_hover_t = None;
+        self.clip_hover_t = None;
         let vp: f32 = bounds.size.width.into();
         let rel_x: f32 = (x - bounds.origin.x).into();
         let (thumb_left, thumb_w) = scrollbar_thumb(self.timeline_scroll_x, vp, self.timeline_zoom);
@@ -393,9 +398,14 @@ impl Studio {
     }
 
     fn begin_middle_pan(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if max_scroll_x(self.timeline_viewport_px(), self.timeline_zoom) <= 0.0 {
+        if self.busy()
+            || self.opening
+            || max_scroll_x(self.timeline_viewport_px(), self.timeline_zoom) <= 0.0
+        {
             return;
         }
+        self.zoom_hover_t = None;
+        self.clip_hover_t = None;
         self.timeline_pan = Some(TimelinePan::MiddleDrag {
             start_x: f32::from(x),
             start_scroll: self.timeline_scroll_x,
@@ -531,27 +541,56 @@ impl Studio {
     }
 
     /// Set the kept span to `start..end` seconds; a span that covers the whole take
-    /// clears the trim. The playhead moves inside it.
+    /// clears the trim. Rejects candidate trims that would leave less than
+    /// `Scene::MIN_KEPT` after interior cuts so cut-out regions never resurface.
     fn set_trim(&mut self, start: f64, end: f64) {
         let Some(playhead) = self.playhead else {
             return;
         };
         let duration = playhead.duration();
         let frame = 1. / f64::from(playhead.fps());
-        self.scene.trim = if start <= frame && end >= duration - frame {
+        let next_trim = if start <= frame && end >= duration - frame {
             None
         } else {
-            Some(floe_core::Trim { start, end })
+            let probe = Scene {
+                trim: Some(floe_core::Trim { start, end }),
+                ..Scene::default()
+            };
+            let (s, e) = probe.kept(duration);
+            Some(floe_core::Trim { start: s, end: e })
         };
-        // Clamp through the scene's own rules, so what is shown is what exports.
-        if self.scene.trim.is_some() {
-            let (start, end) = self.scene.kept(duration);
-            self.scene.trim = Some(floe_core::Trim { start, end });
+        if !self.scene.cuts.is_empty() {
+            let candidate_kept = match next_trim {
+                Some(t) => (t.start, t.end),
+                None => (0., duration),
+            };
+            let span = (candidate_kept.1 - candidate_kept.0).max(0.);
+            let removed: f64 = self
+                .scene
+                .cuts
+                .iter()
+                .map(|c| {
+                    let s = c.start.clamp(candidate_kept.0, candidate_kept.1);
+                    let e = c.end.clamp(s, candidate_kept.1);
+                    (e - s).max(0.)
+                })
+                .sum();
+            let min_kept = Scene::MIN_KEPT.min(span);
+            if span - removed + 1e-6 < min_kept {
+                return;
+            }
         }
+        self.scene.trim = next_trim;
     }
 
-    /// Save the trim with the rest of the look, as one step that can be undone.
+    /// Save the trim with the rest of the look, pruning cuts that fell completely
+    /// outside the committed trim so stale cuts never linger on disk.
     fn save_trim(&mut self, cx: &mut Context<Self>) {
+        if let Some(kept) = self.kept()
+            && !self.scene.cuts.is_empty()
+        {
+            self.scene.cuts = floe_core::normalize_cuts(self.scene.cuts.clone(), kept);
+        }
         self.commit_scene(cx);
         cx.notify();
     }
@@ -638,7 +677,7 @@ impl Studio {
         }
         self.selected_zoom = None;
         if self.playing() {
-            self.pause();
+            self.pause(cx);
             self.resume_after_scrub = true;
         }
         self.scrubbing = true;
@@ -901,7 +940,7 @@ impl Studio {
     /// with `timeline_zoom` inside a clipped viewport with wheel/trackpad scrolling,
     /// cursor-anchored Ctrl+Scroll zooming, middle-click drag panning, playhead
     /// auto-follow and a sleek draggable horizontal scrollbar when zoomed past 1×.
-    pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let playhead = self.playhead?;
         let band = col()
             .id("timeline-band")
@@ -934,10 +973,8 @@ impl Studio {
                         .child(div().w_full().h(px(size::RULER)).flex_none())
                         .child(lane(size::CLIP))
                         .child(lane(size::LANE)),
-                )
-                .into_any_element(),
-            )
-            .map(|el| div().w_full().child(el));
+                ),
+            );
         }
         let duration = playhead.duration().max(f64::EPSILON);
         let at = move |t: f64| relative((t / duration).clamp(0., 1.) as f32);
@@ -1160,7 +1197,7 @@ impl Studio {
             .child(viewport)
             .child(scrollbar);
 
-        Some(div().w_full().flex_none().child(band))
+        Some(band)
     }
 
     /// Time labels every step that leaves room for one, with unlabelled ticks between.
@@ -1335,10 +1372,10 @@ impl Studio {
                             "Trim the start".to_owned(),
                             "Drag to trim the start",
                             Some("i"),
-                            Box::new(|s, _, _, _| {
+                            Box::new(|s, _, _, cx| {
                                 if !s.busy() && !s.opening {
                                     if s.playing() {
-                                        s.pause();
+                                        s.pause(cx);
                                     }
                                     s.trimming = Some(TrimEdge::Start);
                                 }
@@ -1371,10 +1408,10 @@ impl Studio {
                             "Trim the end".to_owned(),
                             "Drag to trim the end",
                             Some("o"),
-                            Box::new(|s, _, _, _| {
+                            Box::new(|s, _, _, cx| {
                                 if !s.busy() && !s.opening {
                                     if s.playing() {
-                                        s.pause();
+                                        s.pause(cx);
                                     }
                                     s.trimming = Some(TrimEdge::End);
                                 }
@@ -1703,8 +1740,10 @@ impl Studio {
             .collect();
 
         if self.zooms.is_empty() {
+            let show_hint =
+                hover_ghost.is_none() && self.timeline_zoom <= TIMELINE_ZOOM_MIN + 0.001;
             return lane
-                .when(hover_ghost.is_none(), |el| {
+                .when(show_hint, |el| {
                     el.child(
                         div()
                             .size_full()

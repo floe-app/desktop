@@ -65,6 +65,9 @@ impl RenderOnce for TargetPad {
         });
         let bounds_ref = bounds_state.read(cx).clone();
         let dragging_ref = dragging_state.read(cx).clone();
+        if self.disabled {
+            *dragging_ref.borrow_mut() = false;
+        }
 
         let probe_bounds = bounds_ref.clone();
         let probe = gpui::canvas(

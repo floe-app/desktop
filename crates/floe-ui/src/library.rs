@@ -122,8 +122,13 @@ impl Studio {
         let paths = match scan(&self.settings) {
             Ok(paths) => paths,
             Err(e) => {
-                // List nothing rather than the takes of a folder that is no longer chosen.
-                self.takes.clear();
+                // List nothing rather than the takes of a folder that is no longer chosen,
+                // returning every thumbnail's GPU texture first.
+                for gone in std::mem::take(&mut self.takes) {
+                    if let Some(image) = gone.thumb {
+                        cx.drop_image(image, None);
+                    }
+                }
                 self.take = None;
                 self.output = None;
                 self.unreadable = true;
@@ -332,12 +337,7 @@ impl Studio {
         self.pointer = None;
         self.zooms.clear();
         self.selected_zoom = None;
-        self.zoom_drag = None;
-        self.zoom_hover_t = None;
-        self.cut_mode = false;
-        self.cut_pending_start = None;
-        self.cut_drag = None;
-        self.clip_hover_t = None;
+        self.clear_timeline_interactions();
         self.reset_timeline_zoom(w, cx);
         // Any read still under way is now stale, including one for this same take
         // when the selection went A, B, A: it must not land after this one.
