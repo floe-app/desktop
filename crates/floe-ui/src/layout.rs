@@ -57,7 +57,7 @@ mod tests {
         let panels = size::SIDEBAR + size::INSPECTOR + size::RAIL;
         let frame = size::WINDOW_MIN_W - panels - 5. * space::S;
         assert_eq!(frame, size::FRAME_MIN_W);
-        assert_eq!(size::WINDOW_MIN_W, 1008.);
+        assert_eq!(size::WINDOW_MIN_W, 1000.);
         // A 16:9 take fills the frame area's width at its smallest.
         assert_eq!(size::CANVAS_MIN, size::FRAME_MIN_W * 9. / 16.);
     }

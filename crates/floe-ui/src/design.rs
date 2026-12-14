@@ -208,9 +208,9 @@ pub mod size {
     pub const NOTICE: f32 = 400.;
     /// Width of the inspector panel, without its rail.
     pub const INSPECTOR: f32 = 272.;
-    /// Width of the rail on the left of the inspector: one `CONTROL` square with
-    /// `space::XS` on either side, leaving room for the right-edge active marker.
-    pub const RAIL: f32 = CONTROL + space::S;
+    /// Width of the rail on the left of the inspector: one `CONTROL` square, sitting
+    /// directly on the canvas with `space::S` gaps to the frame and inspector.
+    pub const RAIL: f32 = CONTROL;
     /// One background swatch in the inspector.
     pub const SWATCH: f32 = 40.;
     /// Height of a choice in a segmented control, such as an export's format.
@@ -578,15 +578,14 @@ mod tests {
     }
 
     /// The selected take is filled with Selected on a panel's Surface; the selected
-    /// rail tab draws its accent icon and marker directly on Canvas (and Hover while
-    /// pointed at).
+    /// rail tab draws its accent icon directly on Canvas (and Hover while pointed at).
     #[test]
     fn what_is_selected_stays_readable() {
         let selected = over(Selected, opaque(Surface));
         for fg in [Text, TextMuted] {
             assert_ratio(fg, selected, 4.5, "on Selected over Surface");
         }
-        assert_ratio(Accent, opaque(Canvas), 3., "page icon and marker on Canvas");
+        assert_ratio(Accent, opaque(Canvas), 3., "page icon on Canvas");
         assert_ratio(AccentHover, opaque(Hover), 3., "hovered page icon on Hover");
     }
 
