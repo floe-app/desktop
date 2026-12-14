@@ -5,27 +5,54 @@ use super::*;
 use crate::settings::{FRAME_RATES, Quality, Resolution};
 use serde::Serialize;
 
-/// The kind of file an export writes. MP4 (H.264 with AAC audio) is the only one so
-/// far; the choice is stored so other formats can join without changing the settings
-/// file or the record.
+/// Frame rates offered for GIF exports. GIF stores delays in 10 ms centiseconds, so
+/// 10, 15, 20 and 30 fps keep smooth pacing without oversized files.
+pub const GIF_FRAME_RATES: [u32; 4] = [10, 15, 20, 30];
+
+/// Highest frame rate exported to GIF.
+const GIF_MAX_FPS: u32 = 30;
+/// Default GIF frame rate when no explicit rate is chosen (`fps: None`).
+const GIF_DEFAULT_FPS: u32 = 15;
+
+/// The kind of file an export writes: MP4 (H.264 with AAC audio) or an animated GIF
+/// encoded with an adaptive palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportFormat {
     #[default]
     Mp4,
+    Gif,
 }
+
 impl ExportFormat {
-    pub const ALL: [Self; 1] = [Self::Mp4];
+    pub const ALL: [Self; 2] = [Self::Mp4, Self::Gif];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Mp4 => "MP4",
+            Self::Gif => "GIF",
         }
     }
+
     /// The published file's name in its render folder.
-    pub(super) fn file_name(self) -> &'static str {
+    pub fn file_name(self) -> &'static str {
         match self {
             Self::Mp4 => "Floe.mp4",
+            Self::Gif => "Floe.gif",
         }
+    }
+
+    /// Temporary file written before validation and atomic rename.
+    pub(super) fn partial_file_name(self) -> &'static str {
+        match self {
+            Self::Mp4 => "render.partial.mp4",
+            Self::Gif => "render.partial.gif",
+        }
+    }
+
+    /// Whether this container carries a microphone audio stream.
+    pub fn supports_audio(self) -> bool {
+        matches!(self, Self::Mp4)
     }
 }
 
@@ -38,9 +65,11 @@ pub struct ExportOptions {
     /// Largest output size. The take is fitted inside and never upscaled.
     pub size: Resolution,
     pub quality: Quality,
-    /// Frames per second, capped at the take's own rate. `None` keeps the take's rate.
+    /// Frames per second, capped at the take's own rate (and 30 fps for GIF).
+    /// `None` keeps the take's rate for MP4, or 15 fps (capped at take rate) for GIF.
     pub fps: Option<u32>,
 }
+
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
@@ -51,6 +80,7 @@ impl Default for ExportOptions {
         }
     }
 }
+
 impl ExportOptions {
     /// What these options make of a take whose source is `source` pixels and was
     /// recorded at `take_fps` frames per second.
@@ -64,28 +94,75 @@ impl ExportOptions {
             quality: self.quality,
         }
     }
+
+    /// The resolution button these options correspond to for a take of `source`
+    /// pixels: presets that do not downscale `source` resolve to [`Resolution::Native`].
+    pub fn effective_size(&self, source: (u32, u32)) -> Resolution {
+        if export_resolutions(source).contains(&self.size) {
+            self.size
+        } else {
+            Resolution::Native
+        }
+    }
+
     /// The frame rate these options give a take recorded at `take_fps`: the one
-    /// chosen, never above the take's.
+    /// chosen, never above the take's (and capped at 30 fps for GIF).
     pub fn frame_rate(&self, take_fps: u32) -> u32 {
         let take_fps = take_fps.max(1);
-        self.fps.map_or(take_fps, |f| f.clamp(1, take_fps))
+        match self.format {
+            ExportFormat::Mp4 => self.fps.map_or(take_fps, |f| f.clamp(1, take_fps)),
+            ExportFormat::Gif => {
+                let cap = take_fps.min(GIF_MAX_FPS);
+                self.fps
+                    .map_or(GIF_DEFAULT_FPS.min(cap), |f| f.clamp(1, cap))
+            }
+        }
     }
-    /// Replace a frame rate edited by hand that is not one of [`FRAME_RATES`] with
-    /// the take's own.
+
+    /// Replace a frame rate edited by hand that is not one of the known export rates
+    /// with `None`.
     pub(crate) fn sanitized(mut self) -> Self {
-        if self.fps.is_some_and(|f| !FRAME_RATES.contains(&f)) {
+        if self
+            .fps
+            .is_some_and(|f| !FRAME_RATES.contains(&f) && !GIF_FRAME_RATES.contains(&f))
+        {
             self.fps = None;
         }
         self
     }
 }
 
-/// The frame rates an export of a take recorded at `take_fps` can have: the capture
-/// rates below it, then the take's own rate. Exports never add frames.
+/// The resolutions an export of a take of `source` pixels can meaningfully choose:
+/// every standard preset that strictly downscales the recording, followed by
+/// [`Resolution::Native`]. Sizes larger than the recording are omitted because
+/// Floe never upscales.
+pub fn export_resolutions(source: (u32, u32)) -> Vec<Resolution> {
+    let native = render::output_size(source.0, source.1, None);
+    let mut choices: Vec<Resolution> = Resolution::ALL
+        .into_iter()
+        .filter(|&r| {
+            r.bounds().is_some() && render::output_size(source.0, source.1, r.bounds()) != native
+        })
+        .collect();
+    choices.push(Resolution::Native);
+    choices
+}
+
+/// The MP4 frame rates an export of a take recorded at `take_fps` can have: the
+/// capture rates below it, then the take's own rate. Exports never add frames.
 pub fn export_frame_rates(take_fps: u32) -> Vec<u32> {
-    let take_fps = take_fps.max(1);
-    let mut rates: Vec<u32> = FRAME_RATES.into_iter().filter(|&f| f < take_fps).collect();
-    rates.push(take_fps);
+    export_frame_rates_for(ExportFormat::Mp4, take_fps)
+}
+
+/// The frame rates an export in `format` of a take recorded at `take_fps` can have.
+/// Never adds frames above `take_fps`, and caps GIF at 30 fps.
+pub fn export_frame_rates_for(format: ExportFormat, take_fps: u32) -> Vec<u32> {
+    let (presets, cap): (&[u32], u32) = match format {
+        ExportFormat::Mp4 => (&FRAME_RATES, take_fps.max(1)),
+        ExportFormat::Gif => (&GIF_FRAME_RATES, take_fps.clamp(1, GIF_MAX_FPS)),
+    };
+    let mut rates: Vec<u32> = presets.iter().copied().filter(|&f| f < cap).collect();
+    rates.push(cap);
     rates
 }
 
@@ -99,6 +176,43 @@ pub struct ExportPlan {
     pub height: u32,
     pub fps: u32,
     pub quality: Quality,
+}
+
+impl ExportPlan {
+    /// Approximate output file size in bytes for a typical screen recording of
+    /// `duration_s` seconds. Used as a UI preview so users can see the size tradeoff
+    /// between formats, sizes, frame rates and quality levels before exporting.
+    pub fn estimated_bytes(self, duration_s: f64, has_audio: bool) -> u64 {
+        if !duration_s.is_finite() || duration_s <= 0.0 {
+            return 0;
+        }
+        let pixels = (f64::from(self.width) * f64::from(self.height)) / (1920.0 * 1080.0);
+        let fps_factor = f64::from(self.fps.max(1));
+        let video_bytes_per_sec = match self.format {
+            ExportFormat::Mp4 => {
+                // Typical H.264 screen recording at 1080p30: ~1.1 / 2.2 / 4.2 Mbps.
+                let base_kbps = match self.quality {
+                    Quality::Standard => 1_100.0,
+                    Quality::High => 2_200.0,
+                    Quality::Maximum => 4_200.0,
+                };
+                let scaled_kbps = base_kbps * pixels.powf(0.85) * (fps_factor / 30.0).powf(0.55);
+                let audio_kbps = if has_audio { 160.0 } else { 0.0 };
+                (scaled_kbps + audio_kbps) * 1_000.0 / 8.0
+            }
+            ExportFormat::Gif => {
+                // Palette-dithered GIF at 1080p15: ~5.5 / 9.0 / 13.5 Mbps.
+                let base_kbps = match self.quality {
+                    Quality::Standard => 5_500.0,
+                    Quality::High => 9_000.0,
+                    Quality::Maximum => 13_500.0,
+                };
+                let scaled_kbps = base_kbps * pixels.powf(0.9) * (fps_factor / 15.0).powf(0.75);
+                scaled_kbps * 1_000.0 / 8.0
+            }
+        };
+        (video_bytes_per_sec * duration_s).round().max(0.0) as u64
+    }
 }
 
 /// The record beside an export's file: what it was made from and by which version of
@@ -200,6 +314,34 @@ mod tests {
     }
 
     #[test]
+    fn export_resolutions_omit_presets_that_would_upscale_or_duplicate_native() {
+        assert_eq!(export_resolutions((1280, 720)), [Resolution::Native]);
+        assert_eq!(
+            export_resolutions((1920, 1080)),
+            [Resolution::P720, Resolution::Native]
+        );
+        assert_eq!(
+            export_resolutions((2560, 1440)),
+            [Resolution::P720, Resolution::P1080, Resolution::Native]
+        );
+        assert_eq!(
+            export_resolutions((3840, 2160)),
+            [
+                Resolution::P720,
+                Resolution::P1080,
+                Resolution::P1440,
+                Resolution::Native,
+            ]
+        );
+        let p1440 = ExportOptions {
+            size: Resolution::P1440,
+            ..ExportOptions::default()
+        };
+        assert_eq!(p1440.effective_size((1920, 1080)), Resolution::Native);
+        assert_eq!(p1440.effective_size((3840, 2160)), Resolution::P1440);
+    }
+
+    #[test]
     fn options_that_resolve_alike_make_the_same_plan() {
         let wide = ExportOptions {
             size: Resolution::P1440,
@@ -213,11 +355,54 @@ mod tests {
     }
 
     #[test]
-    fn frame_rates_stop_at_the_take_rate() {
+    fn frame_rates_stop_at_the_take_rate_and_cap_gif_at_30() {
         assert_eq!(export_frame_rates(60), [15, 24, 30, 60]);
         assert_eq!(export_frame_rates(30), [15, 24, 30]);
         assert_eq!(export_frame_rates(25), [15, 24, 25]);
         assert_eq!(export_frame_rates(10), [10]);
+        assert_eq!(
+            export_frame_rates_for(ExportFormat::Gif, 60),
+            [10, 15, 20, 30]
+        );
+        assert_eq!(
+            export_frame_rates_for(ExportFormat::Gif, 24),
+            [10, 15, 20, 24]
+        );
+        let gif = ExportOptions {
+            format: ExportFormat::Gif,
+            fps: None,
+            ..ExportOptions::default()
+        };
+        assert_eq!(gif.frame_rate(60), 15);
+        assert_eq!(gif.frame_rate(10), 10);
+    }
+
+    #[test]
+    fn size_estimates_order_formats_sizes_and_qualities_sensibly() {
+        let make = |format, size, quality| {
+            ExportOptions {
+                format,
+                size,
+                quality,
+                fps: Some(15),
+            }
+            .plan((1920, 1080), 60)
+            .estimated_bytes(10.0, false)
+        };
+        let std = make(ExportFormat::Mp4, Resolution::P1080, Quality::Standard);
+        let high = make(ExportFormat::Mp4, Resolution::P1080, Quality::High);
+        let max = make(ExportFormat::Mp4, Resolution::P1080, Quality::Maximum);
+        let small = make(ExportFormat::Mp4, Resolution::P720, Quality::High);
+        let gif = make(ExportFormat::Gif, Resolution::P1080, Quality::High);
+        assert!(std < high && high < max);
+        assert!(small < high);
+        assert!(gif > high);
+        assert_eq!(
+            ExportOptions::default()
+                .plan((1920, 1080), 30)
+                .estimated_bytes(0.0, true),
+            0
+        );
     }
 
     #[test]
@@ -249,6 +434,12 @@ mod tests {
             ..ExportOptions::default()
         };
         assert_eq!(fine.sanitized(), fine);
+        let gif_rate = ExportOptions {
+            format: ExportFormat::Gif,
+            fps: Some(10),
+            ..ExportOptions::default()
+        };
+        assert_eq!(gif_rate.sanitized(), gif_rate);
     }
 
     /// A render folder as an export leaves it: the record and, unless `published` is
@@ -258,7 +449,7 @@ mod tests {
         fs::create_dir_all(&job).unwrap();
         write_record(&job, plan, scene).unwrap();
         if published {
-            fs::write(job.join("Floe.mp4"), b"mp4").unwrap();
+            fs::write(job.join(plan.format.file_name()), b"out").unwrap();
         }
     }
 
@@ -297,6 +488,10 @@ mod tests {
         };
         assert_eq!(newest_matching(&renders, plan, &padded), None);
         for other in [
+            ExportPlan {
+                format: ExportFormat::Gif,
+                ..plan
+            },
             ExportPlan { fps: 24, ..plan },
             ExportPlan {
                 width: 1280,

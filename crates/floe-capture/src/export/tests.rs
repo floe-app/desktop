@@ -491,6 +491,42 @@ fn an_export_below_the_take_rate_keeps_its_length_with_fewer_frames() {
 }
 
 #[test]
+fn export_gif_writes_valid_gif_and_matches_existing_export() {
+    let take = TestTake::new("gif");
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=160x90:rate=30:duration=0.6")
+            .args(["-c:v", "ffv1", "-threads", "1", "source.mkv"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let options = ExportOptions {
+        format: ExportFormat::Gif,
+        size: crate::Resolution::Native,
+        quality: crate::Quality::High,
+        fps: Some(15),
+    };
+    let look = Scene::default();
+    assert_eq!(existing_export(&take.0, &look, &options).unwrap(), None);
+    let output = render::export_as(&take.0, None, &options, |_| ControlFlow::Continue(())).unwrap();
+    assert_eq!(
+        output.file_name().and_then(|n| n.to_str()),
+        Some("Floe.gif")
+    );
+    let bytes = fs::read(&output).unwrap();
+    assert!(bytes.starts_with(b"GIF89a"), "expected GIF89a header");
+    assert_eq!(
+        existing_export(&take.0, &look, &options).unwrap(),
+        Some(output.clone())
+    );
+    let (_, render) = take.logs(output.parent().unwrap(), "export_status=success");
+    assert!(render.contains("output=Floe.gif codec=gif "), "{render}");
+}
+
+#[test]
 fn an_export_leaves_a_record_that_finds_it_again() {
     let take = TestTake::new("record");
     assert!(

@@ -55,7 +55,7 @@ struct JobLog {
     stream: StreamTimes,
 }
 impl JobLog {
-    fn open(job: &Path) -> io::Result<Self> {
+    fn open(job: &Path, format: ExportFormat) -> io::Result<Self> {
         let open = |name| {
             fs::File::options()
                 .create_new(true)
@@ -68,9 +68,14 @@ impl JobLog {
             decode,
             "floe decode: source=source.mkv stream=v:0 format=rgba"
         )?;
+        let (codec, pix_fmt) = match format {
+            ExportFormat::Mp4 => ("libx264", "yuv420p"),
+            ExportFormat::Gif => ("gif", "rgba"),
+        };
         writeln!(
             render,
-            "floe render: output=Floe.mp4 codec=libx264 format=yuv420p"
+            "floe render: output={} codec={codec} format={pix_fmt}",
+            format.file_name()
         )?;
         Ok(Self {
             decode,
@@ -165,6 +170,21 @@ pub(super) fn x264_args(quality: Quality) -> Vec<String> {
     .collect()
 }
 
+/// FFmpeg adaptive-palette filtergraph for a GIF export at `quality`.
+pub(super) fn gif_filter(quality: Quality) -> &'static str {
+    match quality {
+        Quality::Standard => {
+            "split[s0][s1];[s0]palettegen=max_colors=128:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle"
+        }
+        Quality::High => {
+            "split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=2:diff_mode=rectangle"
+        }
+        Quality::Maximum => {
+            "split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=floyd_steinberg:diff_mode=rectangle"
+        }
+    }
+}
+
 /// How the 4:2:0 frames sent to the encoder are coded.
 const COLOUR_TAGS: [&str; 8] = [
     "-color_range",
@@ -190,7 +210,7 @@ fn attempt(
     }
     let start = Instant::now();
     let job = fresh_dir(&dir.join("renders"))?;
-    let mut log = JobLog::open(&job)?;
+    let mut log = JobLog::open(&job, options.format)?;
     let result = render(dir, &job, override_scene, options, &mut log, on_progress);
     if let Err(e) = &result
         && e.kind() == io::ErrorKind::Interrupted
@@ -247,7 +267,14 @@ fn render(
     // they move as they do in the studio.
     let rate = plan.fps;
     let fps = f64::from(rate);
-    let encoder_args = x264_args(plan.quality);
+    let has_audio = src.audio && plan.format.supports_audio();
+    let encoder_args: Vec<String> = match plan.format {
+        ExportFormat::Mp4 => x264_args(plan.quality),
+        ExportFormat::Gif => ["-vf", gif_filter(plan.quality), "-loop", "0", "-f", "gif"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    };
     // A trimmed take keeps only its span of the source; the camera and pointer are
     // still planned over the whole take, so a zoom that crosses a cut looks the
     // same as in the studio.
@@ -268,8 +295,7 @@ fn render(
     )?;
     writeln!(
         log.render,
-        "floe render: size={dims} fps={rate} take_fps={take_rate} audio={} expected_frames_approx={expected} args={}",
-        src.audio,
+        "floe render: size={dims} fps={rate} take_fps={take_rate} audio={has_audio} expected_frames_approx={expected} args={}",
         encoder_args.join(" ")
     )?;
     let motion = Motion::new(
@@ -284,7 +310,8 @@ fn render(
     let layout =
         FrameLayout::new(w as usize, h as usize, &scene).with_source(dw as usize, dh as usize);
     log.stage = "start_decoder";
-    let partial = job.join("render.partial.mp4");
+    let partial_name = plan.format.partial_file_name();
+    let partial = job.join(partial_name);
     let mut decoder = program("ffmpeg");
     #[cfg(windows)]
     {
@@ -325,46 +352,74 @@ fn render(
     );
     log.stage = "start_encoder";
     let mut encoder = program("ffmpeg");
-    encoder
-        .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "yuv420p"])
-        .args(COLOUR_TAGS)
-        .args(["-video_size", &dims, "-framerate", &rate.to_string()])
-        .args(["-i", "pipe:0"]);
-    if src.audio {
-        // The microphone track is re-encoded from the untouched source next to the take.
-        encoder
-            .args(cut.iter().flatten())
-            .args(["-i", "../../source.mkv", "-map", "0:v:0", "-map", "1:a:0"])
-            .args(["-c:a", "aac", "-b:a", "160k"]);
-    } else {
-        encoder.arg("-an");
+    match plan.format {
+        ExportFormat::Mp4 => {
+            encoder
+                .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "yuv420p"])
+                .args(COLOUR_TAGS)
+                .args(["-video_size", &dims, "-framerate", &rate.to_string()])
+                .args(["-i", "pipe:0"]);
+            if has_audio {
+                // The microphone track is re-encoded from the untouched source next to the take.
+                encoder
+                    .args(cut.iter().flatten())
+                    .args(["-i", "../../source.mkv", "-map", "0:v:0", "-map", "1:a:0"])
+                    .args(["-c:a", "aac", "-b:a", "160k"]);
+            } else {
+                encoder.arg("-an");
+            }
+            encoder
+                .args(&encoder_args)
+                .args(["-movflags", "+faststart"]);
+        }
+        ExportFormat::Gif => {
+            encoder
+                .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "rgba"])
+                .args(["-video_size", &dims, "-framerate", &rate.to_string()])
+                .args(["-i", "pipe:0", "-an"])
+                .args(&encoder_args);
+        }
     }
     let mut encode = Process(
         encoder
-            .args(&encoder_args)
-            .args(["-movflags", "+faststart"])
             .current_dir(job)
-            .arg("render.partial.mp4")
+            .arg(partial_name)
             .stdin(Stdio::piped())
             .stderr(log.render.try_clone()?)
             .spawn()?,
     );
     log.stage = "stream";
     let (dw, dh, w, h) = (dw as usize, dh as usize, w as usize, h as usize);
-    // Composed in RGBA, then converted for the encoder; reused every frame.
-    let mut composed = vec![0; w * h * 4];
+    let out_len = match plan.format {
+        ExportFormat::Mp4 => yuv::frame_len(w, h),
+        ExportFormat::Gif => w * h * 4,
+    };
+    // Composed in RGBA, then converted to 4:2:0 for MP4 or written directly for GIF.
+    let mut composed = if plan.format == ExportFormat::Mp4 {
+        vec![0; w * h * 4]
+    } else {
+        Vec::new()
+    };
     let streamed = stream(
         decode.0.stdout.take().unwrap(),
         encode.0.stdin.take().unwrap(),
-        (dw * dh * 4, yuv::frame_len(w, h)),
+        (dw * dh * 4, out_len),
         |index, frame, out| {
             let t = kept_from + index as f64 / fps;
             let start = Instant::now();
-            layout.compose_frame(frame, &motion, t, scene.cursor.size, &mut composed);
-            let composed_at = Instant::now();
-            yuv::from_rgba(&composed, w, h, out);
-            log.compose_time += composed_at - start;
-            log.convert_time += composed_at.elapsed();
+            match plan.format {
+                ExportFormat::Mp4 => {
+                    layout.compose_frame(frame, &motion, t, scene.cursor.size, &mut composed);
+                    let composed_at = Instant::now();
+                    yuv::from_rgba(&composed, w, h, out);
+                    log.compose_time += composed_at - start;
+                    log.convert_time += composed_at.elapsed();
+                }
+                ExportFormat::Gif => {
+                    layout.compose_frame(frame, &motion, t, scene.cursor.size, out);
+                    log.compose_time += start.elapsed();
+                }
+            }
             log.decoded = index + 1;
             log.submitted = index + 1;
             on_progress(ExportProgress {

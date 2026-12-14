@@ -196,7 +196,7 @@ impl Studio {
             return None;
         }
         let tip = if self.output.is_some() {
-            "Show the MP4 in its folder"
+            "Show the export in its folder"
         } else {
             "Show the source in its folder"
         };

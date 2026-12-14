@@ -190,6 +190,7 @@ fn choice_row(name: &'static str, note: impl Into<SharedString>, choices: Statef
 fn format_note(format: ExportFormat) -> &'static str {
     match format {
         ExportFormat::Mp4 => "H.264 video. Plays almost anywhere.",
+        ExportFormat::Gif => "Looping animation with adaptive palette.",
     }
 }
 

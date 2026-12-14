@@ -261,7 +261,7 @@ impl Studio {
                 match result {
                     Ok(p) => {
                         s.output = Some(p);
-                        s.message = Notice::info("MP4 exported.")
+                        s.message = Notice::info(format!("{} exported.", options.format.label()))
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                         s.message = Notice::info("Export cancelled.")
