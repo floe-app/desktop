@@ -181,42 +181,186 @@ fn tick_label(time: f64, step: f64) -> String {
     }
 }
 
+/// Active drag panning the zoomed timeline horizontally.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum TimelinePan {
+    /// Dragging the horizontal scrollbar thumb (`grab_offset` inside the thumb).
+    Scrollbar { grab_offset: f32 },
+    /// Dragging with the middle mouse button directly on the timeline.
+    MiddleDrag { start_x: f32, start_scroll: f32 },
+}
+
+/// Minimum visible width of the horizontal scrollbar thumb so it stays easy to grab
+/// even at maximum `8×` timeline zoom.
+const SCROLLBAR_MIN_THUMB: f32 = 32.;
+/// Height of the sleek horizontal scrollbar shown under the zoom lane when zoomed in.
+const SCROLLBAR_H: f32 = 6.;
+
+/// Maximum horizontal scroll offset in logical pixels for `viewport_px` at `zoom`.
+fn max_scroll_x(viewport_px: f32, zoom: f32) -> f32 {
+    if viewport_px <= 0.0 || zoom <= TIMELINE_ZOOM_MIN + 1e-4 {
+        0.0
+    } else {
+        (viewport_px * (zoom - 1.0)).max(0.0)
+    }
+}
+
 /// Computes the non-negative horizontal scroll distance (in logical pixels) that
 /// keeps the playhead fraction `playhead_frac` centred inside `viewport_px` at
 /// horizontal magnification `zoom`, clamped cleanly to `[0, max_scroll]`.
 fn centered_scroll_x(viewport_px: f32, zoom: f32, playhead_frac: f32) -> f32 {
-    if viewport_px <= 0.0 || zoom <= TIMELINE_ZOOM_MIN + 1e-4 {
+    let max_scroll = max_scroll_x(viewport_px, zoom);
+    if max_scroll <= 0.0 {
         return 0.0;
     }
     let content = viewport_px * zoom;
-    let max_scroll = (content - viewport_px).max(0.0);
     (playhead_frac.clamp(0.0, 1.0) * content - viewport_px / 2.0).clamp(0.0, max_scroll)
 }
 
+/// Computes the new scroll offset after changing zoom from `old_zoom` to `new_zoom`
+/// while keeping the timestamp under `cursor_in_vp` stationary on screen.
+fn cursor_anchored_scroll_x(
+    old_scroll: f32,
+    viewport_px: f32,
+    old_zoom: f32,
+    new_zoom: f32,
+    cursor_in_vp: f32,
+) -> f32 {
+    let max_scroll = max_scroll_x(viewport_px, new_zoom);
+    if max_scroll <= 0.0 || old_zoom <= 0.0 {
+        return 0.0;
+    }
+    let cursor = cursor_in_vp.clamp(0.0, viewport_px);
+    let frac = ((old_scroll + cursor) / (viewport_px * old_zoom)).clamp(0.0, 1.0);
+    (frac * viewport_px * new_zoom - cursor).clamp(0.0, max_scroll)
+}
+
+/// Advances or rewinds `scroll_x` only when the playhead approaches or leaves the
+/// visible viewport window, keeping a comfortable margin from both edges.
+fn follow_playhead_scroll_x(scroll_x: f32, viewport_px: f32, zoom: f32, playhead_frac: f32) -> f32 {
+    let max_scroll = max_scroll_x(viewport_px, zoom);
+    if max_scroll <= 0.0 {
+        return 0.0;
+    }
+    let px_pos = playhead_frac.clamp(0.0, 1.0) * viewport_px * zoom;
+    let margin = (viewport_px * 0.12).min(48.0);
+    let scroll = scroll_x.clamp(0.0, max_scroll);
+    if px_pos < scroll + margin {
+        (px_pos - margin).clamp(0.0, max_scroll)
+    } else if px_pos > scroll + viewport_px - margin {
+        (px_pos - viewport_px + margin).clamp(0.0, max_scroll)
+    } else {
+        scroll
+    }
+}
+
+/// Horizontal scrollbar thumb `(left_px, width_px)` inside `viewport_px`.
+fn scrollbar_thumb(scroll_x: f32, viewport_px: f32, zoom: f32) -> (f32, f32) {
+    let max_scroll = max_scroll_x(viewport_px, zoom);
+    if viewport_px <= 0.0 || max_scroll <= 0.0 {
+        return (0.0, viewport_px.max(0.0));
+    }
+    let width = (viewport_px / zoom).clamp(SCROLLBAR_MIN_THUMB.min(viewport_px), viewport_px);
+    let travel = (viewport_px - width).max(0.0);
+    let ratio = (scroll_x / max_scroll).clamp(0.0, 1.0);
+    (ratio * travel, width)
+}
+
+/// Inverse of [`scrollbar_thumb`]: converts a dragged thumb left edge back to scroll X.
+fn scroll_from_thumb_left(thumb_left: f32, thumb_width: f32, viewport_px: f32, zoom: f32) -> f32 {
+    let max_scroll = max_scroll_x(viewport_px, zoom);
+    let travel = (viewport_px - thumb_width).max(0.0);
+    if max_scroll <= 0.0 || travel <= 0.0 {
+        return 0.0;
+    }
+    (thumb_left.clamp(0.0, travel) / travel) * max_scroll
+}
+
 impl Studio {
+    fn timeline_viewport_px(&self) -> f32 {
+        self.timeline_viewport
+            .map_or(0.0, |b| f32::from(b.size.width))
+    }
+
+    fn playhead_frac(&self) -> f32 {
+        self.playhead
+            .map_or(0.0, |p| p.time() / p.duration().max(f64::EPSILON)) as f32
+    }
+
     /// Applies horizontal timeline zoom (`1.0..=8.0`), anchoring scroll around the
-    /// playhead so zooming in focuses right on the current frame.
+    /// playhead so zooming in via the slider focuses right on the current frame.
     pub(super) fn set_timeline_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         let zoom = zoom.clamp(TIMELINE_ZOOM_MIN, TIMELINE_ZOOM_MAX);
         if (zoom - self.timeline_zoom).abs() < 1e-4 {
             return;
         }
         self.timeline_zoom = zoom;
-        let frac = self
-            .playhead
-            .map_or(0.0, |p| p.time() / p.duration().max(f64::EPSILON)) as f32;
-        let scroll_x = centered_scroll_x(self.timeline_viewport_px, zoom, frac);
-        self.timeline_scroll
-            .set_offset(point(px(-scroll_x), Pixels::ZERO));
+        let vp = self.timeline_viewport_px();
+        self.timeline_scroll_x = centered_scroll_x(vp, zoom, self.playhead_frac());
         cx.notify();
+    }
+
+    /// Zooms the timeline anchored to the exact timestamp under window X coordinate
+    /// `cursor_x` (used for `Ctrl+Scroll`).
+    fn zoom_timeline_at_cursor(
+        &mut self,
+        next_zoom: f32,
+        cursor_x: Pixels,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = next_zoom.clamp(TIMELINE_ZOOM_MIN, TIMELINE_ZOOM_MAX);
+        if (next - self.timeline_zoom).abs() < 1e-4 {
+            return;
+        }
+        let vp = self.timeline_viewport_px();
+        let cursor_in_vp = self
+            .timeline_viewport
+            .map_or(vp / 2.0, |b| f32::from(cursor_x - b.origin.x));
+        self.timeline_scroll_x = cursor_anchored_scroll_x(
+            self.timeline_scroll_x,
+            vp,
+            self.timeline_zoom,
+            next,
+            cursor_in_vp,
+        );
+        self.timeline_zoom = next;
+        self.timeline_zoom_slider
+            .update(cx, |slider, cx| slider.set_value(next, w, cx));
+        cx.notify();
+    }
+
+    /// Scrolls the zoomed timeline horizontally by `delta_px` (positive moves right,
+    /// later in time).
+    fn scroll_timeline_by(&mut self, delta_px: f32, cx: &mut Context<Self>) {
+        let max_scroll = max_scroll_x(self.timeline_viewport_px(), self.timeline_zoom);
+        if max_scroll <= 0.0 {
+            return;
+        }
+        let next = (self.timeline_scroll_x + delta_px).clamp(0.0, max_scroll);
+        if (next - self.timeline_scroll_x).abs() > 0.25 {
+            self.timeline_scroll_x = next;
+            cx.notify();
+        }
+    }
+
+    /// Ensures the playhead stays comfortably inside the visible viewport when zoomed.
+    pub(super) fn keep_playhead_visible(&mut self) {
+        let vp = self.timeline_viewport_px();
+        self.timeline_scroll_x = follow_playhead_scroll_x(
+            self.timeline_scroll_x,
+            vp,
+            self.timeline_zoom,
+            self.playhead_frac(),
+        );
     }
 
     /// Resets horizontal timeline zoom back to `1×` (fit whole take) and syncs the
     /// transport bar slider.
     pub(super) fn reset_timeline_zoom(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.timeline_zoom = TIMELINE_ZOOM_MIN;
-        self.timeline_scroll
-            .set_offset(point(Pixels::ZERO, Pixels::ZERO));
+        self.timeline_scroll_x = 0.0;
+        self.timeline_pan = None;
         self.timeline_zoom_slider
             .update(cx, |s, cx| s.set_value(TIMELINE_ZOOM_MIN, w, cx));
         cx.notify();
@@ -226,6 +370,69 @@ impl Studio {
     pub(super) fn turn_timeline_zoom(&mut self, e: &SliderEvent, cx: &mut Context<Self>) {
         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = e;
         self.set_timeline_zoom(value.start(), cx);
+    }
+
+    fn begin_scrollbar_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(bounds) = self.timeline_viewport else {
+            return;
+        };
+        let vp: f32 = bounds.size.width.into();
+        let rel_x: f32 = (x - bounds.origin.x).into();
+        let (thumb_left, thumb_w) = scrollbar_thumb(self.timeline_scroll_x, vp, self.timeline_zoom);
+        let grab_offset = if rel_x >= thumb_left && rel_x <= thumb_left + thumb_w {
+            rel_x - thumb_left
+        } else {
+            // Clicked on the track outside the thumb: jump the thumb centre there.
+            let target_left = rel_x - thumb_w / 2.0;
+            self.timeline_scroll_x =
+                scroll_from_thumb_left(target_left, thumb_w, vp, self.timeline_zoom);
+            thumb_w / 2.0
+        };
+        self.timeline_pan = Some(TimelinePan::Scrollbar { grab_offset });
+        cx.notify();
+    }
+
+    fn begin_middle_pan(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if max_scroll_x(self.timeline_viewport_px(), self.timeline_zoom) <= 0.0 {
+            return;
+        }
+        self.timeline_pan = Some(TimelinePan::MiddleDrag {
+            start_x: f32::from(x),
+            start_scroll: self.timeline_scroll_x,
+        });
+        cx.notify();
+    }
+
+    fn drag_timeline_pan(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(pan) = self.timeline_pan else {
+            return;
+        };
+        let vp = self.timeline_viewport_px();
+        let max_scroll = max_scroll_x(vp, self.timeline_zoom);
+        let next = match pan {
+            TimelinePan::Scrollbar { grab_offset } => {
+                let Some(bounds) = self.timeline_viewport else {
+                    return;
+                };
+                let (_, thumb_w) = scrollbar_thumb(self.timeline_scroll_x, vp, self.timeline_zoom);
+                let rel_x: f32 = (x - bounds.origin.x).into();
+                scroll_from_thumb_left(rel_x - grab_offset, thumb_w, vp, self.timeline_zoom)
+            }
+            TimelinePan::MiddleDrag {
+                start_x,
+                start_scroll,
+            } => (start_scroll - (f32::from(x) - start_x)).clamp(0.0, max_scroll),
+        };
+        if (next - self.timeline_scroll_x).abs() > 0.25 {
+            self.timeline_scroll_x = next;
+            cx.notify();
+        }
+    }
+
+    fn finish_timeline_pan(&mut self, cx: &mut Context<Self>) {
+        if self.timeline_pan.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Put the playhead on a take just opened.
@@ -259,6 +466,7 @@ impl Studio {
         };
         let moved = playhead.step(if forward { frames } else { -frames });
         let moved = self.clamp_to_kept_dir(forward) || moved;
+        self.keep_playhead_visible();
         if moved || self.review.is_none() {
             self.show_still(cx);
         }
@@ -273,6 +481,7 @@ impl Studio {
         if let Some(playhead) = self.playhead.as_mut() {
             playhead.seek(time);
             self.clamp_to_kept();
+            self.keep_playhead_visible();
             self.show_still(cx);
             cx.notify();
         }
@@ -689,18 +898,20 @@ impl Studio {
 
     /// The timeline across the bottom of the window: the ruler, the clip and the
     /// zooms on one time scale, and the playhead through all three. Scales horizontally
-    /// with `timeline_zoom` inside a scrollable viewport while keeping drag coordinates
-    /// exact through the laid-out track bounds.
+    /// with `timeline_zoom` inside a clipped viewport with wheel/trackpad scrolling,
+    /// cursor-anchored Ctrl+Scroll zooming, middle-click drag panning, playhead
+    /// auto-follow and a sleek draggable horizontal scrollbar when zoomed past 1×.
     pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
         let band = col()
+            .id("timeline-band")
             .w_full()
             .h(px(size::TIMELINE))
             .flex_none()
             .border_t_1()
             .border_color(Tone::Border)
-            .pt(px(space::M))
-            .pb(px(space::L))
+            .pt(px(space::S))
+            .pb(px(space::XXS))
             .px(px(space::L));
         // While recording, the band keeps its height and its lanes, empty, where the
         // new take lands when it is saved; nothing of the take open before stays.
@@ -723,8 +934,10 @@ impl Studio {
                         .child(div().w_full().h(px(size::RULER)).flex_none())
                         .child(lane(size::CLIP))
                         .child(lane(size::LANE)),
-                ),
-            );
+                )
+                .into_any_element(),
+            )
+            .map(|el| div().w_full().child(el));
         }
         let duration = playhead.duration().max(f64::EPSILON);
         let at = move |t: f64| relative((t / duration).clamp(0., 1.) as f32);
@@ -734,9 +947,11 @@ impl Studio {
             move |bounds, _, cx| {
                 vp_entity
                     .update(cx, |s, cx| {
-                        let w: f32 = bounds.size.width.into();
-                        if (s.timeline_viewport_px - w).abs() > 0.5 {
-                            s.timeline_viewport_px = w;
+                        if s.timeline_viewport != Some(bounds) {
+                            let vp: f32 = bounds.size.width.into();
+                            s.timeline_viewport = Some(bounds);
+                            let max_s = max_scroll_x(vp, s.timeline_zoom);
+                            s.timeline_scroll_x = s.timeline_scroll_x.clamp(0.0, max_s);
                             cx.notify();
                         }
                     })
@@ -788,18 +1003,24 @@ impl Studio {
                     .rounded(px(4.))
                     .bg(Tone::Accent),
             );
-        let zoomed_width = (self.timeline_zoom > TIMELINE_ZOOM_MIN + 0.001
-            && self.timeline_viewport_px > 0.)
-            .then(|| (self.timeline_viewport_px * self.timeline_zoom).round());
+        let vp_px = self.timeline_viewport_px();
+        let is_zoomed = self.timeline_zoom > TIMELINE_ZOOM_MIN + 0.001 && vp_px > 0.;
+        let scroll_x = self
+            .timeline_scroll_x
+            .clamp(0.0, max_scroll_x(vp_px, self.timeline_zoom));
+        let zoomed_width = is_zoomed.then(|| (vp_px * self.timeline_zoom).round());
+        let panning = matches!(self.timeline_pan, Some(TimelinePan::MiddleDrag { .. }));
+
         let track = col()
             .id("timeline")
             .role(Role::Slider)
             .aria_label(format!("Playhead, {}", timecode(playhead.time())))
             .relative()
             .map(|el| match zoomed_width {
-                Some(w) => el.w(px(w)).flex_none(),
+                Some(w) => el.w(px(w)).ml(px(-scroll_x)).flex_none(),
                 None => el.w_full(),
             })
+            .when(panning, |el| el.cursor(CursorStyle::ClosedHand))
             .gap(px(space::S))
             .child(probe)
             .child(self.ruler(duration, cx))
@@ -811,8 +1032,17 @@ impl Studio {
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, _, cx| s.start_scrub(e.position.x, cx)),
             )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.begin_middle_pan(e.position.x, cx);
+                }),
+            )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                if s.cut_drag.is_some() {
+                if s.timeline_pan.is_some() {
+                    s.drag_timeline_pan(e.position.x, cx);
+                } else if s.cut_drag.is_some() {
                     s.drag_cut_to(e.position.x, cx);
                 } else if s.zoom_drag.is_some() {
                     s.drag_zoom_to(e.position.x, cx);
@@ -831,29 +1061,106 @@ impl Studio {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|s, _: &MouseUpEvent, _, cx| s.end_scrub(cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| s.finish_timeline_pan(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| s.finish_timeline_pan(cx)),
             );
 
         let viewport = div()
             .id("timeline-scroll")
             .relative()
             .w_full()
-            .overflow_x_scroll()
-            .track_scroll(&self.timeline_scroll)
+            .overflow_hidden()
             .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
+                let delta = e.delta.pixel_delta(px(36.));
+                let dx: f32 = delta.x.into();
+                let dy: f32 = delta.y.into();
                 if e.modifiers.secondary(cx) {
                     cx.stop_propagation();
-                    let dy: f32 = e.delta.pixel_delta(px(24.)).y.into();
                     let step = if dy > 0. { 0.5 } else { -0.5 };
-                    let next = (s.timeline_zoom + step).clamp(TIMELINE_ZOOM_MIN, TIMELINE_ZOOM_MAX);
-                    s.set_timeline_zoom(next, cx);
-                    s.timeline_zoom_slider
-                        .update(cx, |slider, cx| slider.set_value(next, w, cx));
+                    s.zoom_timeline_at_cursor(s.timeline_zoom + step, e.position.x, w, cx);
+                } else if s.timeline_zoom > TIMELINE_ZOOM_MIN + 0.001 {
+                    // Translate both horizontal trackpad swipes and standard vertical
+                    // mouse wheels into smooth horizontal timeline panning.
+                    cx.stop_propagation();
+                    let primary = if dx.abs() > dy.abs() { dx } else { dy };
+                    s.scroll_timeline_by(-primary, cx);
                 }
             }))
             .child(viewport_probe)
             .child(track);
 
-        Some(band.child(viewport))
+        let scrollbar_dragging = matches!(self.timeline_pan, Some(TimelinePan::Scrollbar { .. }));
+        let scrollbar = if is_zoomed {
+            let (thumb_left, thumb_w) = scrollbar_thumb(scroll_x, vp_px, self.timeline_zoom);
+            div()
+                .id("timeline-scrollbar")
+                .group("timeline-sb")
+                .relative()
+                .w_full()
+                .h(px(SCROLLBAR_H))
+                .mt(px(space::XS))
+                .flex_none()
+                .rounded_full()
+                .bg(Tone::Surface)
+                .cursor_pointer()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(thumb_left))
+                        .w(px(thumb_w))
+                        .rounded_full()
+                        .bg(if scrollbar_dragging {
+                            Tone::Accent
+                        } else {
+                            Tone::Raised
+                        })
+                        .when(!scrollbar_dragging, |el| {
+                            el.group_hover("timeline-sb", |s| s.bg(Tone::RaisedHover))
+                        }),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.begin_scrollbar_drag(e.position.x, cx);
+                    }),
+                )
+        } else {
+            // Reserve the 6 px slot at 1× so zooming in never shifts layout height.
+            div()
+                .id("timeline-scrollbar-slot")
+                .w_full()
+                .h(px(SCROLLBAR_H))
+                .mt(px(space::XS))
+                .flex_none()
+        };
+
+        let band = band
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                if s.timeline_pan.is_some() {
+                    s.drag_timeline_pan(e.position.x, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| s.finish_timeline_pan(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _: &MouseUpEvent, _, cx| s.finish_timeline_pan(cx)),
+            )
+            .child(viewport)
+            .child(scrollbar);
+
+        Some(div().w_full().flex_none().child(band))
     }
 
     /// Time labels every step that leaves room for one, with unlabelled ticks between.
@@ -1591,8 +1898,9 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::{
-        LABEL_GAP, LabelSide, ZOOM_GAP, ZOOM_MIN, ZoomBlock, centered_scroll_x, ruler_labels,
-        tick_label, tick_step, zoom_blocks,
+        LABEL_GAP, LabelSide, ZOOM_GAP, ZOOM_MIN, ZoomBlock, centered_scroll_x,
+        cursor_anchored_scroll_x, follow_playhead_scroll_x, ruler_labels, scroll_from_thumb_left,
+        scrollbar_thumb, tick_label, tick_step, zoom_blocks,
     };
 
     /// Room a "2×" label takes with its padding, about what the interface font gives.
@@ -1753,5 +2061,27 @@ mod tests {
         // Near start/end clamps cleanly to [0, 3000].
         assert_eq!(centered_scroll_x(1000., 4.0, 0.05), 0.0);
         assert_eq!(centered_scroll_x(1000., 4.0, 0.98), 3000.0);
+    }
+
+    #[test]
+    fn cursor_anchored_zoom_keeps_hovered_timestamp_stationary() {
+        // At 2x (content=2000px), scroll=500, cursor at 250px sits at 750/2000 = 0.375.
+        // Zooming to 4x (content=4000px) puts 0.375 at 1500px -> scroll should be 1250px.
+        let next = cursor_anchored_scroll_x(500., 1000., 2.0, 4.0, 250.);
+        assert!((next - 1250.).abs() < 1e-4, "got {next}");
+    }
+
+    #[test]
+    fn scrollbar_thumb_and_playhead_follow_round_trip() {
+        let (left, width) = scrollbar_thumb(1500., 1000., 4.0);
+        assert!((width - 250.).abs() < 1e-4);
+        assert!((left - 375.).abs() < 1e-4);
+        let back = scroll_from_thumb_left(left, width, 1000., 4.0);
+        assert!((back - 1500.).abs() < 1e-4);
+
+        // Playhead inside visible window leaves scroll unchanged; beyond right edge advances it.
+        assert_eq!(follow_playhead_scroll_x(1000., 1000., 4.0, 0.35), 1000.);
+        assert!(follow_playhead_scroll_x(1000., 1000., 4.0, 0.55) > 1200.);
+        assert!(follow_playhead_scroll_x(1000., 1000., 4.0, 0.10) < 400.);
     }
 }

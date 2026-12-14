@@ -133,6 +133,7 @@ impl Studio {
             if let Some(playhead) = self.playhead.as_mut() {
                 playhead.seek(frame.time);
             }
+            self.keep_playhead_visible();
             if let Some(old) = self.review.replace(frame) {
                 cx.drop_image(old.image, None)
             }

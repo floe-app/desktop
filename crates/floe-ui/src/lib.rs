@@ -171,10 +171,13 @@ pub struct Studio {
     timeline_zoom: f32,
     /// Slider state for the transport bar's horizontal timeline zoom control.
     timeline_zoom_slider: Entity<gpui::component::slider::SliderState>,
-    /// Horizontal scroll handle for the zoomed timeline viewport.
-    timeline_scroll: ScrollHandle,
-    /// Laid-out width of the timeline scroll viewport, in logical pixels.
-    timeline_viewport_px: f32,
+    /// Horizontal scroll offset of the zoomed timeline in logical pixels (`0..=max`).
+    timeline_scroll_x: f32,
+    /// Laid-out bounds of the timeline scroll viewport (used for panning and
+    /// cursor-anchored Ctrl+Scroll zooming).
+    timeline_viewport: Option<Bounds<Pixels>>,
+    /// Active drag panning the zoomed timeline (via the scrollbar thumb or middle mouse).
+    timeline_pan: Option<timeline::TimelinePan>,
     /// The inspector page on screen.
     page: inspector::Page,
     /// Counts page switches while open, driving the directional crossfade.
@@ -353,8 +356,9 @@ impl Studio {
                     .step(0.25)
                     .default_value(1.0)
             }),
-            timeline_scroll: ScrollHandle::new(),
-            timeline_viewport_px: 0.,
+            timeline_scroll_x: 0.,
+            timeline_viewport: None,
+            timeline_pan: None,
             page: inspector::Page::default(),
             page_transition: 0,
             page_direction: 1.,
