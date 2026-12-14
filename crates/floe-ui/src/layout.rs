@@ -1,7 +1,7 @@
-//! The window's columns: the take list, the frame, the inspector and its rail side by
+//! The window's columns: the take list, the frame, the rail and the inspector side by
 //! side, with the timeline across the bottom. Either panel folds away and the frame
-//! takes its width; the rail stays. The window never gets smaller than all three need, so nothing has to stack
-//! or overlap to fit.
+//! takes its width; the rail stays. The window never gets smaller than all three need,
+//! so nothing has to stack or overlap to fit.
 use crate::design::size;
 use gpui::{Pixels, Size, px};
 
@@ -57,7 +57,7 @@ mod tests {
         let panels = size::SIDEBAR + size::INSPECTOR + size::RAIL;
         let frame = size::WINDOW_MIN_W - panels - 5. * space::S;
         assert_eq!(frame, size::FRAME_MIN_W);
-        assert_eq!(size::WINDOW_MIN_W, 1016.);
+        assert_eq!(size::WINDOW_MIN_W, 1008.);
         // A 16:9 take fills the frame area's width at its smallest.
         assert_eq!(size::CANVAS_MIN, size::FRAME_MIN_W * 9. / 16.);
     }

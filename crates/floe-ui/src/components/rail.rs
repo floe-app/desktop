@@ -1,17 +1,27 @@
-//! The rail: a slim column at the window's right edge with the inspector's pages as
-//! icon tabs at the top and tools under them at the bottom.
+//! The rail: a slim, unboxed column of icon tabs on the left of the inspector panel,
+//! with tools under them at the bottom.
 use super::{ClickHandler, glyph};
-use crate::{
-    design::*,
-    ui::{panel, tooltip},
-};
+use crate::{design::*, ui::tooltip};
 use gpui::{assets::IconName, base, prelude::*, *};
 
 /// Lets a tab's icon follow the pointer over the tab.
 const GROUP: &str = "rail-tab";
 
-/// A column of icon tabs at the top and tools at the bottom, on a panel of its own.
-/// It never folds: with the inspector folded away, its tabs bring it back.
+/// Critically damped spring for the rail's active-tab marker: fast initial response
+/// with no overshoot (2 * sqrt(700) ≈ 52.92).
+const MARKER_SPRING: SpringConfig = SpringConfig::new(700., 52.92, 1.);
+
+/// Vertical distance from one tab's top edge to the next.
+const TAB_STEP: f32 = size::CONTROL + space::S;
+
+/// Top offset of the accent marker beside tab `index`, centred on its icon.
+fn marker_top(index: usize) -> f32 {
+    index as f32 * TAB_STEP + (size::CONTROL - size::ICON) / 2.
+}
+
+/// A transparent column of icon tabs at the top and tools at the bottom, sitting on
+/// the window's ground beside the inspector panel. It never folds: with the
+/// inspector folded away, its tabs bring it back.
 ///
 /// The tabs are one tab stop; Up and Down move between them, Home and End go to the
 /// first and the last, and Enter or Space opens the focused one. Each tab names its
@@ -23,6 +33,7 @@ pub struct Rail {
     label: &'static str,
     tabs: Vec<RailTab>,
     tools: Vec<AnyElement>,
+    animate: bool,
 }
 
 impl Rail {
@@ -33,6 +44,7 @@ impl Rail {
             label,
             tabs: Vec::new(),
             tools: Vec::new(),
+            animate: true,
         }
     }
 
@@ -47,32 +59,92 @@ impl Rail {
         self.tools.extend(tools);
         self
     }
+
+    /// Disables marker motion, as while a recording runs.
+    pub fn animate(mut self, animate: bool) -> Self {
+        self.animate = animate;
+        self
+    }
 }
 
 impl RenderOnce for Rail {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let active = self.tabs.iter().position(|t| t.selected);
+        // Remember the last selected tab so the marker fades out in place when the
+        // inspector folds rather than jumping back to the first tab.
+        let last = window.use_keyed_state((self.id.clone(), "last-tab"), cx, |_, _| {
+            active.unwrap_or(0)
+        });
+        if let Some(index) = active {
+            last.update(cx, |slot, _| *slot = index);
+        }
+        let marker_index = active.unwrap_or(*last.read(cx));
+        let playback = if self.animate {
+            SpringPlayback::Running
+        } else {
+            SpringPlayback::Completed
+        };
+        let marker = div()
+            .absolute()
+            .right_0()
+            .w(px(space::XXS))
+            .h(px(size::ICON))
+            .flex()
+            .items_center()
+            .child(
+                div().w_full().rounded_full().bg(Tone::Accent).with_spring(
+                    (self.id.clone(), "marker-vis"),
+                    SpringAnimation::new(MARKER_SPRING)
+                        .to(if active.is_some() { 1.0_f32 } else { 0.0_f32 })
+                        .with_epsilon(0.01)
+                        .playback(playback),
+                    |el, v| {
+                        let v = v.clamp(0., 1.);
+                        el.h(px(size::ICON * (0.4 + 0.6 * v))).opacity(v)
+                    },
+                ),
+            )
+            .with_spring(
+                (self.id.clone(), "marker-y"),
+                SpringAnimation::new(MARKER_SPRING)
+                    .to(marker_top(marker_index))
+                    .with_epsilon(0.25)
+                    .playback(playback),
+                |el, y| el.top(px(y)),
+            );
+
         let count = self.tabs.len();
         let tabs = self
             .tabs
             .into_iter()
             .enumerate()
             .map(|(i, tab)| tab.position(i + 1, count));
-        panel()
+        div()
             .w(px(size::RAIL))
             .h_full()
+            .flex()
+            .flex_col()
             .flex_none()
             .items_center()
             .justify_between()
-            // The edge and the padding together leave 8 px around each tab.
-            .p(px(space::S - size::HAIRLINE))
+            .py(px(space::S))
             .child(
-                base::Tabs::new(self.id)
-                    .axis(Axis::Vertical)
-                    .aria_label(self.label)
+                div()
+                    .relative()
+                    .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(space::XS))
-                    .children(tabs),
+                    .items_center()
+                    .child(
+                        base::Tabs::new(self.id)
+                            .axis(Axis::Vertical)
+                            .aria_label(self.label)
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::S))
+                            .children(tabs),
+                    )
+                    .child(marker),
             )
             .when(!self.tools.is_empty(), |rail| {
                 rail.child(
@@ -82,17 +154,17 @@ impl RenderOnce for Rail {
                         .aria_label("Tools")
                         .flex()
                         .flex_col()
-                        .gap(px(space::XS))
+                        .gap(px(space::S))
                         .children(self.tools),
                 )
             })
     }
 }
 
-/// One page of the inspector in the rail: its icon, `size::CONTROL` square. The page
-/// on screen is filled with the faint accent, its icon drawn in the accent, and a
-/// short accent bar marks it at the rail's inner edge. The others are muted icons
-/// that brighten under the pointer. Keyboard focus colours the tab's edge, which is
+/// One page of the inspector in the rail: its icon, `size::CONTROL` square, with no
+/// resting fill. The page on screen draws its icon in the accent and carries the
+/// rail's sliding accent bar on the inspector side; the others are muted icons that
+/// brighten under the pointer. Keyboard focus colours the tab's edge, which is
 /// reserved in every state.
 #[derive(IntoElement)]
 pub struct RailTab {
@@ -152,21 +224,19 @@ impl RenderOnce for RailTab {
             Some(reason) => format!("{}: {reason}", self.name).into(),
             None => self.name.into(),
         };
-        let tone = if selected {
-            Tone::Accent
+        let (tone, hover_tone) = if selected {
+            (Tone::Accent, Tone::AccentHover)
         } else {
-            Tone::TextMuted
+            (Tone::TextMuted, Tone::Text)
         };
-        let icon = glyph(self.icon, size::ICON, tone).when(live && !selected, |g| {
-            g.group_hover(GROUP, |s| s.text_color(Tone::Text))
-        });
+        let icon = glyph(self.icon, size::ICON, tone)
+            .when(live, |g| g.group_hover(GROUP, |s| s.text_color(hover_tone)));
         base::Tab::new(self.id)
             .selected(selected)
             .disabled(!live)
             .accessibility_label(self.name)
             .set_position(self.position.0, self.position.1)
             .group(GROUP)
-            .relative()
             .flex_none()
             .size(px(size::CONTROL))
             .rounded(px(radius::CONTROL))
@@ -176,9 +246,10 @@ impl RenderOnce for RailTab {
             // A tab focuses itself on a press unless something has already claimed
             // the press, so it is claimed first: a click leaves focus where it was.
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .when(selected, |t| t.bg(Tone::Selected).child(marker()))
-            .when(live && !selected, |t| {
-                t.cursor_pointer().hover(|s| s.bg(Tone::Hover))
+            .when(live, |t| {
+                t.cursor_pointer()
+                    .hover(|s| s.bg(Tone::Hover))
+                    .active(|s| s.bg(Tone::Raised))
             })
             .when(!live, |t| t.opacity(opacity::DISABLED))
             .child(icon)
@@ -189,17 +260,36 @@ impl RenderOnce for RailTab {
     }
 }
 
-/// The accent bar beside the selected tab, centred on its icon in the gap between
-/// the tab and the rail's inner edge. Positions are from the tab's padding box,
-/// inside its 1 px edge.
-fn marker() -> Div {
-    let inset = size::HAIRLINE;
-    div()
-        .absolute()
-        .left(px(-(space::S - space::XXS)))
-        .top(px((size::CONTROL - size::ICON) / 2. - inset))
-        .w(px(space::XXS))
-        .h(px(size::ICON))
-        .rounded_full()
-        .bg(Tone::Accent)
+#[cfg(test)]
+mod tests {
+    use super::{MARKER_SPRING, TAB_STEP, marker_top};
+    use crate::design::{size, space};
+
+    #[test]
+    fn marker_is_centred_on_each_tab() {
+        for i in 0..4 {
+            let tab_top = i as f32 * TAB_STEP;
+            let tab_center = tab_top + size::CONTROL / 2.;
+            let marker_center = marker_top(i) + size::ICON / 2.;
+            assert_eq!(marker_center, tab_center);
+        }
+    }
+
+    #[test]
+    fn marker_clears_the_tab_inside_the_rail() {
+        let side = (size::RAIL - size::CONTROL) / 2.;
+        assert!(
+            side > space::XXS,
+            "rail leaves room beside the tab for the marker"
+        );
+    }
+
+    #[test]
+    fn marker_spring_is_critically_damped() {
+        let (_, damping_ratio) = MARKER_SPRING.canonical();
+        assert!(
+            (damping_ratio - 1.).abs() < 0.01,
+            "damping ratio {damping_ratio} should be critically damped"
+        );
+    }
 }

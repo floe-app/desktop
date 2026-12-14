@@ -575,8 +575,8 @@ impl Studio {
         self.repaint_desk(cx);
         cx.notify();
     }
-    /// The take list, the frame with the transport row under it, the inspector and
-    /// the rail, side by side on the window's own ground; the timeline runs across
+    /// The take list, the frame with the transport row under it, the rail and the
+    /// inspector, side by side on the window's own ground; the timeline runs across
     /// the whole window below them. A folded panel leaves its width to the frame; the
     /// rail stays, so its tabs can bring the inspector back.
     fn workspace(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -605,18 +605,13 @@ impl Studio {
             panel()
                 .id("look-scroll")
                 .overflow_y_scroll()
+                .ml(px(space::S))
                 .w(px(size::INSPECTOR))
                 .h_full()
                 .flex_none()
                 .p(px(space::L))
                 .child(self.inspector(cx))
         });
-        // The rail keeps the same gap from the inspector as the frame does.
-        let rail = div()
-            .h_full()
-            .flex_none()
-            .pl(px(space::S))
-            .child(self.rail(cx));
         div()
             .id("desk")
             .size_full()
@@ -630,8 +625,8 @@ impl Studio {
                     .px(px(space::S))
                     .children(takes)
                     .child(preview)
-                    .children(inspector)
-                    .child(rail),
+                    .child(self.rail(cx))
+                    .children(inspector),
             )
             .children(self.timeline_panel(cx))
     }

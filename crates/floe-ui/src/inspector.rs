@@ -279,8 +279,8 @@ impl Studio {
         }
     }
 
-    /// The rail at the window's right edge: a tab for each page of the inspector and,
-    /// under them, the tools.
+    /// The rail on the left of the inspector: a tab for each page of the inspector
+    /// and, under them, the tools.
     pub(super) fn rail(&self, cx: &Context<Self>) -> Rail {
         let shown = self.shown_page();
         let tabs = Page::ALL.map(|page| {
@@ -292,6 +292,7 @@ impl Studio {
         Rail::new("inspector-pages", "Inspector pages")
             .tabs(tabs)
             .tools(self.rail_tools(cx))
+            .animate(self.recording().is_none())
     }
 
     /// Icon buttons at the bottom of the rail that act on the whole take rather than

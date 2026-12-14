@@ -44,8 +44,8 @@ pub enum Tone {
     AccentPressed,
     /// Text selection and drop targets.
     AccentSubtle,
-    /// The fill of what is chosen in a list: the selected take and the inspector page
-    /// on screen. The accent, faint, so the chosen row still reads as a row.
+    /// The fill of what is chosen in a list: the selected take. The accent, faint, so
+    /// the chosen row still reads as a row.
     Selected,
     /// Text on an accent fill.
     OnAccent,
@@ -209,9 +209,9 @@ pub mod size {
     pub const NOTICE: f32 = 400.;
     /// Width of the inspector panel, without its rail.
     pub const INSPECTOR: f32 = 272.;
-    /// Width of the rail at the window's right edge: one `CONTROL` square with 8 px
-    /// on either side, the panel's edge included.
-    pub const RAIL: f32 = CONTROL + 2. * space::S;
+    /// Width of the rail on the left of the inspector: one `CONTROL` square with
+    /// `space::XS` on either side, leaving room for the right-edge active marker.
+    pub const RAIL: f32 = CONTROL + space::S;
     /// One background swatch in the inspector.
     pub const SWATCH: f32 = 40.;
     /// Height of a choice in a segmented control, such as an export's format.
@@ -246,16 +246,16 @@ pub mod size {
     /// tallest inspector page, Look under its heading, fits without scrolling. The
     /// frame column beside them needs less.
     pub const PANEL_MIN_H: f32 = 420.;
-    /// The smallest window: the take list, the narrowest frame area, the inspector
-    /// and the rail side by side, with the gaps around them.
+    /// The smallest window: the take list, the narrowest frame area, the rail and
+    /// the inspector side by side, with the gaps around them.
     pub const WINDOW_MIN_W: f32 = space::S
         + SIDEBAR
         + space::S
         + FRAME_MIN_W
         + space::S
-        + INSPECTOR
-        + space::S
         + RAIL
+        + space::S
+        + INSPECTOR
         + space::S;
     /// The smallest window's height: the top bar, the panels and the timeline.
     pub const WINDOW_MIN_H: f32 = TOP_BAR + PANEL_MIN_H + TIMELINE;
@@ -578,16 +578,17 @@ mod tests {
         }
     }
 
-    /// The selected take and the inspector page on screen are filled with Selected on
-    /// a panel's Surface: the take's name and facts stay readable, and the page's
-    /// icon, drawn in the accent, stands out as a mark.
+    /// The selected take is filled with Selected on a panel's Surface; the selected
+    /// rail tab draws its accent icon and marker directly on Canvas (and Hover while
+    /// pointed at).
     #[test]
     fn what_is_selected_stays_readable() {
         let selected = over(Selected, opaque(Surface));
         for fg in [Text, TextMuted] {
             assert_ratio(fg, selected, 4.5, "on Selected over Surface");
         }
-        assert_ratio(Accent, selected, 3., "page icon on Selected over Surface");
+        assert_ratio(Accent, opaque(Canvas), 3., "page icon and marker on Canvas");
+        assert_ratio(AccentHover, opaque(Hover), 3., "hovered page icon on Hover");
     }
 
     /// A switch shows its state by its thumb, on its track in both states, and an on
