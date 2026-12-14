@@ -1,10 +1,63 @@
 //! The look of the selected take, beside the frame. Every change is saved into the
 //! take and the still is read again with it.
-use super::components::{Rail, RailTab, Slider, Swatch, Switch, section};
+use super::components::{Rail, RailTab, Slider, Swatch, Switch, divider, section};
 use super::look::{BACKDROPS, Backdrop, Dial};
 use super::*;
 use floe_core::Smoothing;
-use gpui::component::slider::SliderEvent;
+use gpui::{Animation, AnimationExt as _, component::slider::SliderEvent, ease_out_quint};
+use std::time::Instant;
+
+/// Duration of a full inspector fold or unfold transition.
+const PANEL_TRANSITION: Duration = Duration::from_millis(180);
+/// Duration of the directional crossfade when switching inspector pages.
+const PAGE_TRANSITION: Duration = Duration::from_millis(160);
+
+/// An in-flight fold or unfold of the inspector panel, from `from` (0 = folded,
+/// 1 = open) to `to`. Reversing mid-flight starts from the live visual position
+/// and scales the duration to the remaining travel, so rapid toggles stay crisp.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PanelMotion {
+    from: f32,
+    to: f32,
+    duration: Duration,
+    started: Instant,
+    pub generation: u64,
+}
+
+impl PanelMotion {
+    pub(super) fn start(from: f32, to: f32, generation: u64, now: Instant) -> Self {
+        let distance = (to - from).abs().clamp(0.25, 1.);
+        let millis = (PANEL_TRANSITION.as_millis() as f32 * distance).round() as u64;
+        let duration = Duration::from_millis(millis);
+        Self {
+            from,
+            to,
+            duration,
+            started: now,
+            generation,
+        }
+    }
+
+    pub(super) fn duration(self) -> Duration {
+        self.duration
+    }
+
+    /// Visual progress (0..=1) at eased normalized `t`.
+    pub(super) fn at(self, t: f32) -> f32 {
+        (self.from + (self.to - self.from) * t).clamp(0., 1.)
+    }
+
+    /// Live visual progress at `now`, matching GPUI's quintic ease-out curve.
+    pub(super) fn progress(self, now: Instant) -> f32 {
+        let secs = self.duration.as_secs_f32();
+        if secs <= 0. {
+            return self.to;
+        }
+        let raw = (now.saturating_duration_since(self.started).as_secs_f32() / secs).clamp(0., 1.);
+        let eased = 1. - (1. - raw).powi(5);
+        self.at(eased)
+    }
+}
 
 /// The inspector's pages, one tab each in the rail. Each holds a few controls, so it
 /// fits a short window without a control cut off at the panel's edge, and each has
@@ -261,8 +314,17 @@ impl Studio {
             self.fold(layout::Panel::Inspector, cx);
             return;
         }
+        let previous = self.page;
         self.page = page;
         if self.inspector_open {
+            if self.recording().is_none() && previous != page {
+                self.page_direction = if (page as usize) > (previous as usize) {
+                    1.
+                } else {
+                    -1.
+                };
+                self.page_transition += 1;
+            }
             cx.notify();
         } else {
             self.fold(layout::Panel::Inspector, cx);
@@ -301,14 +363,82 @@ impl Studio {
         Vec::new()
     }
 
-    /// The inspector panel's content: the page's name over its controls.
-    pub(super) fn inspector(&self, cx: &Context<Self>) -> Div {
-        let page = self.shown_page();
-        let panel = col().w_full().gap(px(space::XL)).child(strong(page.name()));
-        if self.take.is_none() {
-            return panel.child(small("Select a take to style it.", Tone::TextMuted));
+    /// The inspector panel: a pinned header over a scrollable controls body, wrapped
+    /// in an animated slot while folding or unfolding.
+    pub(super) fn inspector_slot(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let motion = self.inspector_motion.filter(|_| self.recording().is_none());
+        if !self.inspector_open && motion.is_none() {
+            return None;
         }
-        panel.child(self.page_controls(page, cx))
+        let card = self
+            .inspector_card(cx)
+            .ml(px(space::S))
+            .w(px(size::INSPECTOR))
+            .h_full()
+            .flex_none();
+        match motion {
+            Some(motion) => {
+                let slot_w = size::INSPECTOR + space::S;
+                Some(
+                    div()
+                        .h_full()
+                        .flex_none()
+                        .overflow_hidden()
+                        .child(card)
+                        .with_animation(
+                            ("inspector-fold", motion.generation),
+                            Animation::new(motion.duration()).with_easing(ease_out_quint()),
+                            move |el, t| {
+                                let p = motion.at(t);
+                                el.w(px(slot_w * p)).opacity(p)
+                            },
+                        )
+                        .into_any_element(),
+                )
+            }
+            None => Some(card.into_any_element()),
+        }
+    }
+
+    /// The inspector card itself: pinned page title separated by a hairline from its
+    /// scrollable controls.
+    fn inspector_card(&self, cx: &Context<Self>) -> Div {
+        let page = self.shown_page();
+        let header = row()
+            .w_full()
+            .flex_none()
+            .px(px(space::L))
+            .py(px(space::M))
+            .border_b_1()
+            .border_color(Tone::Border)
+            .child(strong(page.name()));
+        let content = if self.take.is_none() {
+            div().child(small("Select a take to style it.", Tone::TextMuted))
+        } else {
+            self.page_controls(page, cx)
+        };
+        let body_inner = if self.page_transition > 0 && self.recording().is_none() {
+            let dir = self.page_direction;
+            content
+                .relative()
+                .with_animation(
+                    ("inspector-page-in", self.page_transition),
+                    Animation::new(PAGE_TRANSITION).with_easing(ease_out_quint()),
+                    move |el, t| el.top(px((1. - t) * dir * space::S)).opacity(t),
+                )
+                .into_any_element()
+        } else {
+            content.into_any_element()
+        };
+        let body = div()
+            .id("look-scroll")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .p(px(space::L))
+            .child(body_inner);
+        panel().overflow_hidden().child(header).child(body)
     }
 
     /// The controls of one page: background and framing on Look, the pointer on
@@ -322,13 +452,16 @@ impl Studio {
         match page {
             Page::Look => col()
                 .w_full()
-                .gap(px(space::XL))
+                .gap(px(space::M))
                 .child(section("Background").child(self.backdrops(locked, cx)))
+                .child(divider())
                 .child(
-                    section("Frame")
-                        .child(dial(Dial::Padding))
-                        .child(dial(Dial::Corners))
-                        .child(dial(Dial::Shadow)),
+                    section("Frame").child(
+                        controls()
+                            .child(dial(Dial::Padding))
+                            .child(dial(Dial::Corners))
+                            .child(dial(Dial::Shadow)),
+                    ),
                 ),
             Page::Cursor => controls()
                 .child(dial(Dial::Cursor))
@@ -347,7 +480,7 @@ impl Studio {
             .role(Role::RadioGroup)
             .aria_label("Background")
             .flex_wrap()
-            .gap(px(space::XS))
+            .gap(px(space::S))
             .children(BACKDROPS.iter().enumerate().map(|(i, &b)| {
                 Swatch::new(
                     ("backdrop", i),
@@ -358,5 +491,61 @@ impl Studio {
                 .disabled(locked)
                 .on_click(cx.listener(move |s, _, w, cx| s.pick_backdrop(b, w, cx)))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PANEL_TRANSITION, PanelMotion};
+    use crate::design::{font, size, space};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn panel_motion_interpolates_and_retargets_mid_flight() {
+        let start = Instant::now();
+        let open = PanelMotion::start(0., 1., 1, start);
+        assert_eq!(open.duration(), PANEL_TRANSITION);
+        assert_eq!(open.progress(start), 0.);
+        let mid = open.progress(start + PANEL_TRANSITION / 2);
+        assert!(mid > 0.5 && mid < 1., "ease-out is past halfway: {mid}");
+        assert_eq!(open.progress(start + PANEL_TRANSITION), 1.);
+
+        // Reversing mid-flight starts from the live progress and shortens the travel.
+        let close = PanelMotion::start(mid, 0., 2, start + PANEL_TRANSITION / 2);
+        assert!(close.duration() < PANEL_TRANSITION);
+        assert!((close.at(0.) - mid).abs() < 1e-6);
+        assert_eq!(close.at(1.), 0.);
+        assert_eq!(
+            close.progress(start + PANEL_TRANSITION / 2 + Duration::from_secs(1)),
+            0.
+        );
+    }
+
+    #[test]
+    fn five_backdrop_swatches_fit_inside_the_inspector_without_wrapping() {
+        let inner = size::INSPECTOR - 2. * size::HAIRLINE - 2. * space::L;
+        let row = 5. * size::SWATCH + 4. * space::S;
+        assert!(row <= inner, "{row} > {inner}");
+        assert!(
+            inner - row <= space::S,
+            "swatches should align closely with the full-width sliders: {inner} - {row}"
+        );
+    }
+
+    #[test]
+    fn look_page_fits_in_the_smallest_window_without_scrolling() {
+        let body_line = (font::BODY * font::LEADING).round();
+        let small_line = (font::SMALL * font::LEADING).round();
+        let header = 2. * space::M + body_line + size::HAIRLINE;
+        let backdrops = small_line + space::S + 2. * size::SWATCH + space::S;
+        let slider = body_line + space::S + size::SLIDER;
+        let frame = small_line + space::S + 3. * slider + 2. * space::M;
+        let divider_gap = space::M + size::HAIRLINE + space::M;
+        let total = 2. * size::HAIRLINE + header + 2. * space::L + backdrops + divider_gap + frame;
+        assert!(
+            total <= size::PANEL_MIN_H,
+            "Look page ({total} px) exceeds PANEL_MIN_H ({})",
+            size::PANEL_MIN_H
+        );
     }
 }

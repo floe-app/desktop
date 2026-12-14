@@ -151,6 +151,16 @@ pub struct Studio {
     zooms: Vec<floe_core::ZoomSegment>,
     /// The inspector page on screen.
     page: inspector::Page,
+    /// Counts page switches while open, driving the directional crossfade.
+    page_transition: u64,
+    /// Direction of the last page switch (+1 moving down the rail, -1 moving up).
+    page_direction: f32,
+    /// In-flight fold or unfold of the inspector panel.
+    inspector_motion: Option<inspector::PanelMotion>,
+    /// Settles `inspector_motion` and triggers one final still read at the end width.
+    inspector_timer: Option<Task<()>>,
+    /// Counts inspector fold/unfold transitions so GPUI restarts each animation cleanly.
+    inspector_folds: u64,
     /// The open take's pointer track and length, read once when it opens, so zooms
     /// are planned again in memory whenever the look changes.
     pointer: Option<(floe_core::CursorTrack, f64)>,
@@ -290,6 +300,11 @@ impl Studio {
             still_scale: 1.,
             zooms: Vec::new(),
             page: inspector::Page::default(),
+            page_transition: 0,
+            page_direction: 1.,
+            inspector_motion: None,
+            inspector_timer: None,
+            inspector_folds: 0,
             pointer: None,
             opening: false,
             reads: still::Newest::default(),
@@ -567,11 +582,45 @@ impl Studio {
     /// Fold `panel` away, or bring it back. While recording the desk is cached, so it
     /// is asked to draw again.
     fn fold(&mut self, panel: layout::Panel, cx: &mut Context<Self>) {
-        let open = match panel {
-            layout::Panel::Takes => &mut self.takes_open,
-            layout::Panel::Inspector => &mut self.inspector_open,
-        };
-        *open = !*open;
+        match panel {
+            layout::Panel::Takes => self.takes_open = !self.takes_open,
+            layout::Panel::Inspector => {
+                // Unfolding plays the panel transition on its own, without stacking
+                // an earlier page-switch crossfade on top of it.
+                self.page_transition = 0;
+                if self.recording().is_some() || cx.reduce_motion() {
+                    self.inspector_motion = None;
+                    self.inspector_timer = None;
+                    self.inspector_open = !self.inspector_open;
+                } else {
+                    let now = std::time::Instant::now();
+                    let from = self
+                        .inspector_motion
+                        .map_or(if self.inspector_open { 1. } else { 0. }, |m| {
+                            m.progress(now)
+                        });
+                    self.inspector_open = !self.inspector_open;
+                    let to = if self.inspector_open { 1. } else { 0. };
+                    self.inspector_folds += 1;
+                    let motion = inspector::PanelMotion::start(from, to, self.inspector_folds, now);
+                    let wait = motion.duration() + Duration::from_millis(16);
+                    self.inspector_motion = Some(motion);
+                    let timer = cx.background_executor().clone();
+                    self.inspector_timer = Some(cx.spawn(async move |this, cx| {
+                        timer.timer(wait).await;
+                        this.update(cx, |s, cx| {
+                            s.inspector_motion = None;
+                            s.inspector_timer = None;
+                            if s.still_on {
+                                s.show_still(cx);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    }));
+                }
+            }
+        }
         self.repaint_desk(cx);
         cx.notify();
     }
@@ -601,17 +650,6 @@ impl Studio {
             .gap(px(space::S))
             .child(self.canvas(cx))
             .children(self.transport_row(cx));
-        let inspector = self.inspector_open.then(|| {
-            panel()
-                .id("look-scroll")
-                .overflow_y_scroll()
-                .ml(px(space::S))
-                .w(px(size::INSPECTOR))
-                .h_full()
-                .flex_none()
-                .p(px(space::L))
-                .child(self.inspector(cx))
-        });
         div()
             .id("desk")
             .size_full()
@@ -626,7 +664,7 @@ impl Studio {
                     .children(takes)
                     .child(preview)
                     .child(self.rail(cx))
-                    .children(inspector),
+                    .children(self.inspector_slot(cx)),
             )
             .children(self.timeline_panel(cx))
     }

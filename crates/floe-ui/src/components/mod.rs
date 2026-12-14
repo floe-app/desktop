@@ -20,7 +20,7 @@ mod toolbar;
 
 pub use button::{Button, Kind};
 pub use icon_button::IconButton;
-pub use inspector::section;
+pub use inspector::{divider, section};
 pub use rail::{Rail, RailTab};
 pub use segmented::{segment, segmented};
 pub use slider::Slider;

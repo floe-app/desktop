@@ -161,7 +161,6 @@ pub mod space {
     pub const S: f32 = 8.;
     pub const M: f32 = 12.;
     pub const L: f32 = 16.;
-    pub const XL: f32 = 24.;
 }
 
 /// How strongly a control is drawn in a passing state, as a share of its normal look.
