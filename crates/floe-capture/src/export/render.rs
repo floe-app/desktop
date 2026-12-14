@@ -186,12 +186,13 @@ pub(super) fn gif_filter(quality: Quality) -> &'static str {
 }
 
 /// FFmpeg filtergraph that keeps and concatenates multiple source segments before
-/// resampling to constant `rate` and `dw`×`dh`.
+/// resampling to constant `rate` and `dw`×`dh`. Resets stream PTS to 0 before
+/// trimming so recordings with a non-zero container `start_time` align cleanly.
 pub(super) fn video_cut_filter(segments: &[(f64, f64)], rate: u32, dw: u32, dh: u32) -> String {
     let n = segments.len();
     let splits: String = (0..n).map(|i| format!("[v{i}]")).collect();
     let mut parts = Vec::with_capacity(n + 2);
-    parts.push(format!("[0:v:0]split={n}{splits}"));
+    parts.push(format!("[0:v:0]setpts=PTS-STARTPTS,split={n}{splits}"));
     for (i, &(start, end)) in segments.iter().enumerate() {
         parts.push(format!(
             "[v{i}]trim=start={start:.6}:end={end:.6},setpts=PTS-STARTPTS[vc{i}]"
@@ -210,7 +211,7 @@ pub(super) fn audio_cut_filter(segments: &[(f64, f64)]) -> String {
     let n = segments.len();
     let splits: String = (0..n).map(|i| format!("[a{i}]")).collect();
     let mut parts = Vec::with_capacity(n + 2);
-    parts.push(format!("[1:a:0]asplit={n}{splits}"));
+    parts.push(format!("[1:a:0]asetpts=PTS-STARTPTS,asplit={n}{splits}"));
     for (i, &(start, end)) in segments.iter().enumerate() {
         parts.push(format!(
             "[a{i}]atrim=start={start:.6}:end={end:.6},asetpts=PTS-STARTPTS[ac{i}]"

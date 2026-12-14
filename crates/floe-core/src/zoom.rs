@@ -40,12 +40,20 @@ pub enum ZoomFocus {
 }
 
 impl ZoomFocus {
-    /// Keeps a fixed target point inside the normalised `0..=1` surface.
+    /// Keeps a fixed target point inside the normalised `0..=1` surface, replacing
+    /// non-finite coordinates with the surface centre so corrupt scenes stay safe.
     pub fn clamped(self) -> Self {
+        let safe = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.5
+            }
+        };
         match self {
             Self::FollowCursor => Self::FollowCursor,
             Self::Fixed { point } => Self::Fixed {
-                point: Vec2::new(point.x.clamp(0.0, 1.0), point.y.clamp(0.0, 1.0)),
+                point: Vec2::new(safe(point.x), safe(point.y)),
             },
         }
     }
@@ -555,5 +563,18 @@ mod tests {
         assert_eq!(merged[0].scale, 2.75);
         assert_eq!(merged[1].origin, ZoomOrigin::Auto);
         assert!(merged[1].contains(14.0));
+    }
+
+    #[test]
+    fn zoom_focus_clamped_replaces_non_finite_coordinates_with_center() {
+        let bad = ZoomFocus::Fixed {
+            point: Vec2::new(f32::NAN, f32::INFINITY),
+        };
+        assert_eq!(
+            bad.clamped(),
+            ZoomFocus::Fixed {
+                point: Vec2::CENTER
+            }
+        );
     }
 }

@@ -967,3 +967,12 @@ fn interior_cuts_remove_fragments_in_mp4_with_audio_and_gif() {
     let head = fs::read(&gif).unwrap();
     assert!(head.starts_with(b"GIF89a"));
 }
+
+#[test]
+fn cut_filtergraphs_normalize_pts_before_trimming() {
+    let segs = [(0.0, 1.0), (2.0, 3.5)];
+    let vf = render::video_cut_filter(&segs, 30, 640, 360);
+    assert!(vf.starts_with("[0:v:0]setpts=PTS-STARTPTS,split=2"));
+    let af = render::audio_cut_filter(&segs);
+    assert!(af.starts_with("[1:a:0]asetpts=PTS-STARTPTS,asplit=2"));
+}

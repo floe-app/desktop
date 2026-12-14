@@ -119,13 +119,14 @@ impl ExportOptions {
         }
     }
 
-    /// Replace a frame rate edited by hand that is not one of the known export rates
-    /// with `None`.
+    /// Replace a frame rate edited by hand that is not valid for the selected
+    /// export format with `None`.
     pub(crate) fn sanitized(mut self) -> Self {
-        if self
-            .fps
-            .is_some_and(|f| !FRAME_RATES.contains(&f) && !GIF_FRAME_RATES.contains(&f))
-        {
+        let valid: &[u32] = match self.format {
+            ExportFormat::Mp4 => &FRAME_RATES,
+            ExportFormat::Gif => &GIF_FRAME_RATES,
+        };
+        if self.fps.is_some_and(|f| !valid.contains(&f)) {
             self.fps = None;
         }
         self
@@ -529,5 +530,40 @@ mod tests {
         assert_eq!(newest_matching(&renders, plan, &scene), None);
         fs::write(old.join("export.json"), b"{not json").unwrap();
         assert_eq!(newest_matching(&renders, plan, &scene), None);
+    }
+
+    #[test]
+    fn sanitized_rejects_frame_rates_that_belong_to_another_format() {
+        let mp4_with_gif_fps = ExportOptions {
+            format: ExportFormat::Mp4,
+            fps: Some(10),
+            ..ExportOptions::default()
+        }
+        .sanitized();
+        assert_eq!(mp4_with_gif_fps.fps, None);
+
+        let mp4_with_gif_20 = ExportOptions {
+            format: ExportFormat::Mp4,
+            fps: Some(20),
+            ..ExportOptions::default()
+        }
+        .sanitized();
+        assert_eq!(mp4_with_gif_20.fps, None);
+
+        let gif_with_mp4_fps = ExportOptions {
+            format: ExportFormat::Gif,
+            fps: Some(60),
+            ..ExportOptions::default()
+        }
+        .sanitized();
+        assert_eq!(gif_with_mp4_fps.fps, None);
+
+        let gif_valid = ExportOptions {
+            format: ExportFormat::Gif,
+            fps: Some(20),
+            ..ExportOptions::default()
+        }
+        .sanitized();
+        assert_eq!(gif_valid.fps, Some(20));
     }
 }
