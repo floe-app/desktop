@@ -14,11 +14,12 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 
 - One window: a top bar, the take list on the left, the frame with the transport row under it, the rail and the inspector on the right, and the timeline across the bottom.
 - The top bar has three parts. On the left, the take list toggle and Show in folder. In the middle, the open take or the elapsed time of a recording, centred on the window. On the right, Undo, Redo, Settings, Record and Export.
-- The window is never narrower than 1008 px or shorter than 600 px, so the panels sit side by side and nothing stacks or overlaps. The take list folds away with Ctrl+B and the inspector with Ctrl+Alt+B; the frame takes their width.
-- The rail is a slim, transparent column on the window's ground, to the left of the inspector panel. At its top each page of the inspector, Look, Cursor and Zoom, is an unboxed icon tab; the open page draws its icon in the accent with a small accent dot centred between the icon and the inspector panel that glides between tabs on a spring. A tab opens its page and unfolds the inspector; the open page's tab folds it (and shows Ctrl+Alt+B in its tooltip). The rail never folds. Up and Down move between the tabs, Home and End go to the first and last. Where the pointer is not recorded, Cursor and Zoom are disabled, their tooltip says why. The bottom of the rail is kept for tools that act on the whole take.
-- Both side panels pin their title (Takes on the left, the open page on the right) in a matching 48 px header over a hairline divider, with scrollable content below. The inspector separates sections with hairlines and shows a quiet per-page reset button in its header only when a page differs from its defaults. Each page fits a short window, so no control is cut off at the panel's edge.
+- The window is never narrower than 1000 px or shorter than 600 px, so the panels sit side by side and nothing stacks or overlaps. The take list folds away with Ctrl+B and the inspector with Ctrl+Alt+B; the frame takes their width.
+- The rail is a slim, transparent column on the window's ground, to the left of the inspector panel. At its top each page of the inspector, Look, Cursor and Zoom, is an unboxed icon tab; the open page draws its icon in the accent with no dot or line beside it. A tab opens its page and unfolds the inspector; the open page's tab folds it (and shows Ctrl+Alt+B in its tooltip). The rail never folds. Up and Down move between the tabs, Home and End go to the first and last. Where the pointer is not recorded, Cursor is disabled and its tooltip says why; Zoom stays available for manual zooms. The bottom of the rail is kept for tools that act on the whole take.
+- Both side panels pin their title (Takes on the left, the open page on the right) in a matching 48 px header over a hairline divider, with scrollable content below. The inspector separates sections with hairlines, and each page scrolls cleanly when a short window holds extra controls such as the manual zoom target pad.
 - The transport row under the frame has three groups: the time on the left, Go to start, Play and Go to end in the middle, the take's facts on the right. The middle stays centred; new tools for the frame join one of the groups.
-- The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three.
+- The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three. Zoom blocks can be selected to edit their depth and focus (Auto or Manual aim point) in the Zoom inspector, dragged horizontally to move, resized from either edge, removed with Backspace or Delete, and inserted via `+` pills in open gaps.
+- Export opens a dialog with a live preview card (take thumbnail, filename, exact resolution, frame rate, duration and estimated size), MP4 Video and Animated GIF format cards, and output controls that only offer sizes fitting the recording without upscaling.
 - Events are reported in a toast over the bottom of the frame: a saved take with its measured frame rate, export progress, a finished export, an error.
 - When the window cannot open, a system dialog says why, and Floe closes.
 - Nothing shifts when state changes. Record and Export have fixed widths, so Stop, Cancel and Saving… don't push their neighbours. List rows reserve the edge that keyboard focus colours.
@@ -27,7 +28,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 ## Motion
 
 - Motion is short and only shows that something changed. The still fades in over 150 ms, and the frame area pulses slowly while a still is read.
-- Both side panels fold and unfold smoothly over 180 ms, switching inspector pages crossfades directionally over 160 ms, and the rail's active dot and switch thumbs glide on critically damped springs. All respect Reduce Motion.
+- Both side panels fold and unfold smoothly over 180 ms, switching inspector pages crossfades directionally over 160 ms, and switch thumbs glide on critically damped springs. All respect Reduce Motion.
 - Nothing animates while recording.
 
 ## Colour
@@ -60,7 +61,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 
 ## Keyboard
 
-- R starts and stops recording where capture is supported. E exports, and Escape cancels a running export. Ctrl+, (Cmd+, on macOS) opens Settings.
-- Space plays and pauses. Left and Right move one frame, one second with Shift. Home and End go to the start and the end. I and O trim the start and the end at the playhead.
-- Ctrl+Z undoes and Shift+Ctrl+Z or Ctrl+Y redoes a change to the look or the trim. Ctrl+B folds the take list.
+- R starts and stops recording where capture is supported. E exports, and Escape cancels a running export or clears a selected zoom. Ctrl+, (Cmd+, on macOS) opens Settings.
+- Space plays and pauses. Left and Right move one frame, one second with Shift. Home and End go to the start and the end. I and O trim the start and the end at the playhead. Z adds a zoom at the playhead, and Backspace or Delete removes the selected zoom.
+- Ctrl+Z undoes and Shift+Ctrl+Z or Ctrl+Y redoes a change to the look, zooms or trim. Ctrl+B folds the take list and Ctrl+Alt+B folds the inspector.
 - The take list is a single tab stop. Up, Down, Home and End move the selection.
