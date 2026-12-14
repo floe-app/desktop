@@ -44,6 +44,10 @@ jobs:
         run: cargo fmt --all --check
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo doc
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --locked
 
   test:
     name: Build and test (${{ matrix.name }})
@@ -83,6 +87,10 @@ jobs:
           key: ffmpeg-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ffmpeg.sh') }}
       - name: Build or reuse bundled FFmpeg and verify it
         run: scripts/ffmpeg.sh "$RUNNER_TEMP/ffmpeg" --github-path
+      - name: cargo clippy (Windows and macOS)
+        if: runner.os != 'Linux'
+        # Linux clippy runs in the dedicated lint job; this catches platform-specific #[cfg] code.
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build all crates and test targets
         run: cargo build --workspace --all-targets --locked
       - name: Test
@@ -124,3 +132,4 @@ jobs:
           python3 -m unittest discover -s scripts/release -p 'test_*.py'
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
           bash -n scripts/ffmpeg.sh scripts/ci/*.sh
+          shellcheck scripts/ffmpeg.sh scripts/ci/*.sh

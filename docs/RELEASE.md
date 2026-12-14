@@ -47,7 +47,7 @@ git push origin v<version>
 
 `--cleanup=verbatim` keeps Markdown headings: without it git drops every line that starts with `#` as a comment.
 
-The Release workflow rejects a tag that doesn't match the Cargo version or isn't reachable from `main`. It then runs the Package workflow and publishes only if every package passed. Only the publish job has write permission.
+The Release workflow rejects a tag that doesn't match the Cargo version or isn't reachable from `main`. It then runs the Package workflow and publishes only if every package passed. Only the publish job has write permission, and it signs SLSA build provenance attestations for every release archive and `SHA256SUMS` (verifiable with `gh attestation verify <file> --repo floe-app/desktop`).
 
 - A plain tag such as `v0.6.0` becomes the latest release.
 - A tag with a prerelease suffix such as `v0.6.0-rc.1` becomes a prerelease and is never marked latest.
