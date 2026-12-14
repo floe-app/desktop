@@ -413,7 +413,7 @@ impl Studio {
 
     /// The list is one tab stop (the selected take); arrow keys move within it. Takes
     /// are grouped under the day they started, newest first.
-    pub(super) fn take_list(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn take_list(&self, cx: &Context<Self>) -> Stateful<Div> {
         let busy = self.busy();
         let recording = self.recording().is_some();
         let n = self.takes.len();
@@ -501,10 +501,7 @@ impl Studio {
                 .on_click(cx.listener(move |s, _, w, cx| s.select(i, w, cx)));
             group = group.child(focus::reveal(&self.scroll, &t.focus, line));
         }
-        col()
-            .gap(px(space::S))
-            .child(strong("Takes").px(px(space::S)))
-            .child(group)
+        group
     }
 }
 

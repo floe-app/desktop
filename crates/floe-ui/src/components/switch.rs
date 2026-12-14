@@ -6,6 +6,9 @@ use gpui::{base, component::ThemeStyled as _, prelude::*, *};
 /// Lets the track follow the pointer anywhere over its switch, name included.
 const GROUP: &str = "switch";
 
+/// Critically damped spring for the switch thumb (2 * sqrt(800) ≈ 56.57).
+const THUMB_SPRING: SpringConfig = SpringConfig::new(800., 56.57, 1.);
+
 type ChangeHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
 /// A pill track with a round thumb: on the left on a raised track when off, on the
@@ -66,11 +69,11 @@ impl RenderOnce for Switch {
             let edge = Tone::BorderStrong;
             (Tone::Raised, Tone::RaisedHover, edge, edge, Tone::TextMuted)
         };
+        let thumb_target = if checked { size::THUMB } else { 0. };
         let track = div()
             .flex_none()
             .flex()
             .items_center()
-            .when(checked, |t| t.justify_end())
             .w(px(size::SWITCH_W))
             .h(px(size::SWITCH_H))
             // The edge and the padding together leave the thumb its 2 px all round.
@@ -88,7 +91,14 @@ impl RenderOnce for Switch {
                     .flex_none()
                     .size(px(size::THUMB))
                     .rounded_full()
-                    .bg(thumb),
+                    .bg(thumb)
+                    .with_spring(
+                        (self.id.clone(), "thumb"),
+                        SpringAnimation::new(THUMB_SPRING)
+                            .to(thumb_target)
+                            .with_epsilon(0.25),
+                        |el, x| el.ml(px(x.clamp(0., size::THUMB))),
+                    ),
             );
         base::Switch::new(self.id)
             .checked(checked)

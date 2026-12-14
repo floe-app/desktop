@@ -111,6 +111,8 @@ impl Studio {
         match Recording::start(recording_look(self.scene()), &self.settings) {
             Err(e) => self.message = Notice::error(e.to_string()),
             Ok(r) => {
+                self.takes_motion = None;
+                self.takes_timer = None;
                 self.inspector_motion = None;
                 self.inspector_timer = None;
                 self.page_transition = 0;

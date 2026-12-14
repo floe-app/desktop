@@ -55,6 +55,8 @@ impl RenderOnce for Slider {
         let focused = focus.is_focused(window);
         let ring = shows_focus(&focus, window);
         let filled = relative(self.state.read(cx).percentage().end);
+        let live = !disabled;
+        let group = "slider";
         let thumb = base::SliderThumb::new(&self.state)
             .disabled(disabled)
             .absolute()
@@ -71,6 +73,9 @@ impl RenderOnce for Slider {
             .h(px(size::SLIDER_BAR))
             .rounded_full()
             .bg(Tone::Raised)
+            .when(live, |el| {
+                el.group_hover(group, |s| s.bg(Tone::RaisedHover))
+            })
             .child(
                 div()
                     .absolute()
@@ -79,10 +84,14 @@ impl RenderOnce for Slider {
                     .h_full()
                     .w(filled)
                     .rounded_full()
-                    .bg(Tone::Accent),
+                    .bg(Tone::Accent)
+                    .when(live, |el| {
+                        el.group_hover(group, |s| s.bg(Tone::AccentHover))
+                    }),
             )
             .child(thumb);
         col()
+            .group(group)
             .w_full()
             .gap(px(space::S))
             .when(disabled, |el| el.opacity(opacity::DISABLED))
@@ -92,7 +101,13 @@ impl RenderOnce for Slider {
                     .gap(px(space::S))
                     .justify_between()
                     .child(text(self.name.clone(), Tone::Text).min_w_0().truncate())
-                    .child(mono(self.value, font::SMALL, Tone::TextMuted).flex_none()),
+                    .child(
+                        mono(self.value, font::SMALL, Tone::TextMuted)
+                            .flex_none()
+                            .when(live, |el| {
+                                el.group_hover(group, |s| s.text_color(Tone::Text))
+                            }),
+                    ),
             )
             .child(
                 base::Slider::new(&self.state)

@@ -103,6 +103,36 @@ impl Page {
             }
         }
     }
+
+    /// Whether every control on this page still holds its new-take default.
+    fn is_default(self, scene: &Scene) -> bool {
+        let base = Scene::default();
+        match self {
+            Page::Look => {
+                scene.background == base.background
+                    && scene.padding == base.padding
+                    && scene.corner_radius == base.corner_radius
+                    && scene.shadow == base.shadow
+            }
+            Page::Cursor => scene.cursor == base.cursor,
+            Page::Zoom => scene.zoom == base.zoom,
+        }
+    }
+
+    /// Restores only this page's fields to their new-take defaults.
+    fn reset(self, scene: &mut Scene) {
+        let base = Scene::default();
+        match self {
+            Page::Look => {
+                scene.background = base.background;
+                scene.padding = base.padding;
+                scene.corner_radius = base.corner_radius;
+                scene.shadow = base.shadow;
+            }
+            Page::Cursor => scene.cursor = base.cursor,
+            Page::Zoom => scene.zoom = base.zoom,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -248,6 +278,17 @@ impl Studio {
             }
             Toggle::Ripple => self.scene.cursor.click_ripple = on,
         }
+        self.restyled(cx);
+        cx.notify();
+    }
+
+    /// Restore `page`'s controls to their new-take defaults as one undoable step.
+    fn reset_page(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+        if self.style_locked() || self.take.is_none() || page.is_default(&self.scene) {
+            return;
+        }
+        page.reset(&mut self.scene);
+        self.look.sync(&self.scene, w, cx);
         self.restyled(cx);
         cx.notify();
     }
@@ -403,17 +444,21 @@ impl Studio {
     }
 
     /// The inspector card itself: pinned page title separated by a hairline from its
-    /// scrollable controls.
+    /// scrollable controls. When a take has non-default values on this page, a quiet
+    /// reset button sits at the end of the header.
     fn inspector_card(&self, cx: &Context<Self>) -> Div {
         let page = self.shown_page();
-        let header = row()
-            .w_full()
-            .flex_none()
-            .px(px(space::L))
-            .py(px(space::M))
-            .border_b_1()
-            .border_color(Tone::Border)
-            .child(strong(page.name()));
+        let reset = (self.take.is_some() && !page.is_default(&self.scene)).then(|| {
+            IconButton::new(
+                ("reset-page", page as usize),
+                IconName::RotateCcw,
+                format!("Reset {}", page.name()),
+            )
+            .small()
+            .disabled(self.style_locked())
+            .on_click(cx.listener(move |s, _, w, cx| s.reset_page(page, w, cx)))
+        });
+        let header = panel_header(page.name()).children(reset);
         let content = if self.take.is_none() {
             div().child(small("Select a take to style it.", Tone::TextMuted))
         } else {
@@ -538,7 +583,7 @@ mod tests {
     fn look_page_fits_in_the_smallest_window_without_scrolling() {
         let body_line = (font::BODY * font::LEADING).round();
         let small_line = (font::SMALL * font::LEADING).round();
-        let header = 2. * space::M + body_line + size::HAIRLINE;
+        let header = size::TOP_BAR;
         let backdrops = small_line + space::S + 2. * size::SWATCH + space::S;
         let slider = body_line + space::S + size::SLIDER;
         let frame = small_line + space::S + 3. * slider + 2. * space::M;
@@ -549,5 +594,36 @@ mod tests {
             "Look page ({total} px) exceeds PANEL_MIN_H ({})",
             size::PANEL_MIN_H
         );
+    }
+
+    #[test]
+    fn resetting_a_page_only_touches_that_page() {
+        use super::Page;
+        use floe_core::{Background, Scene, Smoothing, dither::Rgba8};
+
+        let mut scene = Scene::default();
+        assert!(Page::ALL.iter().all(|p| p.is_default(&scene)));
+
+        scene.padding = 0.08;
+        scene.background = Background::Solid {
+            color: Rgba8::rgb(0x2b2d31),
+        };
+        scene.cursor.smoothing = Smoothing::Off;
+        scene.zoom.enabled = false;
+        assert!(!Page::Look.is_default(&scene));
+        assert!(!Page::Cursor.is_default(&scene));
+        assert!(!Page::Zoom.is_default(&scene));
+
+        Page::Look.reset(&mut scene);
+        assert!(Page::Look.is_default(&scene));
+        assert!(!Page::Cursor.is_default(&scene));
+        assert!(!Page::Zoom.is_default(&scene));
+
+        Page::Cursor.reset(&mut scene);
+        assert!(Page::Cursor.is_default(&scene));
+        assert!(!Page::Zoom.is_default(&scene));
+
+        Page::Zoom.reset(&mut scene);
+        assert!(Page::Zoom.is_default(&scene));
     }
 }

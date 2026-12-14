@@ -181,6 +181,12 @@ pub struct Studio {
     resume_after_scrub: bool,
     /// The take list is shown beside the frame. Ctrl/Cmd+B folds it.
     takes_open: bool,
+    /// In-flight fold or unfold of the take list panel.
+    takes_motion: Option<inspector::PanelMotion>,
+    /// Settles `takes_motion` and triggers one final still read at the end width.
+    takes_timer: Option<Task<()>>,
+    /// Counts take list fold/unfold transitions so GPUI restarts each animation cleanly.
+    takes_folds: u64,
     /// The inspector is shown beside the frame. Ctrl/Cmd+Alt+B folds it.
     inspector_open: bool,
     /// Progress of the running export, shared with the exporting thread.
@@ -314,6 +320,9 @@ impl Studio {
             plays: 0,
             resume_after_scrub: false,
             takes_open: true,
+            takes_motion: None,
+            takes_timer: None,
+            takes_folds: 0,
             inspector_open: true,
             export_watch: None,
             saving: false,
@@ -570,67 +579,120 @@ impl Studio {
                 .tooltip(tip, enabled.then_some("r")),
         }
     }
+    /// Whether either side panel is mid-fold, so still re-decoding waits for it to settle.
+    fn panel_animating(&self) -> bool {
+        self.takes_motion.is_some() || self.inspector_motion.is_some()
+    }
     /// Fold `panel` away, or bring it back. While recording the desk is cached, so it
     /// is asked to draw again.
     fn fold(&mut self, panel: layout::Panel, cx: &mut Context<Self>) {
-        match panel {
-            layout::Panel::Takes => self.takes_open = !self.takes_open,
-            layout::Panel::Inspector => {
-                // Unfolding plays the panel transition on its own, without stacking
-                // an earlier page-switch crossfade on top of it.
-                self.page_transition = 0;
-                if self.recording().is_some() || cx.reduce_motion() {
-                    self.inspector_motion = None;
-                    self.inspector_timer = None;
-                    self.inspector_open = !self.inspector_open;
-                } else {
-                    let now = std::time::Instant::now();
-                    let from = self
-                        .inspector_motion
-                        .map_or(if self.inspector_open { 1. } else { 0. }, |m| {
-                            m.progress(now)
-                        });
-                    self.inspector_open = !self.inspector_open;
-                    let to = if self.inspector_open { 1. } else { 0. };
-                    self.inspector_folds += 1;
-                    let motion = inspector::PanelMotion::start(from, to, self.inspector_folds, now);
-                    let wait = motion.duration() + Duration::from_millis(16);
-                    self.inspector_motion = Some(motion);
-                    let timer = cx.background_executor().clone();
-                    self.inspector_timer = Some(cx.spawn(async move |this, cx| {
-                        timer.timer(wait).await;
-                        this.update(cx, |s, cx| {
+        if panel == layout::Panel::Inspector {
+            // Unfolding plays the panel transition on its own, without stacking
+            // an earlier page-switch crossfade on top of it.
+            self.page_transition = 0;
+        }
+        let instant = self.recording().is_some() || cx.reduce_motion();
+        let (open, motion, timer, folds) = match panel {
+            layout::Panel::Takes => (
+                &mut self.takes_open,
+                &mut self.takes_motion,
+                &mut self.takes_timer,
+                &mut self.takes_folds,
+            ),
+            layout::Panel::Inspector => (
+                &mut self.inspector_open,
+                &mut self.inspector_motion,
+                &mut self.inspector_timer,
+                &mut self.inspector_folds,
+            ),
+        };
+        if instant {
+            *motion = None;
+            *timer = None;
+            *open = !*open;
+        } else {
+            let now = std::time::Instant::now();
+            let from = motion.map_or(if *open { 1. } else { 0. }, |m| m.progress(now));
+            *open = !*open;
+            let to = if *open { 1. } else { 0. };
+            *folds += 1;
+            let next = inspector::PanelMotion::start(from, to, *folds, now);
+            let wait = next.duration() + Duration::from_millis(16);
+            *motion = Some(next);
+            let clock = cx.background_executor().clone();
+            *timer = Some(cx.spawn(async move |this, cx| {
+                clock.timer(wait).await;
+                this.update(cx, |s, cx| {
+                    match panel {
+                        layout::Panel::Takes => {
+                            s.takes_motion = None;
+                            s.takes_timer = None;
+                        }
+                        layout::Panel::Inspector => {
                             s.inspector_motion = None;
                             s.inspector_timer = None;
-                            if s.still_on {
-                                s.show_still(cx);
-                            }
-                            cx.notify();
-                        })
-                        .ok();
-                    }));
-                }
-            }
+                        }
+                    }
+                    if s.still_on && !s.panel_animating() {
+                        s.show_still(cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }));
         }
         self.repaint_desk(cx);
         cx.notify();
+    }
+    /// The take list panel: a pinned header matching the inspector's over its
+    /// scrollable list, wrapped in an animated slot while folding or unfolding.
+    fn takes_slot(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let motion = self.takes_motion.filter(|_| self.recording().is_none());
+        if !self.takes_open && motion.is_none() {
+            return None;
+        }
+        let body = div()
+            .id("takes-scroll")
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .p(px(space::S))
+            .child(self.take_list(cx));
+        let card = panel()
+            .overflow_hidden()
+            .w(px(size::SIDEBAR))
+            .h_full()
+            .flex_none()
+            .child(panel_header("Takes"))
+            .child(body);
+        match motion {
+            Some(motion) => Some(
+                row()
+                    .h_full()
+                    .flex_none()
+                    .justify_end()
+                    .overflow_hidden()
+                    .child(card)
+                    .with_animation(
+                        ("takes-fold", motion.generation),
+                        Animation::new(motion.duration()).with_easing(ease_out_quint()),
+                        move |el, t| {
+                            let p = motion.at(t);
+                            el.w(px(size::SIDEBAR * p)).opacity(p)
+                        },
+                    )
+                    .into_any_element(),
+            ),
+            None => Some(card.into_any_element()),
+        }
     }
     /// The take list, the frame with the transport row under it, the rail and the
     /// inspector, side by side on the window's own ground; the timeline runs across
     /// the whole window below them. A folded panel leaves its width to the frame; the
     /// rail stays, so its tabs can bring the inspector back.
     fn workspace(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let takes = self.takes_open.then(|| {
-            panel()
-                .id("takes-scroll")
-                .track_scroll(&self.scroll)
-                .overflow_y_scroll()
-                .w(px(size::SIDEBAR))
-                .h_full()
-                .flex_none()
-                .p(px(space::S))
-                .child(self.take_list(cx))
-        });
         let preview = col()
             .flex_1()
             .min_w_0()
@@ -652,7 +714,7 @@ impl Studio {
                     .flex_1()
                     .min_h_0()
                     .px(px(space::S))
-                    .children(takes)
+                    .children(self.takes_slot(cx))
                     .child(preview)
                     .child(self.rail(cx))
                     .children(self.inspector_slot(cx)),

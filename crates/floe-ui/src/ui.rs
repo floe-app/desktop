@@ -48,6 +48,21 @@ pub fn panel() -> Div {
         .border_color(Tone::Border)
 }
 
+/// Pinned header shared by both side panels so their titles and hairlines sit on
+/// one horizontal line across the studio, aligned with the top rail icon.
+pub fn panel_header(title: &'static str) -> Div {
+    row()
+        .w_full()
+        .h(px(size::TOP_BAR))
+        .flex_none()
+        .px(px(space::L))
+        .justify_between()
+        .gap(px(space::S))
+        .border_b_1()
+        .border_color(Tone::Border)
+        .child(strong(title))
+}
+
 /// The red mark beside the elapsed time of a live recording.
 pub fn record_mark() -> Div {
     div()

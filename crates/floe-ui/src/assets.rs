@@ -14,6 +14,7 @@ gpui::assets::icon_assets!(
         Pause,
         Play,
         Redo2,
+        RotateCcw,
         Settings,
         SkipBack,
         SkipForward,

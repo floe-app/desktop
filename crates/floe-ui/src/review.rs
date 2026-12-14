@@ -56,9 +56,9 @@ impl Studio {
         if fit != self.still_size || scale != self.still_scale {
             self.still_size = fit;
             self.still_scale = scale;
-            // While the inspector is mid-fold, let the existing still scale smoothly
+            // While a side panel is mid-fold, let the existing still scale smoothly
             // with the frame and decode one crisp still once the panel settles.
-            if self.still_on && self.inspector_motion.is_none() {
+            if self.still_on && !self.panel_animating() {
                 self.show_still(cx);
             }
         }
