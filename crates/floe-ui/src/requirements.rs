@@ -100,11 +100,9 @@ impl Studio {
                     .when(retry, |el| {
                         el.child(
                             row().pt(px(space::S)).child(
-                                Button::new("check-again")
-                                    .label("Check again")
+                                Button::new("check-again", Kind::Secondary, "Check again")
                                     .accessibility_label("Check FFmpeg again")
                                     .loading(self.checking_tools)
-                                    .disabled(self.checking_tools)
                                     .on_click(cx.listener(|s, _, _, cx| s.check_tools(cx))),
                             ),
                         )

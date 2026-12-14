@@ -1,6 +1,7 @@
 //! The playhead and the timeline: the transport row under the frame, and across the
 //! bottom of the window a ruler, the clip and the zooms on one time scale, with the
 //! playhead running through all of them. The position itself lives in `Playhead`.
+use super::components::Toolbar;
 use super::playhead::{Playhead, timecode};
 use super::*;
 use gpui::component::{ActiveTheme as _, tooltip::Tooltip};
@@ -384,59 +385,36 @@ impl Studio {
     }
 
     /// The transport row under the frame: the time on the left, Go to start, Play and
-    /// Go to end in the middle, the take's facts on the right. The sides share the
-    /// width, so the controls stay centred.
-    pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Div> {
+    /// Go to end in the middle, the take's facts on the right. Tools that act on the
+    /// frame, such as cutting or the take's format, join one of the three groups.
+    pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Toolbar> {
         let playhead = self.playhead?;
         let take = self.selected()?;
+        let bar = Toolbar::new("transport", "Playback");
         // While recording, the row keeps its place but not the take open before:
         // its time and facts would read as the recording's.
         if self.recording().is_some() {
-            return Some(row().w_full().h(px(size::ACTION_BAR)).flex_none());
+            return Some(bar);
         }
         let playing = self.playing();
         let still = self.busy() || self.opening || playhead.last() == 0;
-        let to_start = shortcut(
-            "start-tip",
-            "Go to the start",
-            Some("home"),
-            Button::new("to-start")
-                .ghost()
-                .icon(IconName::SkipBack)
-                .accessibility_label("Go to the start")
-                .disabled(still)
-                .on_click(cx.listener(|s, _, _, cx| s.seek_to(0., cx))),
-        );
-        let play = shortcut(
-            "play-tip",
-            if playing {
-                "Pause"
-            } else {
-                "Play from the playhead"
-            },
-            Some("space"),
-            Button::new("play")
-                .ghost()
-                .icon(if playing {
-                    IconName::Pause
-                } else {
-                    IconName::Play
-                })
-                .accessibility_label(if playing { "Pause" } else { "Play" })
-                .disabled(still)
-                .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx))),
-        );
-        let to_end = shortcut(
-            "end-tip",
-            "Go to the end",
-            Some("end"),
-            Button::new("to-end")
-                .ghost()
-                .icon(IconName::SkipForward)
-                .accessibility_label("Go to the end")
-                .disabled(still)
-                .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx))),
-        );
+        let to_start = IconButton::new("to-start", IconName::SkipBack, "Go to the start")
+            .keys("home")
+            .disabled(still)
+            .on_click(cx.listener(|s, _, _, cx| s.seek_to(0., cx)));
+        let (icon, tip) = if playing {
+            (IconName::Pause, "Pause")
+        } else {
+            (IconName::Play, "Play from the playhead")
+        };
+        let play = IconButton::new("play", icon, tip)
+            .keys("space")
+            .disabled(still)
+            .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx)));
+        let to_end = IconButton::new("to-end", IconName::SkipForward, "Go to the end")
+            .keys("end")
+            .disabled(still)
+            .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx)));
         let time = format!(
             "{} / {}",
             timecode(playhead.time()),
@@ -449,33 +427,15 @@ impl Studio {
         if let Some(info) = take.info {
             facts.push(format!("{} fps", info.fps));
         }
+        let facts = small(facts.join(" \u{00b7} "), Tone::TextMuted)
+            .min_w_0()
+            .truncate();
         Some(
-            row()
-                .w_full()
-                .h(px(size::ACTION_BAR))
-                .flex_none()
-                .gap(px(space::M))
-                .child(
-                    row()
-                        .flex_1()
-                        .min_w_0()
-                        .child(mono(time, font::SMALL, Tone::TextMuted).flex_none()),
-                )
-                .child(
-                    row()
-                        .flex_none()
-                        .gap(px(space::XS))
-                        .child(to_start)
-                        .child(play)
-                        .child(to_end),
-                )
-                .child(
-                    row().flex_1().min_w_0().justify_end().child(
-                        small(facts.join(" \u{00b7} "), Tone::TextMuted)
-                            .min_w_0()
-                            .truncate(),
-                    ),
-                ),
+            bar.leading(mono(time, font::SMALL, Tone::TextMuted).flex_none())
+                .center(to_start)
+                .center(play)
+                .center(to_end)
+                .trailing(facts),
         )
     }
 

@@ -8,14 +8,14 @@ the root [AGENTS.md](../../AGENTS.md) for checks and boundaries.
 | File | Holds |
 | :-- | :-- |
 | `design.rs` | Every colour (`Tone`), space, size and radius. No literal colours or sizes elsewhere. |
-| `ui.rs`, `components/` | Shared pieces: text styles, rows, buttons with shortcut tooltips, inspector sections |
+| `ui.rs`, `components/` | Shared pieces: text styles, rows, Floe's own controls (buttons, sliders, switches, swatches, segmented choices), the rail, the toolbar, inspector sections |
 | `lib.rs` | `Studio` state, the window layout, keys, toasts |
 | `layout.rs` | The window's columns and its smallest size |
 | `stage.rs` | The frame: still, placeholder, export button |
 | `export_panel.rs` | The export dialog: format, size, frame rate and quality of the next export |
 | `timeline.rs`, `playhead.rs`, `player.rs` | Transport, ruler, clip and zoom lanes, trimming, playback |
 | `library.rs` | The take list, thumbnails |
-| `inspector.rs`, `look.rs` | The look: background, frame, cursor, zoom |
+| `inspector.rs`, `look.rs` | The look: background, frame, cursor, zoom; the inspector's pages and their tabs in the rail |
 | `review.rs`, `still.rs` | Reading stills off the UI thread |
 | `requirements.rs` | What the system lacks (session, FFmpeg), the controls it disables and its explanation in the frame area |
 

@@ -2,12 +2,11 @@
 //! recording; there is no separate apply step. Exports have their own options, in the
 //! export dialog.
 use super::*;
+use crate::components::{Button, Kind, Switch};
 use floe_capture::{FRAME_RATES, Quality, Resolution};
 use gpui::component::{
-    Disableable, IndexPath,
-    button::{Button, ButtonVariants},
+    IndexPath,
     select::{Select, SelectEvent, SelectState},
-    switch::Switch,
 };
 
 type Choice = Entity<SelectState<Vec<&'static str>>>;
@@ -188,15 +187,11 @@ impl Render for SettingsPanel {
                 row()
                     .gap(px(space::S))
                     .child(
-                        Button::new("choose-folder")
-                            .secondary()
-                            .label("Choose…")
+                        Button::new("choose-folder", Kind::Secondary, "Choose…")
                             .on_click(cx.listener(|this, _, w, cx| this.choose_folder(w, cx))),
                     )
                     .child(
-                        Button::new("default-folder")
-                            .ghost()
-                            .label("Use default")
+                        Button::new("default-folder", Kind::Ghost, "Use default")
                             .disabled(self.settings.library.is_none())
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.change(cx, |s| s.library = None)),
@@ -248,24 +243,24 @@ impl Render for SettingsPanel {
                 .child(setting_row(
                     "Use GDI capture",
                     Some("Skip Desktop Duplication for this display."),
-                    end(Switch::new("force-gdi")
-                        .checked(self.settings.force_gdi)
-                        .accessibility_label("Use GDI capture")
-                        .on_click(cx.listener(|this, on: &bool, _, cx| {
-                            this.change(cx, |s| s.force_gdi = *on)
-                        }))),
+                    end(
+                        Switch::new("force-gdi", "Use GDI capture", self.settings.force_gdi)
+                            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                                this.change(cx, |s| s.force_gdi = *on)
+                            })),
+                    ),
                 ))
             })
             .child(setting_row(
                 "Microphone",
                 Some("Record the default microphone with the screen."),
-                end(Switch::new("microphone")
-                    .checked(self.settings.microphone)
-                    .accessibility_label("Record microphone")
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.change(cx, |s| s.microphone = on)
-                    }))),
+                end(
+                    Switch::new("microphone", "Record microphone", self.settings.microphone)
+                        .on_change(cx.listener(|this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.change(cx, |s| s.microphone = on)
+                        })),
+                ),
             ))
             .child(folder)
             .when_some(self.error.clone(), |el, e| el.child(small(e, Tone::Danger)))

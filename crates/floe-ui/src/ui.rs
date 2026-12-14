@@ -70,23 +70,18 @@ pub fn key_hint(keys: &'static str, action: &'static str) -> Div {
         .child(text(action, Tone::TextMuted))
 }
 
-/// Wraps a control in a tooltip that names its action and shows its shortcut, when it
-/// has one. Tooltips appear only for controls with a shortcut.
-pub fn shortcut(
-    id: impl Into<ElementId>,
-    tip: &'static str,
+/// A tooltip that names a control's action and shows its shortcut, when it has one.
+/// The studio's own controls take it through their `tooltip` or `keys`.
+pub fn tooltip(
+    tip: impl Into<SharedString>,
     keys: Option<&'static str>,
-    control: impl IntoElement,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .child(control)
-        .tooltip(move |w, cx| {
-            Tooltip::new(tip)
-                .key_binding(keys.and_then(keycap))
-                .build(w, cx)
-        })
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let tip = tip.into();
+    move |w, cx| {
+        Tooltip::new(tip.clone())
+            .key_binding(keys.and_then(keycap))
+            .build(w, cx)
+    }
 }
 
 /// One entry of the take list. Selection is a fill; keyboard focus adds an accent
@@ -102,7 +97,7 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .rounded(px(radius::CONTROL))
         .border_1()
         .border_color(transparent_black())
-        .when(selected, |el| el.bg(Tone::Accent.hsla().opacity(0.16)))
+        .when(selected, |el| el.bg(Tone::Selected))
 }
 
 /// A setting: its name and an optional note on the left, the control on the right.

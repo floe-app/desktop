@@ -1,16 +1,15 @@
 //! The look of the selected take, beside the frame. Every change is saved into the
 //! take and the still is read again with it.
-use super::components::{section, segment, segmented, slider_row, swatch};
+use super::components::{Rail, RailTab, Slider, Swatch, Switch, section};
 use super::look::{BACKDROPS, Backdrop, Dial};
 use super::*;
 use floe_core::Smoothing;
-use gpui::component::{
-    slider::{Slider, SliderEvent},
-    switch::Switch,
-};
+use gpui::component::slider::SliderEvent;
 
-/// The inspector's pages. Each holds a few controls, so it fits a short window
-/// without a heading cut off at the panel's edge, and each has room to grow.
+/// The inspector's pages, one tab each in the rail. Each holds a few controls, so it
+/// fits a short window without a control cut off at the panel's edge, and each has
+/// room to grow. A new page is a variant here, in `ALL`, with its icon and its
+/// controls in `Studio::page_controls`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Page {
     /// Background and frame.
@@ -21,6 +20,7 @@ pub(super) enum Page {
 }
 
 impl Page {
+    /// The pages in the rail's order, top to bottom.
     const ALL: [Page; 3] = [Page::Look, Page::Cursor, Page::Zoom];
 
     fn name(self) -> &'static str {
@@ -28,6 +28,26 @@ impl Page {
             Page::Look => "Look",
             Page::Cursor => "Cursor",
             Page::Zoom => "Zoom",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Page::Look => IconName::Palette,
+            Page::Cursor => IconName::MousePointer2,
+            Page::Zoom => IconName::ZoomIn,
+        }
+    }
+
+    /// Why the page has nothing to style on this system, if so. Only Windows
+    /// records the pointer, and the cursor and the zooms both follow it.
+    fn unavailable(self) -> Option<&'static str> {
+        let pointer = cfg!(windows);
+        match self {
+            Page::Look => None,
+            Page::Cursor | Page::Zoom => {
+                (!pointer).then_some("the pointer is recorded only on Windows")
+            }
         }
     }
 }
@@ -103,42 +123,33 @@ impl Studio {
     }
 
     /// Undo and Redo in the top bar, while a take is open.
-    pub(super) fn history_buttons(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+    pub(super) fn history_buttons(&self, cx: &Context<Self>) -> Vec<IconButton> {
         if self.selected().is_none() || self.recording().is_some() {
             return Vec::new();
         }
         let locked = self.style_locked();
         let button = |back: bool| {
-            let (id, tip_id, tip, keys, icon, enabled) = if back {
+            let (id, icon, tip, keys, enabled) = if back {
                 (
                     "undo",
-                    "undo-tip",
+                    IconName::Undo2,
                     "Undo",
                     "secondary-z",
-                    IconName::Undo2,
                     self.history.can_undo(),
                 )
             } else {
                 (
                     "redo",
-                    "redo-tip",
+                    IconName::Redo2,
                     "Redo",
                     "secondary-shift-z",
-                    IconName::Redo2,
                     self.history.can_redo(),
                 )
             };
-            shortcut(
-                tip_id,
-                tip,
-                Some(keys),
-                Button::new(id)
-                    .ghost()
-                    .icon(icon)
-                    .accessibility_label(tip)
-                    .disabled(locked || !enabled)
-                    .on_click(cx.listener(move |s, _, w, cx| s.step_history(back, w, cx))),
-            )
+            IconButton::new(id, icon, tip)
+                .keys(keys)
+                .disabled(locked || !enabled)
+                .on_click(cx.listener(move |s, _, w, cx| s.step_history(back, w, cx)))
         };
         vec![button(true), button(false)]
     }
@@ -234,90 +245,117 @@ impl Studio {
             ),
             Toggle::Ripple => ("ripple", "Show clicks", self.scene.cursor.click_ripple),
         };
-        Switch::new(id)
-            .label(name)
-            .accessibility_label(name)
-            .checked(on)
+        Switch::new(id, name, on)
+            .labelled()
             .disabled(locked)
-            .on_click(cx.listener(move |s, checked: &bool, _, cx| s.flip(toggle, *checked, cx)))
+            .on_change(cx.listener(move |s, on: &bool, _, cx| s.flip(toggle, *on, cx)))
     }
 
-    /// Show one page of the inspector.
-    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page != page {
-            self.page = page;
+    /// Open `page` in the inspector, unfolding it if it was folded away. The tab of
+    /// the page already on screen folds the inspector, as side bars in editors do.
+    fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page.unavailable().is_some() {
+            return;
+        }
+        if self.inspector_open && self.page == page {
+            self.fold(layout::Panel::Inspector, cx);
+            return;
+        }
+        self.page = page;
+        if self.inspector_open {
             cx.notify();
+        } else {
+            self.fold(layout::Panel::Inspector, cx);
         }
     }
 
-    /// Background and framing everywhere; cursor and zoom only where the pointer is
-    /// recorded, each on its own page.
+    /// The page the inspector shows: the one last opened, unless it has nothing to
+    /// style on this system.
+    fn shown_page(&self) -> Page {
+        if self.page.unavailable().is_some() {
+            Page::default()
+        } else {
+            self.page
+        }
+    }
+
+    /// The rail at the window's right edge: a tab for each page of the inspector and,
+    /// under them, the tools.
+    pub(super) fn rail(&self, cx: &Context<Self>) -> Rail {
+        let shown = self.shown_page();
+        let tabs = Page::ALL.map(|page| {
+            RailTab::new(("inspector-page", page as usize), page.icon(), page.name())
+                .selected(self.inspector_open && page == shown)
+                .unavailable(page.unavailable())
+                .on_click(cx.listener(move |s, _, _, cx| s.open_page(page, cx)))
+        });
+        Rail::new("inspector-pages", "Inspector pages")
+            .tabs(tabs)
+            .tools(self.rail_tools(cx))
+    }
+
+    /// Icon buttons at the bottom of the rail that act on the whole take rather than
+    /// on one page, such as cutting it or zooming into the scene. None yet.
+    fn rail_tools(&self, _: &Context<Self>) -> Vec<AnyElement> {
+        Vec::new()
+    }
+
+    /// The inspector panel's content: the page's name over its controls.
     pub(super) fn inspector(&self, cx: &Context<Self>) -> Div {
-        let panel = col().w_full().gap(px(space::XL));
+        let page = self.shown_page();
+        let panel = col().w_full().gap(px(space::XL)).child(strong(page.name()));
         if self.take.is_none() {
             return panel.child(small("Select a take to style it.", Tone::TextMuted));
         }
+        panel.child(self.page_controls(page, cx))
+    }
+
+    /// The controls of one page: background and framing on Look, the pointer on
+    /// Cursor and the zooms on clicks on Zoom.
+    fn page_controls(&self, page: Page, cx: &Context<Self>) -> Div {
         let locked = self.style_locked();
         let dial = |d: Dial| {
-            slider_row(
-                d.name(),
-                d.label(d.get(&self.scene)),
-                Slider::new(self.look.state(d))
-                    .disabled(locked)
-                    .accessibility_label(d.name()),
-            )
+            Slider::new(self.look.state(d), d.name(), d.label(d.get(&self.scene))).disabled(locked)
         };
-        let swatches = row()
+        let controls = || col().w_full().gap(px(space::M));
+        match page {
+            Page::Look => col()
+                .w_full()
+                .gap(px(space::XL))
+                .child(section("Background").child(self.backdrops(locked, cx)))
+                .child(
+                    section("Frame")
+                        .child(dial(Dial::Padding))
+                        .child(dial(Dial::Corners))
+                        .child(dial(Dial::Shadow)),
+                ),
+            Page::Cursor => controls()
+                .child(dial(Dial::Cursor))
+                .child(self.switch_for(Toggle::Smooth, locked, cx))
+                .child(self.switch_for(Toggle::Ripple, locked, cx)),
+            Page::Zoom => controls()
+                .child(self.switch_for(Toggle::Zoom, locked, cx))
+                .child(dial(Dial::Zoom)),
+        }
+    }
+
+    /// The backdrops to choose from, one swatch each, the one in use selected.
+    fn backdrops(&self, locked: bool, cx: &Context<Self>) -> Stateful<Div> {
+        row()
             .id("backdrops")
             .role(Role::RadioGroup)
             .aria_label("Background")
             .flex_wrap()
             .gap(px(space::XS))
             .children(BACKDROPS.iter().enumerate().map(|(i, &b)| {
-                swatch(
+                Swatch::new(
                     ("backdrop", i),
                     b.name(),
                     b.fill(),
                     self.scene.background == b.background(),
                 )
-                .when(!locked, |el| {
-                    el.on_click(cx.listener(move |s, _, w, cx| s.pick_backdrop(b, w, cx)))
-                })
-            }));
-        // Only Windows records the pointer, so elsewhere the look is the only page.
-        let pointer = cfg!(windows);
-        let pages = pointer.then(|| {
-            segmented("inspector-pages", "Inspector pages").children(Page::ALL.map(|page| {
-                segment(
-                    ("inspector-page", page as usize),
-                    page.name(),
-                    self.page == page,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.show_page(page, cx)))
+                .disabled(locked)
+                .on_click(cx.listener(move |s, _, w, cx| s.pick_backdrop(b, w, cx)))
             }))
-        });
-        let panel = panel.children(pages);
-        // The page names its controls, so the cursor and zoom pages need no heading.
-        let page = if pointer { self.page } else { Page::Look };
-        let controls = || col().w_full().gap(px(space::M));
-        match page {
-            Page::Look => panel.child(section("Background").child(swatches)).child(
-                section("Frame")
-                    .child(dial(Dial::Padding))
-                    .child(dial(Dial::Corners))
-                    .child(dial(Dial::Shadow)),
-            ),
-            Page::Cursor => panel.child(
-                controls()
-                    .child(dial(Dial::Cursor))
-                    .child(self.switch_for(Toggle::Smooth, locked, cx))
-                    .child(self.switch_for(Toggle::Ripple, locked, cx)),
-            ),
-            Page::Zoom => panel.child(
-                controls()
-                    .child(self.switch_for(Toggle::Zoom, locked, cx))
-                    .child(dial(Dial::Zoom)),
-            ),
-        }
     }
 }
