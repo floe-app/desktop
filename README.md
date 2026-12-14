@@ -17,7 +17,7 @@
 
 <br>
 
-<img src="docs/assets/studio.png" alt="The Floe studio with a take open: the take list, the frame with playback controls, the inspector with background, frame, cursor and zoom settings, and the timeline with the take's zooms" width="860">
+<img src="docs/assets/studio.png" alt="The Floe studio with a take open: the take list, the frame with playback and cut controls, the icon rail and Look inspector, and the timeline with split clip segments and zoom blocks" width="860">
 
 </div>
 
@@ -28,10 +28,10 @@ Floe records your screen for product demos, tutorials and bug reports. It zooms 
 
 ## Features
 
-- **Auto-zoom.** The camera moves in on each click, follows the pointer and eases back out. The timeline shows every zoom.
+- **Auto-zoom and timeline editing.** The camera moves in on each click, follows the pointer and eases back out. Drag, resize, add, retarget or remove zoom blocks right on the timeline.
 - **Smooth cursor.** The pointer is recorded apart from the video and redrawn without jitter, at the size you choose.
-- **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export, and trim its start and end on the timeline.
-- **Non-destructive.** The original capture is kept. Every export is a new MP4, so you can change the look and export again.
+- **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export. Trim its ends, cut out unwanted fragments with the scissors tool, and zoom the timeline for fine edits.
+- **Non-destructive.** The original capture is kept. Every export is a new MP4 or animated GIF, so you can change the look and export again.
 - **Local.** Recordings stay in a folder on your computer. Nothing is uploaded.
 - **Free and open source.** MIT licensed. No account and no subscription.
 - **Microphone.** Record your voice with the screen.
@@ -60,7 +60,7 @@ On Linux the pointer is part of the captured video for now, so Floe cannot smoot
 
 ## Roadmap
 
-Next: editing zooms on the timeline, system audio on Windows, recording a single window, and square and vertical formats. See the full [roadmap](docs/ROADMAP.md).
+Next: system audio on Windows, recording a single window, square and vertical formats, and motion blur. See the full [roadmap](docs/ROADMAP.md).
 
 ## Contributing
 
