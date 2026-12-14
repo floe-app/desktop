@@ -23,7 +23,7 @@ the root [AGENTS.md](../../AGENTS.md) for checks and boundaries.
 
 - Nothing decodes, encodes or touches the disk on the UI thread. Use
   `cx.background_executor()` and update the entity when the work lands.
-- Sizes come from `design.rs` on the 2/4/8/12/16/24 spacing scale. A fixed-height
+- Sizes come from `design.rs` on the 2/4/8/12/16 spacing scale. A fixed-height
   region (`size::TIMELINE`, `size::TOP_BAR`) is defined as the sum of its parts.
 - Measure, don't mirror: the frame well and the timeline report their laid-out
   bounds through a `gpui::canvas` probe. Never recompute a region's size from window

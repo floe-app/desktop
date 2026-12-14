@@ -12,11 +12,11 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 
 ## Layout
 
-- One window: a top bar, the take list on the left, the frame with the transport row under it, the inspector and its rail on the right, and the timeline across the bottom.
+- One window: a top bar, the take list on the left, the frame with the transport row under it, the rail and the inspector on the right, and the timeline across the bottom.
 - The top bar has three parts. On the left, the take list toggle and Show in folder. In the middle, the open take or the elapsed time of a recording, centred on the window. On the right, Undo, Redo, Settings, Record and Export.
-- The window is never narrower than 1016 px or shorter than 600 px, so the panels sit side by side and nothing stacks or overlaps. The take list folds away with Ctrl+B and the inspector with Ctrl+Alt+B; the frame takes their width.
-- The rail is a slim column at the window's right edge. At its top each page of the inspector, Look, Cursor and Zoom, is an icon tab; the open page is tinted in the accent with a short accent bar at the rail's inner edge. A tab opens its page and unfolds the inspector; the open page's tab folds it. The rail never folds. Up and Down move between the tabs, Home and End go to the first and last. Where the pointer is not recorded, Cursor and Zoom are disabled, their tooltip says why. The bottom of the rail is kept for tools that act on the whole take.
-- The inspector shows the open page's name over its controls. Each page fits a short window, so no control is cut off at the panel's edge.
+- The window is never narrower than 1008 px or shorter than 600 px, so the panels sit side by side and nothing stacks or overlaps. The take list folds away with Ctrl+B and the inspector with Ctrl+Alt+B; the frame takes their width.
+- The rail is a slim, transparent column on the window's ground, to the left of the inspector panel. At its top each page of the inspector, Look, Cursor and Zoom, is an unboxed icon tab; the open page draws its icon in the accent with a short accent bar at the rail's inspector-facing edge that glides between tabs on a spring. A tab opens its page and unfolds the inspector; the open page's tab folds it. The rail never folds. Up and Down move between the tabs, Home and End go to the first and last. Where the pointer is not recorded, Cursor and Zoom are disabled, their tooltip says why. The bottom of the rail is kept for tools that act on the whole take.
+- The inspector pins the open page's name in a header over a hairline divider, with its scrollable controls below and hairlines between sections. Each page fits a short window, so no control is cut off at the panel's edge.
 - The transport row under the frame has three groups: the time on the left, Go to start, Play and Go to end in the middle, the take's facts on the right. The middle stays centred; new tools for the frame join one of the groups.
 - The timeline shows a ruler, the clip and the zoom lane on one time scale, with the playhead through all three.
 - Events are reported in a toast over the bottom of the frame: a saved take with its measured frame rate, export progress, a finished export, an error.
@@ -27,6 +27,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 ## Motion
 
 - Motion is short and only shows that something changed. The still fades in over 150 ms, and the frame area pulses slowly while a still is read.
+- The inspector panel folds and unfolds smoothly over 180 ms, switching pages crossfades directionally over 160 ms, and the rail's active marker glides between tabs on a critically damped spring. All respect Reduce Motion.
 - Nothing animates while recording.
 
 ## Colour
@@ -49,7 +50,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 
 - The platform UI font (Segoe UI Variable or Segoe UI on Windows, the system font on macOS, Inter on Linux when installed) at 13 px. Notes and the take list heading use 12 px. Medium weight is used only for setting names. Line height is 1.4× the size.
 - The elapsed time, timecodes and the takes folder path use a monospace font.
-- Spacing steps are 2, 4, 8, 12, 16 and 24 px. Controls and rows have a 6 px radius, the frame, toasts and dialogs 10 px, panels 12 px.
+- Spacing steps are 2, 4, 8, 12 and 16 px. Controls and rows have a 6 px radius, the frame, toasts and dialogs 10 px, panels 12 px.
 
 ## Text
 
