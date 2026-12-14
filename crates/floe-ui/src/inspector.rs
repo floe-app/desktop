@@ -134,6 +134,12 @@ impl Studio {
             |s: &mut Self, _, e: &SliderEvent, _, cx| s.turn_selected_zoom(e, cx),
         )
         .detach();
+        cx.subscribe_in(
+            &self.timeline_zoom_slider,
+            w,
+            |s: &mut Self, _, e: &SliderEvent, _, cx| s.turn_timeline_zoom(e, cx),
+        )
+        .detach();
     }
 
     /// Show `scene` as the look of the take just opened, with nothing to undo.

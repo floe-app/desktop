@@ -132,3 +132,106 @@ impl RenderOnce for Slider {
             )
     }
 }
+
+/// A compact inline slider without a label row above it, for dense toolbars such as
+/// the transport bar's horizontal timeline zoom control.
+#[derive(IntoElement)]
+pub struct CompactSlider {
+    state: Entity<SliderState>,
+    label: SharedString,
+    width: f32,
+    disabled: bool,
+}
+
+impl CompactSlider {
+    pub fn new(state: &Entity<SliderState>, label: impl Into<SharedString>, width: f32) -> Self {
+        Self {
+            state: state.clone(),
+            label: label.into(),
+            width,
+            disabled: false,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl RenderOnce for CompactSlider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
+        let focus = window
+            .use_keyed_state(
+                ("compact-slider-focus", self.state.entity_id()),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
+        let focused = focus.is_focused(window);
+        let ring = shows_focus(&focus, window);
+        let filled = relative(self.state.read(cx).percentage().end);
+        let live = !disabled;
+        let group = "compact-slider";
+        let thumb_size = size::THUMB - 2.;
+        let thumb = base::SliderThumb::new(&self.state)
+            .disabled(disabled)
+            .absolute()
+            .top(px((size::SLIDER_BAR - thumb_size) / 2.))
+            .left(filled)
+            .ml(px(-thumb_size / 2.))
+            .size(px(thumb_size))
+            .rounded_full()
+            .bg(Tone::Text)
+            .when(ring, |t| t.focus_ring_style(window, cx));
+        let bar = base::SliderIndicator::new(&self.state)
+            .relative()
+            .w_full()
+            .h(px(size::SLIDER_BAR))
+            .rounded_full()
+            .bg(Tone::Raised)
+            .when(live, |el| {
+                el.group_hover(group, |s| s.bg(Tone::RaisedHover))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .h_full()
+                    .w(filled)
+                    .rounded_full()
+                    .bg(Tone::Accent)
+                    .when(live, |el| {
+                        el.group_hover(group, |s| s.bg(Tone::AccentHover))
+                    }),
+            )
+            .child(thumb);
+        div()
+            .group(group)
+            .w(px(self.width))
+            .flex_none()
+            .when(disabled, |el| el.opacity(opacity::DISABLED))
+            .child(
+                base::Slider::new(&self.state)
+                    .disabled(disabled)
+                    .accessibility_label(self.label)
+                    .when(!disabled || focused, |s| {
+                        s.track_focus(&focus.tab_stop(!disabled))
+                    })
+                    .w_full()
+                    .child(
+                        base::SliderTrack::new(&self.state)
+                            .disabled(disabled)
+                            .w_full()
+                            .h(px(size::SLIDER))
+                            .flex()
+                            .items_center()
+                            .when(!disabled, |t| t.cursor_pointer())
+                            .child(bar),
+                    ),
+            )
+    }
+}

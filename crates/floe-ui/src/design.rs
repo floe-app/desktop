@@ -225,6 +225,8 @@ pub mod size {
     /// Height of the transport row under the frame: the time, Play and the take's
     /// facts, with room for tools in each group.
     pub const ACTION_BAR: f32 = 36.;
+    /// Width of the inline horizontal timeline zoom slider in the transport bar.
+    pub const TIMELINE_ZOOM_SLIDER: f32 = 84.;
     /// Height of the timeline across the bottom of the window: its padding, the
     /// ruler and the lanes. Fixed, so the frame area is known before layout.
     pub const TIMELINE: f32 = space::S + RULER + space::S + CLIP + space::S + LANE + space::M;

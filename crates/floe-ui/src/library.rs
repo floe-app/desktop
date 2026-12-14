@@ -40,13 +40,41 @@ fn scan(settings: &Settings) -> io::Result<Vec<PathBuf>> {
     Ok(v)
 }
 
-/// `m:ss`, or `h:mm:ss` from one hour.
+/// `m:ss`, or `h:mm:ss` from one hour, for live ticking clocks (recording elapsed
+/// time and export time remaining).
 pub(super) fn clock(seconds: u64) -> String {
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
     } else {
         format!("{m}:{s:02}")
+    }
+}
+
+/// Compact human-readable duration (`4s`, `1m 45s`, `0.4s` below one second) so
+/// lengths read apart from clock timestamps like `0:06.95`.
+pub(super) fn duration(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return "0s".to_owned();
+    }
+    if seconds < 0.95 {
+        return format!("{:.1}s", seconds.max(0.1));
+    }
+    let total = seconds.round() as u64;
+    if total < 60 {
+        return format!("{total}s");
+    }
+    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
+    if h > 0 {
+        if m == 0 {
+            format!("{h}h")
+        } else {
+            format!("{h}h {m}m")
+        }
+    } else if s == 0 {
+        format!("{m}m")
+    } else {
+        format!("{m}m {s}s")
     }
 }
 
@@ -85,7 +113,7 @@ impl TakeEntry {
         }
     }
     fn length(&self) -> Option<String> {
-        self.info.map(|i| clock(i.duration.max(0.).round() as u64))
+        self.info.map(|i| duration(i.duration))
     }
 }
 
@@ -310,6 +338,7 @@ impl Studio {
         self.cut_pending_start = None;
         self.cut_drag = None;
         self.clip_hover_t = None;
+        self.reset_timeline_zoom(w, cx);
         // Any read still under way is now stale, including one for this same take
         // when the selection went A, B, A: it must not land after this one.
         let read = self.reads.start();
@@ -535,7 +564,7 @@ fn new_take_row() -> Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, day_label, started_label};
+    use super::{clock, day_label, duration, started_label};
     use chrono::{Local, TimeZone};
 
     #[test]
@@ -544,6 +573,18 @@ mod tests {
         assert_eq!(clock(42), "0:42");
         assert_eq!(clock(605), "10:05");
         assert_eq!(clock(3725), "1:02:05");
+    }
+
+    #[test]
+    fn durations_read_in_plain_units() {
+        assert_eq!(duration(0.0), "0s");
+        assert_eq!(duration(0.42), "0.4s");
+        assert_eq!(duration(4.0), "4s");
+        assert_eq!(duration(13.2), "13s");
+        assert_eq!(duration(60.0), "1m");
+        assert_eq!(duration(105.0), "1m 45s");
+        assert_eq!(duration(3600.0), "1h");
+        assert_eq!(duration(3725.0), "1h 2m");
     }
 
     #[test]

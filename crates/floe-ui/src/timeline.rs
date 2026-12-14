@@ -1,10 +1,14 @@
 //! The playhead and the timeline: the transport row under the frame, and across the
 //! bottom of the window a ruler, the clip and the zooms on one time scale, with the
 //! playhead running through all of them. The position itself lives in `Playhead`.
-use super::components::Toolbar;
+use super::components::{CompactSlider, Toolbar};
 use super::playhead::{Playhead, timecode};
 use super::*;
-use gpui::component::{ActiveTheme as _, tooltip::Tooltip};
+use gpui::component::{ActiveTheme as _, slider::SliderEvent, tooltip::Tooltip};
+
+/// Horizontal timeline magnification bounds (`1×` fits the whole take).
+pub(super) const TIMELINE_ZOOM_MIN: f32 = 1.0;
+pub(super) const TIMELINE_ZOOM_MAX: f32 = 8.0;
 
 /// Spacing between labelled ticks on the ruler, in seconds; the first that leaves
 /// enough room for a label is used.
@@ -177,7 +181,53 @@ fn tick_label(time: f64, step: f64) -> String {
     }
 }
 
+/// Computes the non-negative horizontal scroll distance (in logical pixels) that
+/// keeps the playhead fraction `playhead_frac` centred inside `viewport_px` at
+/// horizontal magnification `zoom`, clamped cleanly to `[0, max_scroll]`.
+fn centered_scroll_x(viewport_px: f32, zoom: f32, playhead_frac: f32) -> f32 {
+    if viewport_px <= 0.0 || zoom <= TIMELINE_ZOOM_MIN + 1e-4 {
+        return 0.0;
+    }
+    let content = viewport_px * zoom;
+    let max_scroll = (content - viewport_px).max(0.0);
+    (playhead_frac.clamp(0.0, 1.0) * content - viewport_px / 2.0).clamp(0.0, max_scroll)
+}
+
 impl Studio {
+    /// Applies horizontal timeline zoom (`1.0..=8.0`), anchoring scroll around the
+    /// playhead so zooming in focuses right on the current frame.
+    pub(super) fn set_timeline_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        let zoom = zoom.clamp(TIMELINE_ZOOM_MIN, TIMELINE_ZOOM_MAX);
+        if (zoom - self.timeline_zoom).abs() < 1e-4 {
+            return;
+        }
+        self.timeline_zoom = zoom;
+        let frac = self
+            .playhead
+            .map_or(0.0, |p| p.time() / p.duration().max(f64::EPSILON)) as f32;
+        let scroll_x = centered_scroll_x(self.timeline_viewport_px, zoom, frac);
+        self.timeline_scroll
+            .set_offset(point(px(-scroll_x), Pixels::ZERO));
+        cx.notify();
+    }
+
+    /// Resets horizontal timeline zoom back to `1×` (fit whole take) and syncs the
+    /// transport bar slider.
+    pub(super) fn reset_timeline_zoom(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.timeline_zoom = TIMELINE_ZOOM_MIN;
+        self.timeline_scroll
+            .set_offset(point(Pixels::ZERO, Pixels::ZERO));
+        self.timeline_zoom_slider
+            .update(cx, |s, cx| s.set_value(TIMELINE_ZOOM_MIN, w, cx));
+        cx.notify();
+    }
+
+    /// Handles changes from the transport bar's horizontal timeline zoom slider.
+    pub(super) fn turn_timeline_zoom(&mut self, e: &SliderEvent, cx: &mut Context<Self>) {
+        let (SliderEvent::Change(value) | SliderEvent::Release(value)) = e;
+        self.set_timeline_zoom(value.start(), cx);
+    }
+
     /// Put the playhead on a take just opened.
     pub(super) fn place_playhead(
         &mut self,
@@ -408,9 +458,9 @@ impl Studio {
         cx.notify();
     }
 
-    /// The transport row under the frame: the time on the left, playback and the
-    /// Scissors cut tool in the middle, reset (when trimmed/cut) and take facts on
-    /// the right.
+    /// The transport row under the frame: time and facts on the left, playback
+    /// transport centred, and Reset (when edited), the unboxed Scissors cut tool
+    /// and horizontal timeline zoom slider on the right.
     pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Toolbar> {
         let playhead = self.playhead?;
         let take = self.selected()?;
@@ -440,11 +490,8 @@ impl Studio {
             .disabled(still)
             .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx)));
 
-        let cut_divider = div()
-            .w(px(size::HAIRLINE))
-            .h(px(size::ICON))
-            .mx(px(space::XS))
-            .bg(Tone::BorderStrong);
+        // Unboxed Scissors toggle matching the vertical inspector rail tabs: no box
+        // or resting border; accent icon colour signals Cut mode is active.
         let cut_active = self.cut_mode;
         let cut_tip = if cut_active {
             if self.cut_pending_start.is_some() {
@@ -456,6 +503,11 @@ impl Studio {
             "Cut a fragment from the track"
         };
         let cut_key = if cut_active { "escape" } else { "c" };
+        let (cut_tone, cut_hover_tone) = if cut_active {
+            (Tone::Accent, Tone::AccentHover)
+        } else {
+            (Tone::TextMuted, Tone::Text)
+        };
         let cut_tool = div()
             .id("cut-tool")
             .group("cut-tool")
@@ -465,55 +517,93 @@ impl Studio {
             .flex()
             .items_center()
             .justify_center()
+            .flex_none()
             .size(px(size::CONTROL))
             .rounded(px(radius::CONTROL))
             .border_1()
-            .map(|el| {
-                if still {
-                    el.border_color(transparent_black())
-                        .opacity(opacity::DISABLED)
-                } else if cut_active {
-                    el.bg(Tone::Selected)
-                        .border_color(Tone::Accent)
-                        .cursor_pointer()
-                } else {
-                    el.border_color(transparent_black())
-                        .cursor_pointer()
-                        .hover(|s| s.bg(Tone::Hover))
-                }
+            .border_color(transparent_black())
+            .when(still, |el| el.opacity(opacity::DISABLED))
+            .when(!still, |el| {
+                el.cursor_pointer()
+                    .hover(|s| s.bg(Tone::Hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|s, _: &MouseDownEvent, w, cx| {
+                            w.prevent_default();
+                            s.toggle_cut_mode(cx);
+                        }),
+                    )
             })
             .child(
                 svg()
                     .path(IconName::Scissors.path())
                     .flex_none()
                     .size(px(size::ICON))
-                    .text_color(if cut_active {
+                    .text_color(cut_tone)
+                    .when(!still, |el| {
+                        el.group_hover("cut-tool", move |s| s.text_color(cut_hover_tone))
+                    }),
+            )
+            .tooltip(ui::tooltip(cut_tip, Some(cut_key)));
+
+        let zoomed = self.timeline_zoom > TIMELINE_ZOOM_MIN + 0.01;
+        let zoom_tip = if zoomed {
+            format!(
+                "Timeline zoom {:.1}\u{00d7} \u{00b7} Click to fit",
+                self.timeline_zoom
+            )
+        } else {
+            "Zoom timeline (1\u{00d7} \u{2013} 8\u{00d7})".to_owned()
+        };
+        let zoom_icon = div()
+            .id("timeline-zoom-reset")
+            .group("tz-icon")
+            .role(Role::Button)
+            .aria_label(zoom_tip.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .size(px(size::CONTROL_SMALL))
+            .rounded(px(radius::CONTROL))
+            .when(!still && zoomed, |el| {
+                el.cursor_pointer()
+                    .hover(|s| s.bg(Tone::Hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|s, _: &MouseDownEvent, w, cx| {
+                            w.prevent_default();
+                            s.reset_timeline_zoom(w, cx);
+                        }),
+                    )
+            })
+            .child(
+                svg()
+                    .path(IconName::MoveHorizontal.path())
+                    .flex_none()
+                    .size(px(size::ICON_SMALL))
+                    .text_color(if zoomed {
                         Tone::Accent
                     } else {
                         Tone::TextMuted
-                    })
-                    .when(!still && !cut_active, |el| {
-                        el.group_hover("cut-tool", |s| s.text_color(Tone::Text))
                     }),
             )
-            .tooltip(ui::tooltip(cut_tip, Some(cut_key)))
-            .when(!still, |el| {
-                el.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|s, _: &MouseDownEvent, w, cx| {
-                        w.prevent_default();
-                        s.toggle_cut_mode(cx);
-                    }),
-                )
-            });
+            .tooltip(move |w, cx| Tooltip::new(zoom_tip.clone()).build(w, cx));
+
+        let zoom_slider = CompactSlider::new(
+            &self.timeline_zoom_slider,
+            "Timeline zoom",
+            size::TIMELINE_ZOOM_SLIDER,
+        )
+        .disabled(still);
 
         let kept_len = self.kept_duration();
         let time = if self.has_clip_edits() {
             format!(
-                "{} / {} ({})",
+                "{} / {} \u{00b7} {}",
                 timecode(playhead.time()),
                 timecode(playhead.duration()),
-                library::clock(kept_len.round() as u64)
+                library::duration(kept_len)
             )
         } else {
             format!(
@@ -569,27 +659,38 @@ impl Studio {
                 )
         });
 
+        let tools_divider = div()
+            .w(px(size::HAIRLINE))
+            .h(px(size::ICON_SMALL))
+            .bg(Tone::BorderStrong);
+
         Some(
-            bar.leading(mono(time, font::SMALL, Tone::TextMuted).flex_none())
-                .center(to_start)
-                .center(play)
-                .center(to_end)
-                .center(cut_divider)
-                .center(cut_tool)
-                .trailing(
-                    row()
-                        .min_w_0()
-                        .gap(px(space::M))
-                        .children(reset_edits)
-                        .child(facts),
-                ),
+            bar.leading(
+                row()
+                    .min_w_0()
+                    .gap(px(space::M))
+                    .child(mono(time, font::SMALL, Tone::TextMuted).flex_none())
+                    .child(facts),
+            )
+            .center(to_start)
+            .center(play)
+            .center(to_end)
+            .trailing(
+                row()
+                    .flex_none()
+                    .gap(px(space::S))
+                    .children(reset_edits)
+                    .child(cut_tool)
+                    .child(tools_divider)
+                    .child(row().gap(px(space::XS)).child(zoom_icon).child(zoom_slider)),
+            ),
         )
     }
 
     /// The timeline across the bottom of the window: the ruler, the clip and the
-    /// zooms on one time scale, and the playhead through all three. Press anywhere on
-    /// it (outside a zoom or cut action) and drag to move the playhead. Its height is
-    /// fixed so the frame area is known before layout.
+    /// zooms on one time scale, and the playhead through all three. Scales horizontally
+    /// with `timeline_zoom` inside a scrollable viewport while keeping drag coordinates
+    /// exact through the laid-out track bounds.
     pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
         let band = col()
@@ -627,8 +728,29 @@ impl Studio {
         }
         let duration = playhead.duration().max(f64::EPSILON);
         let at = move |t: f64| relative((t / duration).clamp(0., 1.) as f32);
-        // Reports the track's laid-out bounds: the drag maps window positions through
-        // them, and the zoom blocks decide from the width which fit a label.
+
+        let vp_entity = cx.entity().downgrade();
+        let viewport_probe = gpui::canvas(
+            move |bounds, _, cx| {
+                vp_entity
+                    .update(cx, |s, cx| {
+                        let w: f32 = bounds.size.width.into();
+                        if (s.timeline_viewport_px - w).abs() > 0.5 {
+                            s.timeline_viewport_px = w;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+
+        // Reports the scaled track's laid-out bounds (including scroll offset), so
+        // every drag, hover and label measurement stays pixel-exact when zoomed in.
         let this = cx.entity().downgrade();
         let probe = gpui::canvas(
             move |bounds, _, cx| {
@@ -666,12 +788,18 @@ impl Studio {
                     .rounded(px(4.))
                     .bg(Tone::Accent),
             );
+        let zoomed_width = (self.timeline_zoom > TIMELINE_ZOOM_MIN + 0.001
+            && self.timeline_viewport_px > 0.)
+            .then(|| (self.timeline_viewport_px * self.timeline_zoom).round());
         let track = col()
             .id("timeline")
             .role(Role::Slider)
             .aria_label(format!("Playhead, {}", timecode(playhead.time())))
             .relative()
-            .w_full()
+            .map(|el| match zoomed_width {
+                Some(w) => el.w(px(w)).flex_none(),
+                None => el.w_full(),
+            })
             .gap(px(space::S))
             .child(probe)
             .child(self.ruler(duration, cx))
@@ -704,7 +832,28 @@ impl Studio {
                 MouseButton::Left,
                 cx.listener(|s, _: &MouseUpEvent, _, cx| s.end_scrub(cx)),
             );
-        Some(band.child(track))
+
+        let viewport = div()
+            .id("timeline-scroll")
+            .relative()
+            .w_full()
+            .overflow_x_scroll()
+            .track_scroll(&self.timeline_scroll)
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
+                if e.modifiers.secondary(cx) {
+                    cx.stop_propagation();
+                    let dy: f32 = e.delta.pixel_delta(px(24.)).y.into();
+                    let step = if dy > 0. { 0.5 } else { -0.5 };
+                    let next = (s.timeline_zoom + step).clamp(TIMELINE_ZOOM_MIN, TIMELINE_ZOOM_MAX);
+                    s.set_timeline_zoom(next, cx);
+                    s.timeline_zoom_slider
+                        .update(cx, |slider, cx| slider.set_value(next, w, cx));
+                }
+            }))
+            .child(viewport_probe)
+            .child(track);
+
+        Some(band.child(viewport))
     }
 
     /// Time labels every step that leaves room for one, with unlabelled ticks between.
@@ -848,7 +997,7 @@ impl Studio {
                 } else {
                     200.
                 };
-                let clock = library::clock(seg_len.round() as u64);
+                let clock = library::duration(seg_len);
                 let left_cut = cuts.iter().position(|c| (c.end - seg_start).abs() <= 1e-4);
                 let right_cut = cuts.iter().position(|c| (c.start - seg_end).abs() <= 1e-4);
                 let is_outer_start = left_cut.is_none() && (seg_start - outer_from).abs() <= 1e-4;
@@ -1442,8 +1591,8 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::{
-        LABEL_GAP, LabelSide, ZOOM_GAP, ZOOM_MIN, ZoomBlock, ruler_labels, tick_label, tick_step,
-        zoom_blocks,
+        LABEL_GAP, LabelSide, ZOOM_GAP, ZOOM_MIN, ZoomBlock, centered_scroll_x, ruler_labels,
+        tick_label, tick_step, zoom_blocks,
     };
 
     /// Room a "2×" label takes with its padding, about what the interface font gives.
@@ -1594,5 +1743,15 @@ mod tests {
         assert_eq!(tick_label(12., 2.), "12s");
         assert_eq!(tick_label(90., 30.), "1:30");
         assert_eq!(tick_label(600., 300.), "10:00");
+    }
+
+    #[test]
+    fn zoomed_scroll_keeps_playhead_centered_and_clamped() {
+        assert_eq!(centered_scroll_x(1000., 1.0, 0.5), 0.0);
+        // At 4x (content=4000px), playhead at 50% (2000px) centres at 2000 - 500 = 1500px.
+        assert_eq!(centered_scroll_x(1000., 4.0, 0.5), 1500.0);
+        // Near start/end clamps cleanly to [0, 3000].
+        assert_eq!(centered_scroll_x(1000., 4.0, 0.05), 0.0);
+        assert_eq!(centered_scroll_x(1000., 4.0, 0.98), 3000.0);
     }
 }

@@ -24,7 +24,7 @@ pub use icon_button::IconButton;
 pub use inspector::{divider, section};
 pub use rail::{Rail, RailTab};
 pub use segmented::{segment, segmented};
-pub use slider::Slider;
+pub use slider::{CompactSlider, Slider};
 pub use swatch::Swatch;
 pub use switch::Switch;
 pub use target_pad::TargetPad;

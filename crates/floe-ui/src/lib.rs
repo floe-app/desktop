@@ -167,6 +167,14 @@ pub struct Studio {
     clip_hover_t: Option<f64>,
     /// Slider state for the currently selected zoom segment's magnification.
     selected_zoom_slider: Entity<gpui::component::slider::SliderState>,
+    /// Horizontal magnification of the timeline tracks (`1.0..=8.0`).
+    timeline_zoom: f32,
+    /// Slider state for the transport bar's horizontal timeline zoom control.
+    timeline_zoom_slider: Entity<gpui::component::slider::SliderState>,
+    /// Horizontal scroll handle for the zoomed timeline viewport.
+    timeline_scroll: ScrollHandle,
+    /// Laid-out width of the timeline scroll viewport, in logical pixels.
+    timeline_viewport_px: f32,
     /// The inspector page on screen.
     page: inspector::Page,
     /// Counts page switches while open, driving the directional crossfade.
@@ -337,6 +345,16 @@ impl Studio {
                     .step(0.25)
                     .default_value(2.0)
             }),
+            timeline_zoom: 1.0,
+            timeline_zoom_slider: cx.new(|_| {
+                gpui::component::slider::SliderState::new()
+                    .min(1.0)
+                    .max(8.0)
+                    .step(0.25)
+                    .default_value(1.0)
+            }),
+            timeline_scroll: ScrollHandle::new(),
+            timeline_viewport_px: 0.,
             page: inspector::Page::default(),
             page_transition: 0,
             page_direction: 1.,

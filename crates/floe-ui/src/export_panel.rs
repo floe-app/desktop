@@ -222,9 +222,7 @@ impl ExportPanel {
             .take_fps
             .map(|take| format!("{} fps", o.frame_rate(take)))
             .unwrap_or_else(|| "Take fps".to_owned());
-        let duration_badge = summary
-            .kept_duration
-            .map(|secs| library::clock(secs.round() as u64));
+        let duration_badge = summary.kept_duration.map(library::duration);
         let estimate = plan.zip(summary.kept_duration).map(|(plan, secs)| {
             format_bytes(plan.estimated_bytes(secs, o.format.supports_audio()))
         });

@@ -10,6 +10,7 @@ gpui::assets::icon_assets!(
         FolderOpen,
         Image,
         MousePointer2,
+        MoveHorizontal,
         Palette,
         PanelLeftClose,
         PanelLeftOpen,
