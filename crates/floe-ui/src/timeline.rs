@@ -751,9 +751,7 @@ impl Studio {
         self.zooms = self
             .pointer
             .as_ref()
-            .map(|(pointer, duration)| {
-                floe_core::auto_zoom_segments(pointer, &self.scene.zoom, *duration, 1)
-            })
+            .map(|(pointer, duration)| self.scene.resolve_zooms(pointer, *duration))
             .unwrap_or_default();
     }
 

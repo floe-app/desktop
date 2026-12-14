@@ -33,4 +33,9 @@ pub use cursor::{
 pub use geometry::{Rect, Vec2};
 pub use scene::{Background, CursorStyle, Scene, Trim};
 pub use spring::{Spring, SpringParams};
-pub use zoom::{ZoomConfig, ZoomFocus, ZoomOrigin, ZoomSegment, auto_zoom_segments};
+pub use zoom::{
+    DEFAULT_NEW_ZOOM_DURATION, MAX_ZOOM_SCALE, MIN_ZOOM_DURATION, MIN_ZOOM_SCALE, ZoomConfig,
+    ZoomEdge, ZoomFocus, ZoomOrigin, ZoomSegment, add_zoom, auto_zoom_segments, delete_zoom,
+    free_gaps, max_zoom_scale, merge_auto_zooms, move_zoom, next_zoom_id, normalize_zooms,
+    resize_zoom, set_zoom_focus, set_zoom_scale,
+};

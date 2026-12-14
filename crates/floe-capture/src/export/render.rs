@@ -543,11 +543,7 @@ pub(super) fn next_frame(frames: &mut impl Read, frame: &mut [u8]) -> io::Result
 /// decoding at the output size would upscale an already downscaled frame. Never
 /// larger than the source, and the output size when zoom is off.
 pub(super) fn decode_size(sw: u32, sh: u32, w: u32, h: u32, scene: &Scene) -> (u32, u32) {
-    let zoom = if scene.zoom.enabled {
-        scene.zoom.scale.clamp(1., 4.)
-    } else {
-        1.
-    };
+    let zoom = scene.max_zoom_scale();
     let fit = |out: u32, src: u32| ((out as f32 * zoom).ceil() as u32).clamp(out, src.max(out));
     (fit(w, sw), fit(h, sh))
 }

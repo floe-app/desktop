@@ -207,6 +207,18 @@ fn decode_size_feeds_the_zoom_without_exceeding_the_source() {
     assert_eq!(decode_size(1920, 1080, 1920, 1080, &scene), (1920, 1080));
     scene.zoom.enabled = false;
     assert_eq!(decode_size(3840, 2160, 1920, 1080, &scene), (1920, 1080));
+    // Custom manual zooms still drive decode resolution even when auto-zoom is off.
+    scene.zooms = Some(vec![floe_core::ZoomSegment {
+        id: 1,
+        start: 0.0,
+        end: 2.0,
+        scale: 3.0,
+        focus: floe_core::ZoomFocus::Fixed {
+            point: floe_core::Vec2::CENTER,
+        },
+        origin: floe_core::ZoomOrigin::Manual,
+    }]);
+    assert_eq!(decode_size(3840, 2160, 1280, 720, &scene), (3840, 2160));
 }
 
 struct TestTake(Scratch);

@@ -6,7 +6,7 @@ use crate::{
 };
 use floe_core::{
     Camera, CameraPath, CursorTrack, Rect, Scene, SmoothedCursor, Vec2, ZoomSegment,
-    auto_zoom_segments, camera::default_camera_spring,
+    camera::default_camera_spring,
 };
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -130,21 +130,16 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
     })
 }
 
-/// The zoom segments the camera follows in the take in `dir` with `scene` applied:
-/// one per group of clicks, none when zoom is off. Export plans the same ones.
+/// The zoom segments the camera follows in the take in `dir` with `scene` applied.
+/// Export, preview and playback all plan the same ones.
 pub fn zoom_segments(dir: &Path, scene: &Scene) -> io::Result<Vec<ZoomSegment>> {
     let take = Take::read(dir)?;
-    Ok(auto_zoom_segments(
-        &take.pointer,
-        &scene.zoom,
-        take.duration,
-        1,
-    ))
+    Ok(scene.resolve_zooms(&take.pointer, take.duration))
 }
 
 /// The planned camera and pointer for a take: the smoothed pointer path, the zoom
-/// segments from its clicks, and the camera that follows both. Export and preview
-/// share it, so a preview frame shows the camera the export will use.
+/// segments from its clicks or timeline edits, and the camera that follows both.
+/// Export and preview share it, so a preview frame shows the camera the export uses.
 struct Motion {
     cursor: SmoothedCursor,
     camera: CameraPath,
@@ -155,10 +150,10 @@ struct Motion {
 impl Motion {
     /// Plan up to `until` seconds of a take that lasts `duration` seconds. The pointer
     /// is smoothed one second beyond `until` (never past the end), zoom segments come
-    /// from every click in the take.
+    /// from the scene (custom segments when edited, else clicks across the whole take).
     fn new(pointer: &CursorTrack, scene: &Scene, duration: f64, until: f64, fps: f32) -> Self {
         let cursor = pointer.smoothed(scene.cursor.smoothing, (until + 1.).min(duration), fps);
-        let segments = auto_zoom_segments(pointer, &scene.zoom, duration, 1);
+        let segments = scene.resolve_zooms(pointer, duration);
         let camera = CameraPath::build(until, &segments, &cursor, &default_camera_spring(), fps);
         let clicks = (scene.cursor.click_ripple && !pointer.is_empty()).then(|| CursorTrack {
             samples: Vec::new(),

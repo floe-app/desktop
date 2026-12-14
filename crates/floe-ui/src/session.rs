@@ -76,12 +76,12 @@ fn saved(rate: &CaptureRate, fallback: Option<&str>) -> Notice {
     }
 }
 
-/// The look a new recording starts with: the selected take's look without its trim.
-/// The kept span belongs to that take's timeline and would cut the fresh recording,
-/// which is whole until someone trims it.
+/// The look a new recording starts with: the selected take's look without its trim
+/// or per-take zoom segments. Both belong to that take's timeline.
 fn recording_look(scene: Scene) -> Scene {
     let mut look = scene;
     look.trim = None;
+    look.zooms = None;
     look
 }
 

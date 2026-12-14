@@ -5,9 +5,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cursor::Smoothing,
+    cursor::{CursorTrack, Smoothing},
     dither::{DitherSpec, Field, Rgba8},
-    zoom::ZoomConfig,
+    zoom::{ZoomConfig, ZoomSegment, auto_zoom_segments, max_zoom_scale, normalize_zooms},
 };
 
 /// What is drawn behind the recording.
@@ -90,6 +90,11 @@ pub struct Scene {
     pub cursor: CursorStyle,
     #[serde(default)]
     pub zoom: ZoomConfig,
+    /// Explicit zoom segments for this take. `None` generates segments from clicks via
+    /// `zoom`, keeping version-1 takes unchanged on disk; `Some` holds user-edited
+    /// segments saved in `take.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zooms: Option<Vec<ZoomSegment>>,
     /// The part of the take that is kept, in seconds of the source. `None` keeps all
     /// of it; the source itself is never cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +127,25 @@ impl Scene {
         let end = trim.end.clamp(start + min, duration);
         (start, end)
     }
+
+    /// Zoom segments active for a take with `pointer` and `duration`. Preview,
+    /// playback and export all resolve segments through this single path.
+    pub fn resolve_zooms(&self, pointer: &CursorTrack, duration: f64) -> Vec<ZoomSegment> {
+        match &self.zooms {
+            Some(custom) => normalize_zooms(custom.clone(), duration),
+            None => auto_zoom_segments(pointer, &self.zoom, duration, 1),
+        }
+    }
+
+    /// Highest zoom magnification the scene can reach, used to choose source decode
+    /// resolution before resampling zoomed frames.
+    pub fn max_zoom_scale(&self) -> f32 {
+        match &self.zooms {
+            Some(custom) => max_zoom_scale(custom),
+            None if self.zoom.enabled => self.zoom.scale.clamp(1.0, 4.0),
+            None => 1.0,
+        }
+    }
 }
 
 impl Default for Scene {
@@ -136,6 +160,7 @@ impl Default for Scene {
             shadow: 0.0,
             cursor: CursorStyle::default(),
             zoom: ZoomConfig::default(),
+            zooms: None,
             trim: None,
         }
     }
@@ -223,10 +248,34 @@ mod tests {
     }
 
     #[test]
-    fn untrimmed_scenes_save_without_a_trim() {
+    fn untrimmed_scenes_save_without_a_trim_or_custom_zooms() {
         let json = serde_json::to_string(&Scene::default()).unwrap();
         assert!(!json.contains("trim"));
+        assert!(!json.contains("zooms"));
         let back: Scene = serde_json::from_str(&json).unwrap();
         assert_eq!(back.trim, None);
+        assert_eq!(back.zooms, None);
+    }
+
+    #[test]
+    fn custom_zooms_round_trip_and_drive_max_scale() {
+        use crate::{Vec2, ZoomFocus, ZoomOrigin, ZoomSegment};
+        let mut scene = Scene::default();
+        scene.zoom.enabled = false;
+        scene.zooms = Some(vec![ZoomSegment {
+            id: 7,
+            start: 1.0,
+            end: 3.0,
+            scale: 2.75,
+            focus: ZoomFocus::Fixed {
+                point: Vec2::CENTER,
+            },
+            origin: ZoomOrigin::Manual,
+        }]);
+        let json = serde_json::to_string(&scene).unwrap();
+        let back: Scene = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, scene);
+        assert_eq!(back.max_zoom_scale(), 2.75);
+        assert_eq!(back.resolve_zooms(&CursorTrack::new(), 10.0).len(), 1);
     }
 }
