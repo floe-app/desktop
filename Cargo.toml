@@ -27,7 +27,7 @@ gpui = { package = "gpui-kit", version = "=0.11.0" }
 # --- general purpose ------------------------------------------------------------
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-dirs = "5"
+dirs = "7"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Local dates in the take list. Already in the lock file through GPUI Kit.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
