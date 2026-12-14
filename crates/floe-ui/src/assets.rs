@@ -11,8 +11,6 @@ gpui::assets::icon_assets!(
         Palette,
         PanelLeftClose,
         PanelLeftOpen,
-        PanelRightClose,
-        PanelRightOpen,
         Pause,
         Play,
         Redo2,

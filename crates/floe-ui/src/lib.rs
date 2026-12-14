@@ -482,8 +482,8 @@ impl Studio {
                     el
                 }
             });
-        // Each panel folds away so the frame gets the width. Their toggles sit at the
-        // window's edges, on the side of the panel they fold.
+        // The take list folds away so the frame gets its width; the inspector is
+        // folded directly from its rail tabs or Ctrl+Alt+B.
         let (icon, tip) = if self.takes_open {
             (IconName::PanelLeftClose, "Hide the take list")
         } else {
@@ -492,14 +492,6 @@ impl Studio {
         let toggle = IconButton::new("takes-toggle", icon, tip)
             .keys("secondary-b")
             .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Takes, cx)));
-        let (icon, tip) = if self.inspector_open {
-            (IconName::PanelRightClose, "Hide the inspector")
-        } else {
-            (IconName::PanelRightOpen, "Show the inspector")
-        };
-        let inspector_toggle = IconButton::new("inspector-toggle", icon, tip)
-            .keys("secondary-alt-b")
-            .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Inspector, cx)));
         let left = row()
             .flex_1()
             .min_w_0()
@@ -526,8 +518,7 @@ impl Studio {
             .children(reason.map(|r| r.ml(px(space::S))))
             .child(div().w(px(space::XS)).flex_none())
             .child(self.record_button(cx))
-            .children(self.export_button(cx))
-            .child(inspector_toggle);
+            .children(self.export_button(cx));
         row()
             .w_full()
             .h(px(size::TOP_BAR))

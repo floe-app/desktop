@@ -346,8 +346,10 @@ impl Studio {
     pub(super) fn rail(&self, cx: &Context<Self>) -> Rail {
         let shown = self.shown_page();
         let tabs = Page::ALL.map(|page| {
+            let selected = self.inspector_open && page == shown;
             RailTab::new(("inspector-page", page as usize), page.icon(), page.name())
-                .selected(self.inspector_open && page == shown)
+                .selected(selected)
+                .when(selected, |t| t.keys("secondary-alt-b"))
                 .unavailable(page.unavailable())
                 .on_click(cx.listener(move |s, _, _, cx| s.open_page(page, cx)))
         });

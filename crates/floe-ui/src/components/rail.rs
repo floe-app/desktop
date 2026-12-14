@@ -7,16 +7,19 @@ use gpui::{assets::IconName, base, prelude::*, *};
 /// Lets a tab's icon follow the pointer over the tab.
 const GROUP: &str = "rail-tab";
 
-/// Critically damped spring for the rail's active-tab marker: fast initial response
+/// Critically damped spring for the rail's active-tab dot: fast initial response
 /// with no overshoot (2 * sqrt(700) ≈ 52.92).
 const MARKER_SPRING: SpringConfig = SpringConfig::new(700., 52.92, 1.);
+
+/// Diameter of the active-tab accent dot beside the selected icon.
+const MARKER_SIZE: f32 = space::XS;
 
 /// Vertical distance from one tab's top edge to the next.
 const TAB_STEP: f32 = size::CONTROL + space::S;
 
-/// Top offset of the accent marker beside tab `index`, centred on its icon.
+/// Top offset of the accent dot beside tab `index`, centred on its icon.
 fn marker_top(index: usize) -> f32 {
-    index as f32 * TAB_STEP + (size::CONTROL - size::ICON) / 2.
+    index as f32 * TAB_STEP + (size::CONTROL - MARKER_SIZE) / 2.
 }
 
 /// A transparent column of icon tabs at the top and tools at the bottom, sitting on
@@ -70,7 +73,7 @@ impl Rail {
 impl RenderOnce for Rail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let active = self.tabs.iter().position(|t| t.selected);
-        // Remember the last selected tab so the marker fades out in place when the
+        // Remember the last selected tab so the dot fades out in place when the
         // inspector folds rather than jumping back to the first tab.
         let last = window.use_keyed_state((self.id.clone(), "last-tab"), cx, |_, _| {
             active.unwrap_or(0)
@@ -87,12 +90,12 @@ impl RenderOnce for Rail {
         let marker = div()
             .absolute()
             .right_0()
-            .w(px(space::XXS))
-            .h(px(size::ICON))
+            .size(px(MARKER_SIZE))
             .flex()
             .items_center()
+            .justify_center()
             .child(
-                div().w_full().rounded_full().bg(Tone::Accent).with_spring(
+                div().rounded_full().bg(Tone::Accent).with_spring(
                     (self.id.clone(), "marker-vis"),
                     SpringAnimation::new(MARKER_SPRING)
                         .to(if active.is_some() { 1.0_f32 } else { 0.0_f32 })
@@ -100,7 +103,7 @@ impl RenderOnce for Rail {
                         .playback(playback),
                     |el, v| {
                         let v = v.clamp(0., 1.);
-                        el.h(px(size::ICON * (0.4 + 0.6 * v))).opacity(v)
+                        el.size(px(MARKER_SIZE * (0.35 + 0.65 * v))).opacity(v)
                     },
                 ),
             )
@@ -163,7 +166,7 @@ impl RenderOnce for Rail {
 
 /// One page of the inspector in the rail: its icon, `size::CONTROL` square, with no
 /// resting fill. The page on screen draws its icon in the accent and carries the
-/// rail's sliding accent bar on the inspector side; the others are muted icons that
+/// rail's sliding accent dot on the inspector side; the others are muted icons that
 /// brighten under the pointer. Keyboard focus colours the tab's edge, which is
 /// reserved in every state.
 #[derive(IntoElement)]
@@ -172,6 +175,7 @@ pub struct RailTab {
     icon: IconName,
     name: &'static str,
     selected: bool,
+    keys: Option<&'static str>,
     reason: Option<&'static str>,
     position: (usize, usize),
     on_click: Option<ClickHandler>,
@@ -184,6 +188,7 @@ impl RailTab {
             icon,
             name,
             selected: false,
+            keys: None,
             reason: None,
             position: (1, 1),
             on_click: None,
@@ -193,6 +198,12 @@ impl RailTab {
     /// The page this tab opens is on screen.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Optional shortcut hint shown in the tab's tooltip when it is live.
+    pub fn keys(mut self, keys: &'static str) -> Self {
+        self.keys = Some(keys);
         self
     }
 
@@ -220,9 +231,10 @@ impl RailTab {
 impl RenderOnce for RailTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (selected, live) = (self.selected, self.reason.is_none());
-        let tip: SharedString = match self.reason {
-            Some(reason) => format!("{}: {reason}", self.name).into(),
-            None => self.name.into(),
+        let (tip, keys): (SharedString, Option<&'static str>) = match self.reason {
+            Some(reason) => (format!("{}: {reason}", self.name).into(), None),
+            None if selected => (format!("Hide {}", self.name).into(), self.keys),
+            None => (self.name.into(), self.keys),
         };
         let (tone, hover_tone) = if selected {
             (Tone::Accent, Tone::AccentHover)
@@ -256,13 +268,13 @@ impl RenderOnce for RailTab {
             .when_some(self.on_click, |t, handler| {
                 t.on_click(move |e, w, cx| handler(e, w, cx))
             })
-            .tooltip(tooltip(tip, None))
+            .tooltip(tooltip(tip, keys))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MARKER_SPRING, TAB_STEP, marker_top};
+    use super::{MARKER_SIZE, MARKER_SPRING, TAB_STEP, marker_top};
     use crate::design::{size, space};
 
     #[test]
@@ -270,18 +282,23 @@ mod tests {
         for i in 0..4 {
             let tab_top = i as f32 * TAB_STEP;
             let tab_center = tab_top + size::CONTROL / 2.;
-            let marker_center = marker_top(i) + size::ICON / 2.;
+            let marker_center = marker_top(i) + MARKER_SIZE / 2.;
             assert_eq!(marker_center, tab_center);
         }
     }
 
     #[test]
-    fn marker_clears_the_tab_inside_the_rail() {
+    fn marker_sits_equidistant_between_icon_and_inspector() {
         let side = (size::RAIL - size::CONTROL) / 2.;
         assert!(
-            side > space::XXS,
-            "rail leaves room beside the tab for the marker"
+            side >= MARKER_SIZE,
+            "marker must stay clear of the tab's hover and focus box"
         );
+        let icon_right = side + (size::CONTROL + size::ICON) / 2.;
+        let marker_left = size::RAIL - MARKER_SIZE;
+        let gap_to_icon = marker_left - icon_right;
+        let gap_to_inspector = space::S;
+        assert_eq!(gap_to_icon, gap_to_inspector);
     }
 
     #[test]
