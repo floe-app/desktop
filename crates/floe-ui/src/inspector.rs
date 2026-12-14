@@ -602,7 +602,7 @@ impl Studio {
             let at = self.playhead.map_or(0.0, |p| p.time());
             let can_add = self.can_add_zoom_at(at);
             let count_text = match self.zooms.len() {
-                0 => "No zooms yet. Press + on the timeline or add one at the playhead.".to_owned(),
+                0 => "No zooms yet. Hover the timeline or add one at the playhead.".to_owned(),
                 1 => "1 zoom on the timeline. Click it to edit its depth or position.".to_owned(),
                 n => {
                     format!("{n} zooms on the timeline. Click one to edit its depth or position.")

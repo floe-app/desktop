@@ -305,6 +305,11 @@ impl Studio {
         self.zooms.clear();
         self.selected_zoom = None;
         self.zoom_drag = None;
+        self.zoom_hover_t = None;
+        self.cut_mode = false;
+        self.cut_pending_start = None;
+        self.cut_drag = None;
+        self.clip_hover_t = None;
         // Any read still under way is now stale, including one for this same take
         // when the selection went A, B, A: it must not land after this one.
         let read = self.reads.start();

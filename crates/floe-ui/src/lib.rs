@@ -1,6 +1,7 @@
 //! Native, local recording studio. The top bar and the timeline never scroll.
 mod assets;
 mod components;
+mod cut_edit;
 mod design;
 mod export_panel;
 mod focus;
@@ -154,6 +155,16 @@ pub struct Studio {
     selected_zoom: Option<u64>,
     /// Active drag (move or edge resize) on a timeline zoom segment.
     zoom_drag: Option<zoom_edit::ZoomDrag>,
+    /// Pointer time hovering over the zoom lane, for the single ScreenStudio `+` ghost.
+    zoom_hover_t: Option<f64>,
+    /// Whether the Scissors cut tool is armed on the timeline.
+    cut_mode: bool,
+    /// First click timestamp during a two-click fragment cut (`None` until clicked).
+    cut_pending_start: Option<f64>,
+    /// Active drag-to-cut selection or cut-gap edge resize on the clip lane.
+    cut_drag: Option<cut_edit::CutDrag>,
+    /// Pointer time hovering over the clip lane while Cut mode is armed.
+    clip_hover_t: Option<f64>,
     /// Slider state for the currently selected zoom segment's magnification.
     selected_zoom_slider: Entity<gpui::component::slider::SliderState>,
     /// The inspector page on screen.
@@ -314,6 +325,11 @@ impl Studio {
             zooms: Vec::new(),
             selected_zoom: None,
             zoom_drag: None,
+            zoom_hover_t: None,
+            cut_mode: false,
+            cut_pending_start: None,
+            cut_drag: None,
+            clip_hover_t: None,
             selected_zoom_slider: cx.new(|_| {
                 gpui::component::slider::SliderState::new()
                     .min(floe_core::MIN_ZOOM_SCALE)
@@ -935,6 +951,7 @@ impl Render for Studio {
                     "end" => s.seek_to_end(cx),
                     "i" => s.trim_at_playhead(timeline::TrimEdge::Start, cx),
                     "o" => s.trim_at_playhead(timeline::TrimEdge::End, cx),
+                    "c" => s.toggle_cut_mode(cx),
                     "z" => {
                         if let Some(playhead) = s.playhead {
                             s.add_zoom_at(playhead.time(), w, cx);
@@ -944,6 +961,11 @@ impl Render for Studio {
                         s.delete_selected_zoom(w, cx)
                     }
                     "escape" if s.exporting() => s.cancel_export(cx),
+                    "escape" if s.cut_pending_start.is_some() => {
+                        s.cut_pending_start = None;
+                        cx.notify();
+                    }
+                    "escape" if s.cut_mode => s.exit_cut_mode(cx),
                     "escape" if s.selected_zoom.is_some() => s.select_zoom(None, false, w, cx),
                     _ => return,
                 }

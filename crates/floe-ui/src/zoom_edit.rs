@@ -12,11 +12,11 @@ use floe_core::{
 };
 use gpui::component::slider::SliderEvent;
 
-/// Narrowest free gap on the zoom lane (in pixels) that shows an inline `+` pill.
-const ADD_PILL_MIN_GAP_PX: f32 = 36.;
-/// Visual width bounds of an inline `+` add-zoom pill on the zoom lane.
-const ADD_PILL_MIN_W: f32 = 28.;
-const ADD_PILL_MAX_W: f32 = 52.;
+/// Narrowest open gap on the zoom lane (in pixels) that shows the hover `+` ghost.
+const HOVER_PILL_MIN_GAP_PX: f32 = 28.;
+/// Width bounds of the hover `+` ghost block on the zoom lane.
+const HOVER_PILL_MIN_W: f32 = 30.;
+const HOVER_PILL_MAX_W: f32 = 68.;
 
 /// An active pointer drag on a zoom segment in the timeline lane.
 #[derive(Clone, Copy, Debug)]
@@ -27,46 +27,65 @@ pub(super) enum ZoomDrag {
     Resize { id: u64, edge: ZoomEdge },
 }
 
-/// Geometry of one inline `+` add-zoom pill positioned in a free gap of the zoom lane.
+/// Geometry of the single ScreenStudio-style hover `+` ghost pill on the zoom lane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ZoomAddSlot {
     /// Pixel offset from the lane's left edge.
     pub left: f32,
-    /// Pixel width of the pill.
+    /// Pixel width of the ghost pill.
     pub width: f32,
-    /// Time (seconds) at the centre of the gap where a click inserts the new zoom.
+    /// Time (seconds) where clicking inserts the new zoom.
     pub at: f64,
 }
 
-/// Computes inline `+` add-zoom pill slots inside open gaps of the zoom lane.
-/// Only gaps wide enough both in time (`MIN_ZOOM_DURATION`) and in screen pixels
-/// (`ADD_PILL_MIN_GAP_PX`) receive a pill so narrow slivers stay uncluttered.
-pub(super) fn zoom_add_slots(
+/// Computes the single hover `+` add-zoom ghost pill for pointer position `hover_t`.
+///
+/// The pill appears ONLY when `hover_t` falls strictly inside one of the kept clip
+/// segments (never outside trimmed ends or inside cut-out fragments) and inside an
+/// open zoom gap wide enough for a new zoom both in seconds and on screen.
+pub(super) fn hover_zoom_slot(
     segments: &[ZoomSegment],
+    kept_segments: &[(f64, f64)],
+    hover_t: f64,
     duration: f64,
     lane_px: f32,
-) -> Vec<ZoomAddSlot> {
-    if !duration.is_finite() || duration <= 0.0 || lane_px <= 0.0 {
-        return Vec::new();
+) -> Option<ZoomAddSlot> {
+    if !duration.is_finite() || !hover_t.is_finite() || duration <= 0.0 || lane_px <= 0.0 {
+        return None;
     }
-    free_gaps(segments, duration, MIN_ZOOM_DURATION)
+    let &(clip_lo, clip_hi) = kept_segments
+        .iter()
+        .find(|&&(s, e)| hover_t >= s && hover_t <= e)?;
+    let (gap_lo, gap_hi) = free_gaps(segments, duration, MIN_ZOOM_DURATION)
         .into_iter()
         .filter_map(|(lo, hi)| {
-            let left_px = (lo / duration) as f32 * lane_px;
-            let right_px = (hi / duration) as f32 * lane_px;
-            let gap_px = right_px - left_px;
-            if gap_px < ADD_PILL_MIN_GAP_PX {
-                return None;
-            }
-            let width = (gap_px - 2. * space::XS).clamp(ADD_PILL_MIN_W, ADD_PILL_MAX_W);
-            let left = (left_px + right_px - width) / 2.0;
-            Some(ZoomAddSlot {
-                left,
-                width,
-                at: (lo + hi) / 2.0,
-            })
+            let lo = lo.max(clip_lo);
+            let hi = hi.min(clip_hi);
+            (hi - lo + 1e-9 >= MIN_ZOOM_DURATION && hover_t >= lo && hover_t <= hi)
+                .then_some((lo, hi))
         })
-        .collect()
+        .next()?;
+
+    let left_px = (gap_lo / duration) as f32 * lane_px;
+    let right_px = (gap_hi / duration) as f32 * lane_px;
+    let gap_px = right_px - left_px;
+    if gap_px < HOVER_PILL_MIN_GAP_PX {
+        return None;
+    }
+    let ideal_px = (floe_core::DEFAULT_NEW_ZOOM_DURATION / duration) as f32 * lane_px;
+    let width = ideal_px
+        .clamp(HOVER_PILL_MIN_W, HOVER_PILL_MAX_W)
+        .min((gap_px - 2. * space::XXS).max(HOVER_PILL_MIN_W.min(gap_px)));
+    let hover_px = (hover_t / duration) as f32 * lane_px;
+    let min_left = left_px + space::XXS.min((gap_px - width) / 2.0).max(0.0);
+    let max_left = (right_px - width - space::XXS).max(min_left);
+    let left = (hover_px - width / 2.0).clamp(min_left, max_left);
+    let at = f64::from((left + width / 2.0) / lane_px) * duration;
+    Some(ZoomAddSlot {
+        left,
+        width,
+        at: at.clamp(gap_lo, gap_hi),
+    })
 }
 
 impl Studio {
@@ -143,20 +162,54 @@ impl Studio {
             .expect("zooms was materialized above")
     }
 
-    /// Whether a new zoom segment can be inserted around `at` seconds without
-    /// overlapping an existing segment.
+    /// Whether a new zoom segment can be inserted around `at` seconds inside a kept
+    /// clip segment without overlapping an existing zoom.
     pub(super) fn can_add_zoom_at(&self, at: f64) -> bool {
         let duration = self.zoom_duration();
         if duration < MIN_ZOOM_DURATION || self.take.is_none() || self.style_locked() {
             return false;
         }
         let at = at.clamp(0.0, duration);
+        let kept = self.kept_segments();
+        let Some(&(clip_lo, clip_hi)) = kept
+            .iter()
+            .find(|&&(s, e)| at >= s - 1e-6 && at <= e + 1e-6)
+        else {
+            return false;
+        };
         if self.zooms.iter().any(|s| at > s.start && at < s.end) {
             return false;
         }
         free_gaps(&self.zooms, duration, MIN_ZOOM_DURATION)
             .into_iter()
-            .any(|(lo, hi)| at >= lo - 1e-9 && at <= hi + 1e-9)
+            .any(|(lo, hi)| {
+                let lo = lo.max(clip_lo);
+                let hi = hi.min(clip_hi);
+                hi - lo + 1e-9 >= MIN_ZOOM_DURATION && at >= lo - 1e-9 && at <= hi + 1e-9
+            })
+    }
+
+    /// Update the hovered timestamp on the zoom lane (used to position the single
+    /// hover `+` ghost pill strictly inside kept clip segments).
+    pub(super) fn hover_zoom_at(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if self.cut_mode || self.zoom_drag.is_some() || self.trimming.is_some() || self.scrubbing {
+            if self.zoom_hover_t.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        let next = self.time_at_x(x);
+        if self.zoom_hover_t != next {
+            self.zoom_hover_t = next;
+            cx.notify();
+        }
+    }
+
+    /// Clear the hover `+` ghost when the pointer leaves the zoom lane.
+    pub(super) fn clear_zoom_hover(&mut self, cx: &mut Context<Self>) {
+        if self.zoom_hover_t.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Inserts a new manual zoom segment around `at`, selects it, opens the Zoom
@@ -245,6 +298,8 @@ impl Studio {
         if self.style_locked() || self.take.is_none() {
             return;
         }
+        self.exit_cut_mode(cx);
+        self.zoom_hover_t = None;
         if self.playing() {
             self.pause();
         }
@@ -412,7 +467,7 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{ADD_PILL_MAX_W, ADD_PILL_MIN_W, zoom_add_slots};
+    use super::{HOVER_PILL_MAX_W, HOVER_PILL_MIN_W, hover_zoom_slot};
     use floe_core::{Vec2, ZoomFocus, ZoomOrigin, ZoomSegment};
 
     fn seg(id: u64, start: f64, end: f64) -> ZoomSegment {
@@ -429,14 +484,20 @@ mod tests {
     }
 
     #[test]
-    fn add_pill_slots_appear_only_in_gaps_wide_enough_in_time_and_pixels() {
-        let segs = [seg(1, 0.0, 2.0), seg(2, 2.2, 5.0)];
-        // 0.2 s gap between seg 1 and 2 is below MIN_ZOOM_DURATION; trailing 5..10 s gap qualifies.
-        let slots = zoom_add_slots(&segs, 10.0, 1000.0);
-        assert_eq!(slots.len(), 1);
-        assert!((slots[0].at - 7.5).abs() < 1e-6);
-        assert!(slots[0].width >= ADD_PILL_MIN_W && slots[0].width <= ADD_PILL_MAX_W);
-        // On a very narrow lane, even a 1 s gap under 36 px stays uncluttered.
-        assert!(zoom_add_slots(&[seg(1, 0.0, 9.0)], 10.0, 200.0).is_empty());
+    fn hover_zoom_slot_stays_strictly_inside_kept_clip_and_free_gaps() {
+        let zooms = [seg(1, 1.0, 3.0), seg(2, 6.0, 8.0)];
+        let kept = [(1.0, 4.5), (5.5, 9.0)];
+        // Trimmed-out left (0.4s) and right (9.5s) regions NEVER show a + ghost.
+        assert!(hover_zoom_slot(&zooms, &kept, 0.4, 10.0, 1000.0).is_none());
+        assert!(hover_zoom_slot(&zooms, &kept, 9.5, 10.0, 1000.0).is_none());
+        // Interior cut gap (5.0s) NEVER shows a + ghost.
+        assert!(hover_zoom_slot(&zooms, &kept, 5.0, 10.0, 1000.0).is_none());
+        // Hovering an existing zoom (2.0s) does not show a + ghost.
+        assert!(hover_zoom_slot(&zooms, &kept, 2.0, 10.0, 1000.0).is_none());
+        // Hovering an open kept spot (3.8s in kept [1..4.5], gap [3.0..4.5]) places the ghost cleanly inside [3.0..4.5].
+        let slot = hover_zoom_slot(&zooms, &kept, 3.8, 10.0, 1000.0).expect("open kept gap");
+        assert!(slot.width >= HOVER_PILL_MIN_W && slot.width <= HOVER_PILL_MAX_W);
+        assert!(slot.left >= 300.0 && slot.left + slot.width <= 450.0);
+        assert!(slot.at >= 3.0 && slot.at <= 4.5);
     }
 }

@@ -15,9 +15,12 @@ pub(super) struct Play {
     /// Tells this run's ticks from those of a run it replaced.
     id: u64,
     playback: Playback<ReviewImage>,
-    /// When the first frame went on screen, and its time in the take. Every later
-    /// frame is due as far after that instant as it is after that frame.
-    clock: Option<(Instant, f64)>,
+    /// Playback frame rate used for monotonic presentation pacing across cuts.
+    fps: f64,
+    /// When the first frame went on screen, and how many frames have been presented
+    /// since then. Counting frames rather than source timestamps keeps playback smooth
+    /// when a frame jumps across a cut-out fragment.
+    clock: Option<(Instant, u64)>,
     /// A decoded frame that is not due yet.
     next: Option<ReviewImage>,
 }
@@ -27,17 +30,19 @@ impl Studio {
         self.play.is_some()
     }
 
-    /// Space and the Play button. At the last frame, playing starts over.
+    /// Space and the Play button. At the last kept frame, playing starts over.
     pub(super) fn toggle_play(&mut self, cx: &mut Context<Self>) {
         if self.opening {
             return;
         }
         if self.play.take().is_none() {
-            // At the end of the kept span, play from its start again.
-            if let (Some((from, to)), Some(playhead)) = (self.kept(), self.playhead.as_mut())
-                && playhead.time() + 1.5 / f64::from(playhead.fps()) >= to
+            self.exit_cut_mode(cx);
+            let segments = self.kept_segments();
+            if let (Some(&(first_s, _)), Some(&(_, last_e)), Some(playhead)) =
+                (segments.first(), segments.last(), self.playhead.as_mut())
+                && playhead.time() + 1.5 / f64::from(playhead.fps()) >= last_e
             {
-                playhead.seek(from);
+                playhead.seek(first_s);
             }
             self.clamp_to_kept();
             self.play_from_playhead(cx);
@@ -72,6 +77,7 @@ impl Studio {
         self.play = Some(Play {
             id,
             playback,
+            fps: f64::from(playhead.fps().max(1)),
             clock: None,
             next: None,
         });
@@ -112,11 +118,12 @@ impl Studio {
             let Some(frame) = play.next.take() else {
                 break;
             };
-            let (started, from) = *play.clock.get_or_insert((Instant::now(), frame.time));
-            if frame.time - from > started.elapsed().as_secs_f64() {
+            let (started, presented) = play.clock.get_or_insert((Instant::now(), 0));
+            if *presented as f64 / play.fps > started.elapsed().as_secs_f64() {
                 play.next = Some(frame);
                 break;
             }
+            *presented += 1;
             // Frames that fell behind are skipped rather than shown late.
             if let Some(late) = due.replace(frame) {
                 cx.drop_image(late.image, None)

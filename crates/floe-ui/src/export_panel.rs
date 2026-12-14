@@ -192,10 +192,9 @@ impl ExportPanel {
         let Some(take) = studio.selected() else {
             return TakeSummary::default();
         };
-        let kept_duration = take.info.map(|info| {
-            let (from, to) = studio.scene.kept(info.duration);
-            (to - from).max(0.0)
-        });
+        let kept_duration = take
+            .info
+            .map(|info| studio.scene.kept_duration(info.duration));
         let preview = studio
             .review
             .as_ref()

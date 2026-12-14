@@ -208,7 +208,7 @@ impl Studio {
             1
         };
         let moved = playhead.step(if forward { frames } else { -frames });
-        let moved = self.clamp_to_kept() || moved;
+        let moved = self.clamp_to_kept_dir(forward) || moved;
         if moved || self.review.is_none() {
             self.show_still(cx);
         }
@@ -228,25 +228,44 @@ impl Studio {
         }
     }
 
-    /// The span of the open take that plays and exports, in seconds.
+    /// The outer span of the open take that plays and exports, in seconds.
     pub(super) fn kept(&self) -> Option<(f64, f64)> {
         self.playhead.map(|p| self.scene().kept(p.duration()))
     }
 
-    /// Keep the playhead inside the kept span; `true` when it had to move.
+    /// Keep the playhead inside one of the kept clip segments, snapping forward across
+    /// cut gaps by default. Returns `true` when it had to move.
     pub(super) fn clamp_to_kept(&mut self) -> bool {
-        let Some((from, to)) = self.kept() else {
+        self.clamp_to_kept_dir(true)
+    }
+
+    /// Keep the playhead inside one of the kept clip segments, choosing which side of
+    /// an interior cut gap to land on via `prefer_forward`.
+    pub(super) fn clamp_to_kept_dir(&mut self, prefer_forward: bool) -> bool {
+        let segments = self.kept_segments();
+        let Some(&(_, last_end)) = segments.last() else {
             return false;
         };
         let Some(playhead) = self.playhead.as_mut() else {
             return false;
         };
-        let last = (to - 1. / f64::from(playhead.fps())).max(from);
+        let frame = 1. / f64::from(playhead.fps());
         let t = playhead.time();
-        if t < from - 1e-6 {
-            playhead.seek(from)
-        } else if t > last + 1e-6 {
-            playhead.seek(last)
+        let snapped = floe_core::snap_to_kept(&segments, t, prefer_forward);
+        // Never step onto the exclusive end timestamp past the final kept frame.
+        let target = if (snapped - last_end).abs() <= 1e-6 {
+            (last_end - frame).max(segments[0].0)
+        } else if !prefer_forward
+            && segments
+                .iter()
+                .any(|&(_, seg_end)| (snapped - seg_end).abs() <= 1e-6 && seg_end < last_end)
+        {
+            (snapped - frame).max(segments[0].0)
+        } else {
+            snapped
+        };
+        if (target - t).abs() > 1e-6 {
+            playhead.seek(target)
         } else {
             false
         }
@@ -292,12 +311,6 @@ impl Studio {
             TrimEdge::End => self.set_trim(from, t),
         }
         self.clamp_to_kept();
-        self.save_trim(cx);
-    }
-
-    /// Keep the whole take again.
-    fn reset_trim(&mut self, cx: &mut Context<Self>) {
-        self.scene.trim = None;
         self.save_trim(cx);
     }
 
@@ -374,6 +387,10 @@ impl Studio {
     }
 
     fn end_scrub(&mut self, cx: &mut Context<Self>) {
+        if self.cut_drag.is_some() {
+            self.finish_cut_drag(cx);
+            return;
+        }
         if self.zoom_drag.is_some() {
             self.finish_zoom_drag(cx);
             return;
@@ -391,9 +408,9 @@ impl Studio {
         cx.notify();
     }
 
-    /// The transport row under the frame: the time on the left, Go to start, Play and
-    /// Go to end in the middle, the take's facts on the right. Tools that act on the
-    /// frame, such as cutting or the take's format, join one of the three groups.
+    /// The transport row under the frame: the time on the left, playback and the
+    /// Scissors cut tool in the middle, reset (when trimmed/cut) and take facts on
+    /// the right.
     pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Toolbar> {
         let playhead = self.playhead?;
         let take = self.selected()?;
@@ -422,11 +439,89 @@ impl Studio {
             .keys("end")
             .disabled(still)
             .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx)));
-        let time = format!(
-            "{} / {}",
-            timecode(playhead.time()),
-            timecode(playhead.duration())
-        );
+
+        let cut_divider = div()
+            .w(px(size::HAIRLINE))
+            .h(px(size::ICON))
+            .mx(px(space::XS))
+            .bg(Tone::BorderStrong);
+        let cut_active = self.cut_mode;
+        let cut_tip = if cut_active {
+            if self.cut_pending_start.is_some() {
+                "Click end point to cut fragment, or press Escape"
+            } else {
+                "Drag across the clip (or click start & end) to cut"
+            }
+        } else {
+            "Cut a fragment from the track"
+        };
+        let cut_key = if cut_active { "escape" } else { "c" };
+        let cut_tool = div()
+            .id("cut-tool")
+            .group("cut-tool")
+            .role(Role::Button)
+            .aria_toggled(cut_active.into())
+            .aria_label("Cut fragment")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(size::CONTROL))
+            .rounded(px(radius::CONTROL))
+            .border_1()
+            .map(|el| {
+                if still {
+                    el.border_color(transparent_black())
+                        .opacity(opacity::DISABLED)
+                } else if cut_active {
+                    el.bg(Tone::Selected)
+                        .border_color(Tone::Accent)
+                        .cursor_pointer()
+                } else {
+                    el.border_color(transparent_black())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(Tone::Hover))
+                }
+            })
+            .child(
+                svg()
+                    .path(IconName::Scissors.path())
+                    .flex_none()
+                    .size(px(size::ICON))
+                    .text_color(if cut_active {
+                        Tone::Accent
+                    } else {
+                        Tone::TextMuted
+                    })
+                    .when(!still && !cut_active, |el| {
+                        el.group_hover("cut-tool", |s| s.text_color(Tone::Text))
+                    }),
+            )
+            .tooltip(ui::tooltip(cut_tip, Some(cut_key)))
+            .when(!still, |el| {
+                el.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _: &MouseDownEvent, w, cx| {
+                        w.prevent_default();
+                        s.toggle_cut_mode(cx);
+                    }),
+                )
+            });
+
+        let kept_len = self.kept_duration();
+        let time = if self.has_clip_edits() {
+            format!(
+                "{} / {} ({})",
+                timecode(playhead.time()),
+                timecode(playhead.duration()),
+                library::clock(kept_len.round() as u64)
+            )
+        } else {
+            format!(
+                "{} / {}",
+                timecode(playhead.time()),
+                timecode(playhead.duration())
+            )
+        };
         let mut facts = Vec::new();
         if let Some((w, h)) = take.size {
             facts.push(format!("{w}\u{00d7}{h}"));
@@ -437,25 +532,72 @@ impl Studio {
         let facts = small(facts.join(" \u{00b7} "), Tone::TextMuted)
             .min_w_0()
             .truncate();
+
+        let reset_edits = (self.has_clip_edits() && !still).then(|| {
+            div()
+                .id("reset-clip-edits")
+                .group("reset-edits")
+                .role(Role::Button)
+                .aria_label("Reset trim and cuts")
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .px(px(space::S))
+                .h(px(size::CONTROL_SMALL))
+                .rounded(px(radius::CONTROL))
+                .cursor_pointer()
+                .hover(|s| s.bg(Tone::Hover))
+                .child(
+                    svg()
+                        .path(IconName::RotateCcw.path())
+                        .flex_none()
+                        .size(px(size::ICON_SMALL))
+                        .text_color(Tone::TextMuted)
+                        .group_hover("reset-edits", |s| s.text_color(Tone::Text)),
+                )
+                .child(
+                    small("Reset", Tone::TextMuted)
+                        .group_hover("reset-edits", |s| s.text_color(Tone::Text)),
+                )
+                .tooltip(ui::tooltip("Restore trimmed ends and cut fragments", None))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _: &MouseDownEvent, w, cx| {
+                        w.prevent_default();
+                        s.reset_clip_edits(cx);
+                    }),
+                )
+        });
+
         Some(
             bar.leading(mono(time, font::SMALL, Tone::TextMuted).flex_none())
                 .center(to_start)
                 .center(play)
                 .center(to_end)
-                .trailing(facts),
+                .center(cut_divider)
+                .center(cut_tool)
+                .trailing(
+                    row()
+                        .min_w_0()
+                        .gap(px(space::M))
+                        .children(reset_edits)
+                        .child(facts),
+                ),
         )
     }
 
     /// The timeline across the bottom of the window: the ruler, the clip and the
     /// zooms on one time scale, and the playhead through all three. Press anywhere on
-    /// it (outside a zoom) and drag to move the playhead. Its height is fixed so the
-    /// frame area is known before layout.
+    /// it (outside a zoom or cut action) and drag to move the playhead. Its height is
+    /// fixed so the frame area is known before layout.
     pub(super) fn timeline_panel(&self, cx: &Context<Self>) -> Option<Div> {
         let playhead = self.playhead?;
         let band = col()
             .w_full()
             .h(px(size::TIMELINE))
             .flex_none()
+            .border_t_1()
+            .border_color(Tone::Border)
             .pt(px(space::M))
             .pb(px(space::L))
             .px(px(space::L));
@@ -468,7 +610,9 @@ impl Studio {
                     .h(px(height))
                     .flex_none()
                     .rounded(px(radius::CONTROL))
-                    .bg(Tone::Hover)
+                    .bg(Tone::Surface)
+                    .border_1()
+                    .border_color(Tone::Border)
             };
             return Some(
                 band.child(
@@ -516,10 +660,10 @@ impl Studio {
                 div()
                     .absolute()
                     .top_0()
-                    .left(px(-4.))
-                    .w(px(10.))
+                    .left(px(-3.))
+                    .w(px(8.))
                     .h(px(10.))
-                    .rounded(px(radius::THUMB))
+                    .rounded(px(4.))
                     .bg(Tone::Accent),
             );
         let track = col()
@@ -540,12 +684,16 @@ impl Studio {
                 cx.listener(|s, e: &MouseDownEvent, _, cx| s.start_scrub(e.position.x, cx)),
             )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                if s.zoom_drag.is_some() {
+                if s.cut_drag.is_some() {
+                    s.drag_cut_to(e.position.x, cx);
+                } else if s.zoom_drag.is_some() {
                     s.drag_zoom_to(e.position.x, cx);
                 } else if let Some(edge) = s.trimming {
                     s.trim_to(edge, e.position.x, cx);
                 } else if s.scrubbing {
                     s.scrub_to(e.position.x, cx);
+                } else if s.cut_mode {
+                    s.hover_clip_at(e.position.x, cx);
                 }
             }))
             .on_mouse_up(
@@ -576,7 +724,7 @@ impl Studio {
                     .bottom_0()
                     .left(at(t))
                     .w(px(1.))
-                    .h(px(if major { 6. } else { 3. }))
+                    .h(px(if major { 7. } else { 3. }))
                     .bg(if major {
                         Tone::BorderStrong
                     } else {
@@ -621,124 +769,363 @@ impl Studio {
                     .mr(px(space::XS)),
             });
         }
+        // Dim interior cut-out spans on the ruler too so removed ranges align cleanly.
+        for cut in self.scene().resolved_cuts(duration) {
+            ruler = ruler.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(at(cut.start))
+                    .w(at(cut.duration()))
+                    .bg(Tone::Canvas.hsla().opacity(0.62)),
+            );
+        }
         ruler
     }
 
-    /// The kept span of the take as one clip, with a grip on each end: drag a grip to
-    /// trim, I and O trim at the playhead. The source is never cut; the trim is saved
-    /// with the look, and Reset keeps the whole take again.
-    fn clip_lane(&self, duration: f64, cx: &Context<Self>) -> Div {
+    /// Sculpted multi-segment clip lane: shows each kept clip piece with tactile inner
+    /// edge grips (outer trim handles + interior cut edge handles), interactive cut
+    /// gaps that can be restored in one click, and the live Scissors cut-selection
+    /// preview when Cut mode is armed.
+    fn clip_lane(&self, duration: f64, cx: &Context<Self>) -> Stateful<Div> {
+        let locked = self.busy() || self.opening;
+        let cut_mode = self.cut_mode && !locked;
+        let lane_px = self.lane_px;
         let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
-        let (from, to) = self.kept().unwrap_or((0., duration));
-        let trimmed = self.scene.trim.is_some();
-        let grip = |edge: TrimEdge| {
+        let (outer_from, outer_to) = self.kept().unwrap_or((0., duration));
+        let segments = self.kept_segments();
+        let cuts = self.scene().resolved_cuts(duration);
+
+        let pill_grip = |id: ElementId,
+                         on_left: bool,
+                         label: String,
+                         tip: &'static str,
+                         keys: Option<&'static str>,
+                         on_press: Box<
+            dyn Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>),
+        >| {
             div()
-                .id(match edge {
-                    TrimEdge::Start => "trim-start",
-                    TrimEdge::End => "trim-end",
-                })
+                .id(id)
+                .group("clip-grip")
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .w(px(GRIP))
-                // The clip's rounded, clipped corners shape the grips.
-                .map(|el| match edge {
-                    TrimEdge::Start => el.left_0(),
-                    TrimEdge::End => el.right_0(),
-                })
-                .bg(Tone::OnClip.hsla().opacity(0.28))
-                .hover(|style| style.bg(Tone::OnClip.hsla().opacity(0.55)))
+                .w(px(GRIP + 2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .map(|el| if on_left { el.left_0() } else { el.right_0() })
                 .cursor(CursorStyle::ResizeLeftRight)
-                // Pointer-only handles; I and O do the same from the keyboard.
                 .role(Role::Button)
-                .aria_label(match edge {
-                    TrimEdge::Start => "Trim the start",
-                    TrimEdge::End => "Trim the end",
-                })
-                .aria_keyshortcuts(match edge {
-                    TrimEdge::Start => "I",
-                    TrimEdge::End => "O",
-                })
-                .tooltip(move |w, cx| {
-                    Tooltip::new(match edge {
-                        TrimEdge::Start => "Drag to trim the start (I)",
-                        TrimEdge::End => "Drag to trim the end (O)",
-                    })
-                    .build(w, cx)
-                })
-                // The grip answers the press itself, so the timeline under it does
-                // not start a scrub.
+                .aria_label(label)
+                .when_some(keys, |el, k| el.aria_keyshortcuts(k))
+                .tooltip(ui::tooltip(tip, keys))
+                .child(
+                    div()
+                        .w(px(2.))
+                        .h(px(14.))
+                        .rounded_full()
+                        .bg(Tone::OnClip.hsla().opacity(0.35))
+                        .group_hover("clip-grip", |s| s.bg(Tone::OnClip.hsla().opacity(0.85))),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |s, _: &MouseDownEvent, _, cx| {
+                    cx.listener(move |s, e, w, cx| {
                         cx.stop_propagation();
-                        if s.busy() || s.opening {
-                            return;
-                        }
-                        if s.playing() {
-                            s.pause();
-                        }
-                        s.trimming = Some(edge);
+                        on_press(s, e, w, cx);
                     }),
                 )
         };
-        let clip = row()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(at(from))
-            .w(at(to - from))
-            .min_w(px(2. * GRIP + 4.))
-            .justify_center()
-            .gap(px(space::S))
-            .overflow_hidden()
-            .rounded(px(radius::CONTROL))
-            .bg(Tone::Clip)
-            .hover(|style| style.bg(Tone::ClipHover))
-            .child(small("Clip", Tone::OnClip))
-            .child(mono(
-                library::clock((to - from).round() as u64),
-                font::SMALL,
-                Tone::OnClip,
-            ))
-            .when(trimmed, |el| {
-                // Drawn in the clip's own ink: a stock button's light label would not
-                // read on the warm fill.
-                el.child(
-                    div()
-                        .id("trim-reset")
-                        .role(Role::Button)
-                        .aria_label("Keep the whole take")
-                        .px(px(space::XS))
-                        .rounded(px(radius::CONTROL))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(Tone::OnClip.hsla().opacity(0.14)))
-                        .child(small("Reset", Tone::OnClip))
-                        .tooltip(|w, cx| Tooltip::new("Keep the whole take").build(w, cx))
-                        // Answered on press, like the grips, so the timeline under it
-                        // does not start a scrub.
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|s, _: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
+
+        let clip_blocks = segments
+            .iter()
+            .enumerate()
+            .map(|(i, &(seg_start, seg_end))| {
+                let seg_len = (seg_end - seg_start).max(0.0);
+                let seg_px = if lane_px > 0. {
+                    (seg_len / duration) as f32 * lane_px
+                } else {
+                    200.
+                };
+                let clock = library::clock(seg_len.round() as u64);
+                let left_cut = cuts.iter().position(|c| (c.end - seg_start).abs() <= 1e-4);
+                let right_cut = cuts.iter().position(|c| (c.start - seg_end).abs() <= 1e-4);
+                let is_outer_start = left_cut.is_none() && (seg_start - outer_from).abs() <= 1e-4;
+                let is_outer_end = right_cut.is_none() && (seg_end - outer_to).abs() <= 1e-4;
+                let can_grip = !locked && !cut_mode && seg_px >= 2. * GRIP + 10.;
+
+                let left_handle = can_grip.then(|| {
+                    if let Some(cut_idx) = left_cut {
+                        pill_grip(
+                            ("cut-end-grip", cut_idx).into(),
+                            true,
+                            "Adjust cut end".to_owned(),
+                            "Drag to adjust where the cut ends",
+                            None,
+                            Box::new(move |s, _, _, cx| {
+                                s.begin_cut_resize(cut_idx, floe_core::CutEdge::End, cx);
+                            }),
+                        )
+                    } else {
+                        let id = if is_outer_start {
+                            "trim-start".into()
+                        } else {
+                            ("clip-start-grip", i).into()
+                        };
+                        pill_grip(
+                            id,
+                            true,
+                            "Trim the start".to_owned(),
+                            "Drag to trim the start",
+                            Some("i"),
+                            Box::new(|s, _, _, _| {
                                 if !s.busy() && !s.opening {
-                                    s.reset_trim(cx);
+                                    if s.playing() {
+                                        s.pause();
+                                    }
+                                    s.trimming = Some(TrimEdge::Start);
                                 }
                             }),
-                        ),
-                )
-            })
-            .child(grip(TrimEdge::Start))
-            .child(grip(TrimEdge::End));
+                        )
+                    }
+                });
+
+                let right_handle = can_grip.then(|| {
+                    if let Some(cut_idx) = right_cut {
+                        pill_grip(
+                            ("cut-start-grip", cut_idx).into(),
+                            false,
+                            "Adjust cut start".to_owned(),
+                            "Drag to adjust where the cut starts",
+                            None,
+                            Box::new(move |s, _, _, cx| {
+                                s.begin_cut_resize(cut_idx, floe_core::CutEdge::Start, cx);
+                            }),
+                        )
+                    } else {
+                        let id = if is_outer_end {
+                            "trim-end".into()
+                        } else {
+                            ("clip-end-grip", i).into()
+                        };
+                        pill_grip(
+                            id,
+                            false,
+                            "Trim the end".to_owned(),
+                            "Drag to trim the end",
+                            Some("o"),
+                            Box::new(|s, _, _, _| {
+                                if !s.busy() && !s.opening {
+                                    if s.playing() {
+                                        s.pause();
+                                    }
+                                    s.trimming = Some(TrimEdge::End);
+                                }
+                            }),
+                        )
+                    }
+                });
+
+                let clip_tip = format!(
+                    "Clip \u{00b7} {} \u{2013} {} ({:.1}s)",
+                    timecode(seg_start),
+                    timecode(seg_end),
+                    seg_len
+                );
+
+                row()
+                    .id(("clip-seg", i))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(at(seg_start))
+                    .w(at(seg_len))
+                    .min_w(px(6.))
+                    .justify_center()
+                    .gap(px(space::XS))
+                    .px(px(space::M))
+                    .overflow_hidden()
+                    .rounded(px(radius::CONTROL))
+                    .bg(Tone::Clip)
+                    .border_1()
+                    .border_color(Tone::OnClip.hsla().opacity(0.22))
+                    .when(!cut_mode, |el| el.hover(|s| s.bg(Tone::ClipHover)))
+                    .when(seg_px >= 104., |el| {
+                        el.child(
+                            svg()
+                                .path(IconName::Film.path())
+                                .flex_none()
+                                .size(px(size::ICON_SMALL))
+                                .text_color(Tone::OnClip.hsla().opacity(0.75)),
+                        )
+                        .child(small("Clip", Tone::OnClip).font_weight(FontWeight::MEDIUM))
+                        .child(mono(
+                            clock.clone(),
+                            font::SMALL,
+                            Tone::OnClip,
+                        ))
+                    })
+                    .when((46. ..104.).contains(&seg_px), |el| {
+                        el.child(mono(clock, font::SMALL, Tone::OnClip))
+                    })
+                    .tooltip(move |w, cx| Tooltip::new(clip_tip.clone()).build(w, cx))
+                    .children(left_handle)
+                    .children(right_handle)
+            });
+
+        // Interactive dark cut gaps between split clips with a quiet restore `×` button.
+        let cut_gaps = cuts.iter().enumerate().map(|(idx, cut)| {
+            let gap_len = cut.duration();
+            let gap_px = if lane_px > 0. {
+                (gap_len / duration) as f32 * lane_px
+            } else {
+                0.
+            };
+            let restore_tip = format!("Restore cut fragment ({gap_len:.1}s)");
+            div()
+                .id(("cut-gap", idx))
+                .group("cut-gap")
+                .role(Role::Button)
+                .aria_label(restore_tip.clone())
+                .absolute()
+                .top(px(space::XXS))
+                .bottom(px(space::XXS))
+                .left(at(cut.start))
+                .w(at(gap_len))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::THUMB))
+                .bg(Tone::Canvas.hsla().opacity(0.85))
+                .border_1()
+                .border_color(Tone::BorderStrong)
+                .when(!locked && !cut_mode, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(Tone::Hover).border_color(Tone::TextMuted))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                s.restore_cut_at(idx, cx);
+                            }),
+                        )
+                })
+                .when(gap_px >= 20., |el| {
+                    el.child(
+                        svg()
+                            .path(IconName::X.path())
+                            .flex_none()
+                            .size(px(size::ICON_SMALL))
+                            .text_color(Tone::TextMuted)
+                            .group_hover("cut-gap", |s| s.text_color(Tone::Text)),
+                    )
+                })
+                .tooltip(move |w, cx| Tooltip::new(restore_tip.clone()).build(w, cx))
+        });
+
+        // Live Scissors preview: shaded red fragment selection + Cut-In / hover hairlines.
+        let cut_preview = self.active_cut_preview().map(|(lo, hi)| {
+            let span = (hi - lo).max(0.0);
+            let span_px = if lane_px > 0. {
+                (span / duration) as f32 * lane_px
+            } else {
+                0.
+            };
+            let badge = format!("Cut {span:.1}s");
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(at(lo))
+                .w(at(span))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::THUMB))
+                .bg(Tone::Danger.hsla().opacity(0.28))
+                .border_l_2()
+                .border_r_2()
+                .border_color(Tone::Danger)
+                .when(span_px >= 56., |el| {
+                    el.child(
+                        div()
+                            .px(px(space::S))
+                            .py(px(space::XXS))
+                            .rounded(px(radius::THUMB))
+                            .bg(Tone::Overlay)
+                            .border_1()
+                            .border_color(Tone::Danger)
+                            .child(mono(badge, font::SMALL, Tone::Text)),
+                    )
+                })
+        });
+
+        let pending_marker = self
+            .cut_pending_start
+            .filter(|_| cut_mode && cut_preview.is_none())
+            .map(|t| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(at(t))
+                    .ml(px(-1.))
+                    .w(px(2.))
+                    .bg(Tone::Danger)
+            });
+
+        let hover_guide = self
+            .clip_hover_t
+            .filter(|_| cut_mode && self.cut_drag.is_none())
+            .map(|t| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(at(t))
+                    .ml(px(-1.))
+                    .w(px(2.))
+                    .bg(Tone::Danger.hsla().opacity(0.85))
+            });
+
         div()
+            .id("clip-lane")
             .relative()
             .w_full()
             .h(px(size::CLIP))
             .flex_none()
-            .child(clip)
+            .rounded(px(radius::CONTROL))
+            .bg(Tone::Surface)
+            .border_1()
+            .border_color(if cut_mode {
+                Tone::Danger.hsla().opacity(0.45)
+            } else {
+                Tone::Border.hsla()
+            })
+            .when(cut_mode, |el| {
+                el.cursor(CursorStyle::Crosshair)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            s.begin_cut_select(e.position.x, cx);
+                        }),
+                    )
+                    .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
+                        if !*hovered && s.clip_hover_t.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
+            })
+            .children(clip_blocks)
+            .children(cut_gaps)
+            .children(cut_preview)
+            .children(pending_marker)
+            .children(hover_guide)
     }
 
-    /// The trimmed-off ends of the take, shaded across the ruler and every lane.
+    /// The trimmed-off outer ends of the take, shaded across the ruler and every lane.
     fn trimmed_shades(&self, duration: f64) -> Vec<Div> {
         let Some((from, to)) = self.kept().filter(|_| self.scene.trim.is_some()) else {
             return Vec::new();
@@ -749,7 +1136,7 @@ impl Studio {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .bg(Tone::Surface.hsla().opacity(0.7))
+                .bg(Tone::Canvas.hsla().opacity(0.72))
         };
         vec![shade().left_0().w(at(from)), shade().left(at(to)).right_0()]
     }
@@ -769,69 +1156,111 @@ impl Studio {
         };
     }
 
-    /// The zoom lane: a block for each segment the camera zooms in for, labelled with
-    /// its depth. Pressing a block moves the playhead to where the camera starts
-    /// moving in. `zoom_blocks` decides where each block sits and which show labels.
-    fn zoom_lane(&self, duration: f64, cx: &Context<Self>) -> Div {
+    /// The zoom lane: interactive zoom blocks that can be selected, dragged to move,
+    /// resized by their edges and removed with Backspace/Delete. Clean at rest — a
+    /// single ScreenStudio-style `+` ghost appears only while hovering an open spot
+    /// strictly inside a kept clip segment.
+    fn zoom_lane(&self, duration: f64, cx: &Context<Self>) -> Stateful<Div> {
         let locked = self.busy() || self.opening;
-        let lane = div()
-            .relative()
-            .w_full()
-            .h(px(size::LANE))
-            .flex_none()
-            .rounded(px(radius::CONTROL))
-            .bg(Tone::Hover.hsla());
-        if self.zooms.is_empty() {
-            let at = self
-                .playhead
-                .map_or(duration / 2.0, |p| p.time())
-                .clamp(0.0, duration);
-            let can_add = !locked && duration >= floe_core::MIN_ZOOM_DURATION;
-            let add_pill = div()
-                .id("zoom-lane-add-empty")
-                .group("zoom-add-empty")
+        let lane_px = self.lane_px;
+        let kept_segments = self.kept_segments();
+        let cuts = self.scene().resolved_cuts(duration);
+        let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
+
+        let hover_slot = if !locked && !self.cut_mode && lane_px > 0. {
+            self.zoom_hover_t.and_then(|t| {
+                zoom_edit::hover_zoom_slot(&self.zooms, &kept_segments, t, duration, lane_px)
+            })
+        } else {
+            None
+        };
+
+        let hover_ghost = hover_slot.map(|slot| {
+            let insert_at = slot.at;
+            div()
+                .id("zoom-hover-add")
                 .role(Role::Button)
                 .aria_label("Add zoom")
+                .absolute()
+                .top(px(space::XXS))
+                .bottom(px(space::XXS))
+                .left(relative(slot.left / lane_px))
+                .w(relative(slot.width / lane_px))
                 .flex()
                 .items_center()
-                .gap(px(space::XS))
-                .px(px(space::M))
-                .h(px(size::CONTROL_SMALL))
+                .justify_center()
                 .rounded(px(radius::CONTROL))
-                .bg(Tone::Surface)
+                .bg(Tone::Selected)
                 .border_1()
-                .border_color(Tone::BorderStrong)
-                .when(can_add, |el| {
-                    el.cursor_pointer()
-                        .hover(|s| s.bg(Tone::Selected).border_color(Tone::Accent))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _: &MouseDownEvent, w, cx| {
-                                cx.stop_propagation();
-                                s.add_zoom_at(at, w, cx);
-                            }),
-                        )
-                })
-                .when(!can_add, |el| el.opacity(opacity::DISABLED))
+                .border_color(Tone::Accent.hsla().opacity(0.75))
+                .cursor_pointer()
+                .hover(|s| s.bg(Tone::AccentSubtle).border_color(Tone::Accent))
                 .child(
                     svg()
                         .path(IconName::Plus.path())
                         .flex_none()
                         .size(px(size::ICON_SMALL))
-                        .text_color(Tone::TextMuted)
-                        .when(can_add, |el| {
-                            el.group_hover("zoom-add-empty", |s| s.text_color(Tone::Accent))
-                        }),
+                        .text_color(Tone::Accent),
                 )
-                .child(small("Add zoom", Tone::TextMuted).when(can_add, |el| {
-                    el.group_hover("zoom-add-empty", |s| s.text_color(Tone::Text))
-                }))
-                .tooltip(ui::tooltip("Add a zoom at the playhead", Some("z")));
-            return lane.flex().items_center().justify_center().child(add_pill);
+                .tooltip(ui::tooltip("Add zoom here", Some("z")))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _: &MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        s.clear_zoom_hover(cx);
+                        s.add_zoom_at(insert_at, w, cx);
+                    }),
+                )
+        });
+
+        let lane = div()
+            .id("zoom-lane")
+            .relative()
+            .w_full()
+            .h(px(size::LANE))
+            .flex_none()
+            .rounded(px(radius::CONTROL))
+            .bg(Tone::Surface)
+            .border_1()
+            .border_color(Tone::Border)
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                s.hover_zoom_at(e.position.x, cx);
+            }))
+            .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
+                if !*hovered {
+                    s.clear_zoom_hover(cx);
+                }
+            }));
+
+        // Shade interior cut-out gaps across the zoom lane so removed ranges align.
+        let cut_shades: Vec<Div> = cuts
+            .iter()
+            .map(|cut| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(at(cut.start))
+                    .w(at(cut.duration()))
+                    .bg(Tone::Canvas.hsla().opacity(0.68))
+            })
+            .collect();
+
+        if self.zooms.is_empty() {
+            return lane
+                .when(hover_ghost.is_none(), |el| {
+                    el.child(
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(small("Hover to add a zoom", Tone::TextMuted)),
+                    )
+                })
+                .children(cut_shades)
+                .children(hover_ghost);
         }
-        // Blocks are laid out in pixels, so they wait for the probe to measure the
-        // lane: one frame after the timeline first appears.
-        let lane_px = self.lane_px;
         if lane_px <= 0. {
             return lane;
         }
@@ -866,7 +1295,6 @@ impl Studio {
         let needs: Vec<f32> = short_labels
             .iter()
             .map(|label| {
-                // Where the font lacks a glyph, the widest zoom label stands in.
                 label_width(label, font_family.clone(), cx).unwrap_or(size::LANE_LABEL)
                     + 2. * space::XS
             })
@@ -899,7 +1327,7 @@ impl Studio {
                     let show_full = block.labelled && block.width >= full_need;
                     let shown_label = if show_full { full.clone() } else { short };
                     let tip = format!(
-                        "{full} zoom, {} to {} · Drag to move, edges to resize",
+                        "{full} zoom, {} to {} \u{00b7} Drag to move, edges to resize",
                         timecode(start),
                         timecode(end)
                     );
@@ -914,19 +1342,35 @@ impl Studio {
                                 "zoom-grip",
                                 i * 2 + usize::from(edge == floe_core::ZoomEdge::End),
                             ))
+                            .group("zoom-grip")
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .w(px(ZOOM_GRIP))
+                            .w(px(ZOOM_GRIP + 2.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .map(|el| match edge {
                                 floe_core::ZoomEdge::Start => el.left_0(),
                                 floe_core::ZoomEdge::End => el.right_0(),
                             })
-                            .bg(Tone::OnAccent.hsla().opacity(0.18))
-                            .hover(|style| style.bg(Tone::OnAccent.hsla().opacity(0.45)))
                             .cursor(CursorStyle::ResizeLeftRight)
                             .role(Role::Button)
                             .aria_label(format!("Resize zoom {edge_name}"))
+                            .child(
+                                div()
+                                    .w(px(2.))
+                                    .h(px(10.))
+                                    .rounded_full()
+                                    .bg(Tone::OnAccent.hsla().opacity(if selected {
+                                        0.55
+                                    } else {
+                                        0.28
+                                    }))
+                                    .group_hover("zoom-grip", |s| {
+                                        s.bg(Tone::OnAccent.hsla().opacity(0.85))
+                                    }),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |s, _: &MouseDownEvent, w, cx| {
@@ -935,8 +1379,6 @@ impl Studio {
                                 }),
                             )
                     };
-                    // Placed as shares of the lane, so in the frame after a resize, before
-                    // the probe measures the new width, blocks still move with the ruler.
                     div()
                         .id(("zoom", i))
                         .absolute()
@@ -953,10 +1395,10 @@ impl Studio {
                         .border_1()
                         .map(|el| {
                             if selected {
-                                el.bg(Tone::ZoomHover).border_color(Tone::Text)
+                                el.bg(Tone::ZoomHover).border_color(Tone::AccentHover)
                             } else {
                                 el.bg(Tone::Zoom)
-                                    .border_color(transparent_black())
+                                    .border_color(Tone::OnAccent.hsla().opacity(0.18))
                                     .hover(|style| style.bg(Tone::ZoomHover))
                             }
                         })
@@ -981,8 +1423,6 @@ impl Studio {
                                 .child(handle(floe_core::ZoomEdge::End))
                         })
                         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                        // The block answers the press itself, so the timeline under it does
-                        // not start a scrub.
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |s, e: &MouseDownEvent, w, cx| {
@@ -993,55 +1433,9 @@ impl Studio {
                 },
             );
 
-        // ScreenStudio-style inline `+` pills inside open gaps wide enough for a new zoom.
-        let add_pills = if !locked {
-            zoom_edit::zoom_add_slots(&self.zooms, duration, lane_px)
-                .into_iter()
-                .enumerate()
-                .map(|(i, slot)| {
-                    let at = slot.at;
-                    div()
-                        .id(("zoom-add-gap", i))
-                        .group("zoom-add")
-                        .role(Role::Button)
-                        .aria_label("Add zoom")
-                        .absolute()
-                        .top(px(space::XS))
-                        .bottom(px(space::XS))
-                        .left(relative(slot.left / lane_px))
-                        .w(relative(slot.width / lane_px))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(radius::CONTROL))
-                        .bg(Tone::Surface)
-                        .border_1()
-                        .border_color(Tone::BorderStrong)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(Tone::Selected).border_color(Tone::Accent))
-                        .child(
-                            svg()
-                                .path(IconName::Plus.path())
-                                .flex_none()
-                                .size(px(size::ICON_SMALL))
-                                .text_color(Tone::TextMuted)
-                                .group_hover("zoom-add", |s| s.text_color(Tone::Accent)),
-                        )
-                        .tooltip(ui::tooltip("Add zoom here", Some("z")))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _: &MouseDownEvent, w, cx| {
-                                cx.stop_propagation();
-                                s.add_zoom_at(at, w, cx);
-                            }),
-                        )
-                })
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-
-        lane.children(add_pills).children(segments)
+        lane.children(segments)
+            .children(cut_shades)
+            .children(hover_ghost)
     }
 }
 

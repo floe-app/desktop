@@ -17,6 +17,8 @@ gpui::assets::icon_assets!(
         Play,
         Plus,
         Redo2,
+        RotateCcw,
+        Scissors,
         Settings,
         SkipBack,
         SkipForward,
