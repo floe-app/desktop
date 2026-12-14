@@ -81,6 +81,7 @@ fn saved(rate: &CaptureRate, fallback: Option<&str>) -> Notice {
 fn recording_look(scene: Scene) -> Scene {
     let mut look = scene;
     look.trim = None;
+    look.cuts.clear();
     look.zooms = None;
     look
 }

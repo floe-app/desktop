@@ -19,6 +19,7 @@
 
 pub mod camera;
 pub mod cursor;
+pub mod cuts;
 pub mod dither;
 pub mod geometry;
 mod sampled;
@@ -29,6 +30,10 @@ pub mod zoom;
 pub use camera::{Camera, CameraPath};
 pub use cursor::{
     ClickEvent, CursorSample, CursorTrack, MouseButton, Ripple, SmoothedCursor, Smoothing,
+};
+pub use cuts::{
+    CutEdge, CutRange, MIN_CLIP_SEGMENT, MIN_CUT_DURATION, add_cut, kept_segments, normalize_cuts,
+    remove_cut, resize_cut, segments_duration, snap_to_kept, source_time_at_output,
 };
 pub use geometry::{Rect, Vec2};
 pub use scene::{Background, CursorStyle, Scene, Trim};

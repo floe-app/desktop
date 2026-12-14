@@ -893,3 +893,77 @@ fn a_cancelled_export_stops_and_leaves_nothing_behind() {
     let renders = fs::read_dir(take.0.join("renders")).map_or(0, |d| d.count());
     assert_eq!(renders, 0, "a cancelled export left a job directory");
 }
+
+#[test]
+fn interior_cuts_remove_fragments_in_mp4_with_audio_and_gif() {
+    let take = TestTake::new("interior-cuts");
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=2",
+                "-c:v",
+                "ffv1",
+                "-c:a",
+                "pcm_s16le",
+                "-threads",
+                "1",
+                "source.mkv",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let scene = Scene {
+        cuts: vec![floe_core::CutRange {
+            start: 0.5,
+            end: 1.3,
+        }],
+        ..Scene::default()
+    };
+    // 2.0s minus 0.8s removed fragment = 1.2s expected output.
+    let mp4 = render::export_as(
+        &take.0,
+        Some(scene.clone()),
+        &ExportOptions {
+            format: ExportFormat::Mp4,
+            size: crate::Resolution::Native,
+            quality: crate::Quality::Standard,
+            fps: Some(30),
+        },
+        |_| ControlFlow::Continue(()),
+    )
+    .expect("MP4 export with interior cut should succeed");
+    let probed_mp4 = probe(&mp4).expect("probing cut MP4");
+    assert!(probed_mp4.audio, "cut MP4 should keep synced audio");
+    assert!(
+        (probed_mp4.duration - 1.2).abs() < 0.15,
+        "expected ~1.2s cut MP4, got {:.3}s",
+        probed_mp4.duration
+    );
+
+    let gif = render::export_as(
+        &take.0,
+        Some(scene),
+        &ExportOptions {
+            format: ExportFormat::Gif,
+            size: crate::Resolution::Native,
+            quality: crate::Quality::Standard,
+            fps: Some(15),
+        },
+        |_| ControlFlow::Continue(()),
+    )
+    .expect("GIF export with interior cut should succeed");
+    let head = fs::read(&gif).unwrap();
+    assert!(head.starts_with(b"GIF89a"));
+}

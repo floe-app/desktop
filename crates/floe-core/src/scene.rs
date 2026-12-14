@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     cursor::{CursorTrack, Smoothing},
+    cuts::{CutRange, kept_segments, normalize_cuts, segments_duration},
     dither::{DitherSpec, Field, Rgba8},
     zoom::{ZoomConfig, ZoomSegment, auto_zoom_segments, max_zoom_scale, normalize_zooms},
 };
@@ -99,6 +100,10 @@ pub struct Scene {
     /// of it; the source itself is never cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim: Option<Trim>,
+    /// Interior fragments removed from the kept span, in seconds of the source.
+    /// Empty by default so version-1 takes serialise unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<CutRange>,
 }
 
 /// Where a trimmed take starts and ends, in seconds of the source.
@@ -126,6 +131,23 @@ impl Scene {
         let start = trim.start.clamp(0., duration - min);
         let end = trim.end.clamp(start + min, duration);
         (start, end)
+    }
+
+    /// Ordered kept clip segments `(start, end)` after applying both outer [`Self::trim`]
+    /// and any interior [`Self::cuts`]. Playback, timeline rendering and export all
+    /// resolve kept clips through this single path.
+    pub fn kept_segments(&self, duration: f64) -> Vec<(f64, f64)> {
+        kept_segments(self.kept(duration), &self.cuts)
+    }
+
+    /// Normalised interior cut gaps inside [`Self::kept`].
+    pub fn resolved_cuts(&self, duration: f64) -> Vec<CutRange> {
+        normalize_cuts(self.cuts.clone(), self.kept(duration))
+    }
+
+    /// Total duration of the exported take after trim and interior cuts, in seconds.
+    pub fn kept_duration(&self, duration: f64) -> f64 {
+        segments_duration(&self.kept_segments(duration))
     }
 
     /// Zoom segments active for a take with `pointer` and `duration`. Preview,
@@ -162,6 +184,7 @@ impl Default for Scene {
             zoom: ZoomConfig::default(),
             zooms: None,
             trim: None,
+            cuts: Vec::new(),
         }
     }
 }

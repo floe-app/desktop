@@ -81,9 +81,12 @@ fn play<T>(
     let (dw, dh) = render::decode_size(source.w, source.h, width, height, scene);
     let rate = take.frame_rate();
     let fps = f64::from(rate);
-    // Playback stays inside the kept span of a trimmed take.
-    let (kept_from, kept_to) = scene.kept(source.duration);
-    let start = frame_time(from.clamp(kept_from, kept_to), source.duration, fps);
+    // Playback walks only the kept clip segments, skipping trimmed ends and cut gaps.
+    let segments = scene.kept_segments(source.duration);
+    if segments.is_empty() {
+        return Ok(());
+    }
+    let start = floe_core::snap_to_kept(&segments, from, true);
     let motion = Motion::new(
         &take.pointer,
         scene,
@@ -93,61 +96,76 @@ fn play<T>(
     );
     let layout = FrameLayout::new(width as usize, height as usize, scene)
         .with_source(dw as usize, dh as usize);
-    let mut decoder = Process(
-        program("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-nostdin",
-                "-ss",
-                &format!("{start:.6}"),
-                "-i",
-            ])
-            .arg(&input)
-            .args([
-                "-map",
-                "0:v:0",
-                "-an",
-                "-vf",
-                &format!("setpts=PTS-STARTPTS,fps={rate},scale={dw}:{dh}:flags=area"),
-                "-pix_fmt",
-                "rgba",
-                "-threads",
-                "2",
-                "-f",
-                "rawvideo",
-                "pipe:1",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?,
-    );
-    let mut stdout = decoder.0.stdout.take().expect("stdout is piped");
     let mut decoded = vec![0; dw as usize * dh as usize * 4];
-    let mut delivered = 0u64;
-    loop {
-        let time = start + delivered as f64 / fps;
-        if time >= kept_to || !read_frame(&mut stdout, &mut decoded)? {
-            break;
+    let mut total_delivered = 0u64;
+
+    for (seg_start, seg_end) in segments {
+        if seg_end <= start + 1e-6 {
+            continue;
         }
-        let mut rgba = vec![0; width as usize * height as usize * 4];
-        layout.compose_frame(&decoded, &motion, time, scene.cursor.size, &mut rgba);
-        let frame = convert(PreviewFrame {
-            width,
-            height,
-            time,
-            rgba,
-        })?;
-        if send.send(Ok(frame)).is_err() {
-            return Ok(());
+        let seg_from = frame_time(seg_start.max(start), source.duration, fps);
+        let seg_len = (seg_end - seg_from).max(0.0);
+        if seg_len <= 1e-6 {
+            continue;
         }
-        delivered += 1;
-    }
-    drop(stdout);
-    // Stopping at the end of the take may leave the decoder writing into a closed
-    // pipe, so its status only matters when it never produced a frame.
-    if delivered == 0 && !decoder.0.wait()?.success() {
-        return Err(err("Could not play the take; the source is unchanged."));
+        let mut decoder = Process(
+            program("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-ss",
+                    &format!("{seg_from:.6}"),
+                    "-t",
+                    &format!("{seg_len:.6}"),
+                    "-i",
+                ])
+                .arg(&input)
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-an",
+                    "-vf",
+                    &format!("setpts=PTS-STARTPTS,fps={rate},scale={dw}:{dh}:flags=area"),
+                    "-pix_fmt",
+                    "rgba",
+                    "-threads",
+                    "2",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?,
+        );
+        let mut stdout = decoder.0.stdout.take().expect("stdout is piped");
+        let mut seg_delivered = 0u64;
+        loop {
+            let time = seg_from + seg_delivered as f64 / fps;
+            if time >= seg_end || !read_frame(&mut stdout, &mut decoded)? {
+                break;
+            }
+            let mut rgba = vec![0; width as usize * height as usize * 4];
+            layout.compose_frame(&decoded, &motion, time, scene.cursor.size, &mut rgba);
+            let frame = convert(PreviewFrame {
+                width,
+                height,
+                time,
+                rgba,
+            })?;
+            if send.send(Ok(frame)).is_err() {
+                return Ok(());
+            }
+            seg_delivered += 1;
+            total_delivered += 1;
+        }
+        drop(stdout);
+        // Stopping at the end of a segment may leave the decoder writing into a closed
+        // pipe, so its status only matters when it never produced a frame.
+        if seg_delivered == 0 && total_delivered == 0 && !decoder.0.wait()?.success() {
+            return Err(err("Could not play the take; the source is unchanged."));
+        }
     }
     Ok(())
 }

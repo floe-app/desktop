@@ -185,6 +185,42 @@ pub(super) fn gif_filter(quality: Quality) -> &'static str {
     }
 }
 
+/// FFmpeg filtergraph that keeps and concatenates multiple source segments before
+/// resampling to constant `rate` and `dw`×`dh`.
+pub(super) fn video_cut_filter(segments: &[(f64, f64)], rate: u32, dw: u32, dh: u32) -> String {
+    let n = segments.len();
+    let splits: String = (0..n).map(|i| format!("[v{i}]")).collect();
+    let mut parts = Vec::with_capacity(n + 2);
+    parts.push(format!("[0:v:0]split={n}{splits}"));
+    for (i, &(start, end)) in segments.iter().enumerate() {
+        parts.push(format!(
+            "[v{i}]trim=start={start:.6}:end={end:.6},setpts=PTS-STARTPTS[vc{i}]"
+        ));
+    }
+    let inputs: String = (0..n).map(|i| format!("[vc{i}]")).collect();
+    parts.push(format!(
+        "{inputs}concat=n={n}:v=1:a=0,fps={rate},scale={dw}:{dh}:flags=area[vout]"
+    ));
+    parts.join(";")
+}
+
+/// FFmpeg filtergraph that keeps and concatenates the matching audio segments from
+/// input stream `1:a:0` so microphone audio stays locked to video across every cut.
+pub(super) fn audio_cut_filter(segments: &[(f64, f64)]) -> String {
+    let n = segments.len();
+    let splits: String = (0..n).map(|i| format!("[a{i}]")).collect();
+    let mut parts = Vec::with_capacity(n + 2);
+    parts.push(format!("[1:a:0]asplit={n}{splits}"));
+    for (i, &(start, end)) in segments.iter().enumerate() {
+        parts.push(format!(
+            "[a{i}]atrim=start={start:.6}:end={end:.6},asetpts=PTS-STARTPTS[ac{i}]"
+        ));
+    }
+    let inputs: String = (0..n).map(|i| format!("[ac{i}]")).collect();
+    parts.push(format!("{inputs}concat=n={n}:v=0:a=1[aout]"));
+    parts.join(";")
+}
+
 /// How the 4:2:0 frames sent to the encoder are coded.
 const COLOUR_TAGS: [&str; 8] = [
     "-color_range",
@@ -275,23 +311,35 @@ fn render(
             .map(str::to_owned)
             .collect(),
     };
-    // A trimmed take keeps only its span of the source; the camera and pointer are
-    // still planned over the whole take, so a zoom that crosses a cut looks the
-    // same as in the studio.
-    let (kept_from, kept_to) = scene.kept(src.duration);
-    let cut = scene.trim.map(|_| {
-        [
+    // Kept segments come from the outer trim minus any interior cut fragments; the
+    // camera and pointer are still planned over the untouched source so zooms and
+    // cursor motion match the studio across every cut.
+    let segments = scene.kept_segments(src.duration);
+    let kept_total = floe_core::segments_duration(&segments);
+    let single_cut = if segments.len() == 1 && (scene.trim.is_some() || !scene.cuts.is_empty()) {
+        let (from, to) = segments[0];
+        Some([
             "-ss".to_string(),
-            format!("{kept_from:.6}"),
+            format!("{from:.6}"),
             "-t".to_string(),
-            format!("{:.6}", kept_to - kept_from),
-        ]
-    });
-    let expected = ((kept_to - kept_from) * fps).round() as u64;
+            format!("{:.6}", to - from),
+        ])
+    } else {
+        None
+    };
+    let multi_segment = segments.len() > 1;
+    let expected = (kept_total * fps).round() as u64;
+    let kept_desc: Vec<String> = segments
+        .iter()
+        .map(|(s, e)| format!("{s:.6}..{e:.6}"))
+        .collect();
     writeln!(
         log.decode,
-        "floe decode: input_size={}x{} duration_s={:.6} kept_s={kept_from:.6}..{kept_to:.6} output_size={dims} expected_frames_approx={expected}",
-        src.w, src.h, src.duration
+        "floe decode: input_size={}x{} duration_s={:.6} kept_s={} output_size={dims} expected_frames_approx={expected}",
+        src.w,
+        src.h,
+        src.duration,
+        kept_desc.join(",")
     )?;
     writeln!(
         log.render,
@@ -325,26 +373,32 @@ fn render(
         // the previous value: retain CREATE_NO_WINDOW.
         decoder.creation_flags(crate::tools::CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS);
     }
+    decoder.args(["-v", "error", "-xerror", "-nostdin"]);
+    if let Some(cut) = &single_cut {
+        decoder.args(cut);
+    }
+    decoder.arg("-i").current_dir(dir).arg("source.mkv");
+    if multi_segment {
+        decoder.args([
+            "-filter_complex",
+            &video_cut_filter(&segments, rate, dw, dh),
+            "-map",
+            "[vout]",
+            "-an",
+        ]);
+    } else {
+        decoder.args([
+            "-map",
+            "0:v:0",
+            "-an",
+            "-vf",
+            &format!("setpts=PTS-STARTPTS,fps={rate},scale={dw}:{dh}:flags=area"),
+        ]);
+    }
     let mut decode = Process(
         decoder
-            .args(["-v", "error", "-xerror", "-nostdin"])
-            .args(cut.iter().flatten())
-            .arg("-i")
-            .current_dir(dir)
-            .arg("source.mkv")
             .args([
-                "-map",
-                "0:v:0",
-                "-an",
-                "-vf",
-                &format!("setpts=PTS-STARTPTS,fps={rate},scale={dw}:{dh}:flags=area"),
-                "-pix_fmt",
-                "rgba",
-                "-threads",
-                "2",
-                "-f",
-                "rawvideo",
-                "pipe:1",
+                "-pix_fmt", "rgba", "-threads", "2", "-f", "rawvideo", "pipe:1",
             ])
             .stdout(Stdio::piped())
             .stderr(log.decode.try_clone()?)
@@ -361,10 +415,18 @@ fn render(
                 .args(["-i", "pipe:0"]);
             if has_audio {
                 // The microphone track is re-encoded from the untouched source next to the take.
-                encoder
-                    .args(cut.iter().flatten())
-                    .args(["-i", "../../source.mkv", "-map", "0:v:0", "-map", "1:a:0"])
-                    .args(["-c:a", "aac", "-b:a", "160k"]);
+                if multi_segment {
+                    encoder
+                        .args(["-i", "../../source.mkv"])
+                        .args(["-filter_complex", &audio_cut_filter(&segments)])
+                        .args(["-map", "0:v:0", "-map", "[aout]"])
+                        .args(["-c:a", "aac", "-b:a", "160k"]);
+                } else {
+                    encoder
+                        .args(single_cut.iter().flatten())
+                        .args(["-i", "../../source.mkv", "-map", "0:v:0", "-map", "1:a:0"])
+                        .args(["-c:a", "aac", "-b:a", "160k"]);
+                }
             } else {
                 encoder.arg("-an");
             }
@@ -405,7 +467,7 @@ fn render(
         encode.0.stdin.take().unwrap(),
         (dw * dh * 4, out_len),
         |index, frame, out| {
-            let t = kept_from + index as f64 / fps;
+            let t = floe_core::source_time_at_output(&segments, index as f64 / fps);
             let start = Instant::now();
             match plan.format {
                 ExportFormat::Mp4 => {
@@ -440,9 +502,10 @@ fn render(
     log.stage = "validate_frames";
     // The Matroska demuxer can report premature EOF yet return success. The
     // constant-rate conversion should span the probed video duration (one frame
-    // of tolerance for timestamp rounding), whether or not there is audio.
+    // of tolerance per kept segment for timestamp rounding), whether or not there is audio.
     let count = log.decoded;
-    if count == 0 || count.abs_diff(expected) > 1 {
+    let tolerance = segments.len().max(1) as u64;
+    if count == 0 || count.abs_diff(expected) > tolerance {
         return Err(err(format!(
             "Incomplete export: decoded {count} frames, expected about {expected}"
         )));
