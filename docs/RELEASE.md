@@ -6,14 +6,23 @@ For maintainers. Every release publishes these files:
 | --- | --- |
 | Linux x86_64 | `floe-<version>-linux-x86_64.AppImage`, `.deb`, `.rpm`, `.tar.gz` |
 | Windows x64 | `floe-<version>-windows-x86_64.msi` (installer), `.zip` (portable) |
-| macOS arm64 | `floe-<version>-macos-arm64.dmg` (ad-hoc signed, not notarized) |
+| macOS Apple silicon | `floe-<version>-macos-arm64.dmg` |
+| macOS Intel | `floe-<version>-macos-x86_64.dmg` |
 | All | `SHA256SUMS` |
 
 ## How packages are built
 
 - `scripts/ffmpeg.sh <dir>` provides the `ffmpeg` and `ffprobe` that go into every package. Linux and macOS build pinned FFmpeg and x264 sources (SHA-256 and commit checked). Windows downloads a pinned gyan.dev build (SHA-256 checked). CI caches the result per runner image and recipe and runs the tests against the same binaries.
 - `scripts/release/package.py` assembles the packages. Linux packages are built on Ubuntu 22.04, so they need glibc 2.35 or newer. `.deb` and `.rpm` dependencies come from the linked libraries (`dpkg-shlibdeps` and ELF `NEEDED` entries). The MSI uses WiX Toolset 5 and a fixed upgrade code, so a newer MSI replaces an older one.
-- The [Package workflow](../.github/workflows/package.yml) runs the tests, builds the release binary and the packages on each platform, then checks every package: it installs and uninstalls the MSI, installs the `.deb` in clean Ubuntu 22.04 and Debian 13 containers and the `.rpm` in Fedora, unpacks the AppImage, and mounts the DMG and verifies its signature.
+- The [Package workflow](../.github/workflows/package.yml) runs the tests, builds the release binary and the packages on each platform, then checks every package: it installs and uninstalls the MSI, installs the `.deb` in clean Ubuntu 22.04 and Debian 13 containers and the `.rpm` in Fedora, unpacks the AppImage, and mounts each DMG to verify the app signature.
+
+### macOS targets and checks
+
+CI and Package build natively on `macos-15` (Apple silicon) and `macos-15-intel` (Intel). Both use the macOS 12.0 deployment target in `scripts/macos-deployment-target` for Rust, x264, FFmpeg and `LSMinimumSystemVersion`. The runner version is not the minimum macOS version.
+
+The app in each DMG is ad-hoc signed, not notarized. The packager reads the architecture from `floe` and checks that `ffmpeg` and `ffprobe` match it. All three binaries must declare the same minimum OS as the app. Package mounts the expected DMG, checks the signature and minimum OS, runs all three executables and checks for AVFoundation. Release requires both DMGs in `SHA256SUMS`.
+
+These checks do not launch the studio or test older systems. Before tagging, try each DMG on its matching Mac, including the oldest available macOS version. Copy Floe to Applications, launch it, grant Screen Recording and Microphone access, record a short take with audio, play it and export an MP4. Check the video and sound outside Floe. Record the macOS version and CPU with the result.
 
 ## Test a release candidate
 
@@ -23,7 +32,7 @@ For maintainers. Every release publishes these files:
    python3 scripts/release/check-tag.py v<version>
    ```
 
-2. Push the branch as `release/<version>`, or run **Actions → Package → Run workflow** on any branch. Download the `floe-<version>-<platform>` artifacts from that run. Nothing is tagged or published.
+2. Push the branch as `release/<version>`, or run **Actions → Package → Run workflow** on any branch. Download the `floe-<version>-<platform>` artifacts from that run. For macOS choose `floe-<version>-macos-arm64` or `floe-<version>-macos-x86_64`. Nothing is tagged or published.
 3. Try the packages on real machines. On Windows, follow [Windows acceptance](WINDOWS-ACCEPTANCE.md). CI checks the tools and packages, not recording performance.
 
 To build packages locally on Linux:

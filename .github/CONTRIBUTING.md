@@ -52,7 +52,7 @@ Floe is a Rust workspace. The UI uses [GPUI](https://github.com/zed-industries/z
 - `ffmpeg` and `ffprobe` with libx264, for running the app and the tests (see below).
 - Linux: the GPUI build dependencies. On Debian or Ubuntu, run `scripts/ci/install-linux-deps.sh`.
 - Windows: the MSVC build tools and the Windows SDK.
-- macOS: Xcode with the Metal toolchain.
+- macOS: Xcode with the Metal toolchain, `pkg-config` and, on Intel, a current NASM (not `/usr/bin/nasm`). To match the packaged builds, run `export MACOSX_DEPLOYMENT_TARGET="$(cat scripts/macos-deployment-target)"` from the repository root before Cargo. Build natively for the Mac you want to test.
 
 **FFmpeg.** `scripts/ffmpeg.sh` produces the same FFmpeg that the release packages use: it builds from pinned sources on Linux and macOS (about 10 minutes, once) and downloads a pinned build on Windows. Point Floe at it with `FLOE_FFMPEG_DIR`. Without that variable, Floe uses `ffmpeg` and `ffprobe` from `PATH`.
 

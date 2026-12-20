@@ -20,5 +20,4 @@ What we plan to work on next, roughly in order. Plans change; the [issues](https
 ## Distribution
 
 - Code signing: Windows Authenticode and macOS notarization.
-- An Intel macOS build.
 - In-app updates.
