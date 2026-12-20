@@ -1,4 +1,6 @@
 """Offline checks of the release archive layouts. CI builds the real packages per platform."""
+import argparse
+import plistlib
 import subprocess
 import sys
 import tarfile
@@ -6,10 +8,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "scripts/release/package.py"
 sys.path.insert(0, str(PACKAGE.parent))
+import notes  # noqa: E402
 import package  # noqa: E402
 
 
@@ -69,6 +73,45 @@ class PackageTest(unittest.TestCase):
             first = archive.read_bytes()
             self.run_package("linux", "--version", "0.3.0-rc.1", "--exe", exe, "--ffmpeg", ffmpeg, "--out", out)
             self.assertEqual(first, archive.read_bytes(), "tar.gz must be reproducible")
+
+    def test_macos_disk_images_and_downloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            exe = out / "floe"
+            exe.write_bytes(b"fixture")
+            args = argparse.Namespace(version="0.3.0", exe=exe, ffmpeg=fake_ffmpeg(out / "tools", ""), out=out)
+            minimum = (ROOT / "scripts/macos-deployment-target").read_text().strip()
+
+            def run(cmd, **kwargs):
+                if cmd[0] == "lipo":
+                    return subprocess.CompletedProcess(cmd, 0, stdout=arches[cmd[-1].name] + "\n")
+                if cmd[0] == "otool":
+                    return subprocess.CompletedProcess(cmd, 0, stdout=f"   minos {minimum}\n     sdk 15.5\n")
+                if cmd[:2] == ["hdiutil", "create"]:
+                    app = cmd[cmd.index("-srcfolder") + 1] / "Floe.app"
+                    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+                    self.assertEqual(info["LSMinimumSystemVersion"], minimum)
+                    cmd[-1].touch()
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with patch.object(package, "run", run):
+                for arch in ("arm64", "x86_64"):
+                    arches = dict.fromkeys(("floe", "ffmpeg", "ffprobe"), arch)
+                    dmg = out / f"floe-{args.version}-macos-{arch}.dmg"
+                    self.assertEqual(package.macos(args), [dmg])
+                    self.assertIn(dmg.name, notes.notes(args.version, out))
+                for helper in ("ffmpeg", "ffprobe"):
+                    arches = dict.fromkeys(("floe", "ffmpeg", "ffprobe"), "x86_64")
+                    arches[helper] = "arm64"
+                    with self.subTest(helper=helper), self.assertRaisesRegex(SystemExit, helper):
+                        package.macos(args)
+
+    def test_macos_rejects_wrong_or_missing_deployment_target(self):
+        for commands in ("   minos 15.0\n", "     sdk 12.0\n"):
+            with self.subTest(commands=commands), patch.object(package, "run") as run:
+                run.side_effect = [subprocess.CompletedProcess([], 0, stdout=value) for value in ("x86_64", commands)]
+                with self.assertRaisesRegex(SystemExit, "expected macOS 12.0"):
+                    package.macos_arch(Path("floe"), "12.0")
 
     def test_missing_ffmpeg_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:

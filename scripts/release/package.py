@@ -9,7 +9,7 @@
 Writes to --out (default dist/):
   windows  floe-<v>-windows-x86_64.zip (portable) and floe-<v>-windows-x86_64.msi (installer)
   linux    floe-<v>-linux-x86_64.tar.gz, .AppImage, .deb and .rpm
-  macos    floe-<v>-macos-arm64.dmg with Floe.app (ad-hoc signed, not notarized)
+  macos    floe-<v>-macos-<arm64|x86_64>.dmg with Floe.app (ad-hoc signed, not notarized)
 
 --ffmpeg is the output folder of scripts/ffmpeg.sh. Zip and tar.gz archives are reproducible.
 The MSI needs WiX Toolset 5 (`wix` with WixToolset.UI.wixext); the AppImage needs appimagetool
@@ -34,6 +34,7 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGING = ROOT / "packaging"
@@ -78,7 +79,7 @@ Third-party software: see share/doc/floe/THIRD-PARTY-NOTICES.txt.
 """
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     sys.exit(f"package.py: {message}")
 
 
@@ -381,8 +382,20 @@ def linux(args: argparse.Namespace) -> list[Path]:
 
 # --- macOS --------------------------------------------------------------------------------------
 
+def macos_arch(binary: Path, minimum: str) -> str:
+    """Read the shipped binary, not the host CPU: Rosetta can hide a wrong build."""
+    arch = run(["lipo", "-archs", binary], capture_output=True, text=True).stdout.strip()
+    if arch not in ("arm64", "x86_64"):
+        fail(f"{binary}: expected one arm64 or x86_64 slice, got {arch!r}")
+    commands = run(["otool", "-l", binary], capture_output=True, text=True).stdout
+    target = re.search(r"^\s*minos\s+([\d.]+)$", commands, re.MULTILINE)
+    if not target or target[1] not in (minimum, minimum + ".0"):
+        fail(f"{binary}: expected macOS {minimum}, got {target[1] if target else 'no minos'}")
+    return arch
+
+
 def macos(args: argparse.Namespace) -> list[Path]:
-    base = f"floe-{args.version}-macos-arm64"
+    minimum = (ROOT / "scripts/macos-deployment-target").read_text().strip()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp, "dmg")
         contents = root / "Floe.app/Contents"
@@ -395,11 +408,16 @@ def macos(args: argparse.Namespace) -> list[Path]:
         for name, path in ffmpeg_files(args.ffmpeg, "").items():
             tree[f"Resources/{name}" if name in NOTICES else f"MacOS/{name}"] = (path, 0o644 if name in NOTICES else 0o755)
         write_tree(tree, contents)
+        binaries = contents / "MacOS"
+        arch = macos_arch(binaries / "floe", minimum)
+        for helper in ("ffmpeg", "ffprobe"):
+            if macos_arch(binaries / helper, minimum) != arch:
+                fail(f"{helper} does not match Floe's {arch} architecture")
         info = {
             "CFBundleName": "Floe", "CFBundleDisplayName": "Floe", "CFBundleIdentifier": APP_ID,
             "CFBundleExecutable": "floe", "CFBundleIconFile": "floe", "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": numeric_version(args.version), "CFBundleVersion": args.version,
-            "CFBundleInfoDictionaryVersion": "6.0", "LSMinimumSystemVersion": "12.0",
+            "CFBundleInfoDictionaryVersion": "6.0", "LSMinimumSystemVersion": minimum,
             "LSApplicationCategoryType": "public.app-category.video", "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "Floe lists capture devices to record your screen. It does not use the camera.",
             "NSMicrophoneUsageDescription": "Floe records your microphone with the screen when you turn it on in Settings.",
@@ -407,11 +425,11 @@ def macos(args: argparse.Namespace) -> list[Path]:
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         app = root / "Floe.app"
         for helper in ("ffmpeg", "ffprobe"):
-            run(["codesign", "--force", "--sign", "-", contents / "MacOS" / helper])
+            run(["codesign", "--force", "--sign", "-", binaries / helper])
         run(["codesign", "--force", "--sign", "-", app])
         run(["codesign", "--verify", "--deep", "--strict", app])
         (root / "Applications").symlink_to("/Applications")
-        dmg = args.out / f"{base}.dmg"
+        dmg = args.out / f"floe-{args.version}-macos-{arch}.dmg"
         dmg.unlink(missing_ok=True)
         run(["hdiutil", "create", "-volname", "Floe", "-srcfolder", root, "-fs", "HFS+",
              "-format", "UDZO", "-ov", dmg])
