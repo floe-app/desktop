@@ -13,6 +13,8 @@ from pathlib import Path
 
 REPO = "https://github.com/floe-app/desktop"
 
+MACOS_MIN = (Path(__file__).resolve().parents[1] / "macos-deployment-target").read_text().strip().removesuffix(".0")
+
 # (platform, suffix, what it is). Rows whose file is missing are left out.
 DOWNLOADS = [
     ("Windows 10/11 x64", "windows-x86_64.msi", "Installer: Start menu entry, clean uninstall"),
@@ -21,7 +23,8 @@ DOWNLOADS = [
     ("Linux x86_64", "linux-x86_64.deb", "Debian, Ubuntu, Mint, Pop!_OS"),
     ("Linux x86_64", "linux-x86_64.rpm", "Fedora, openSUSE, RHEL"),
     ("Linux x86_64", "linux-x86_64.tar.gz", "Portable archive: run bin/floe"),
-    ("macOS 12+ Apple silicon", "macos-arm64.dmg", "Experimental: drag Floe to Applications"),
+    (f"macOS {MACOS_MIN}+ Apple silicon", "macos-arm64.dmg", "Experimental: drag Floe to Applications"),
+    (f"macOS {MACOS_MIN}+ Intel", "macos-x86_64.dmg", "Experimental: drag Floe to Applications"),
 ]
 
 
@@ -36,9 +39,12 @@ def notes(version: str, dist: Path, changes: str = "") -> str:
             out.append(f"| {platform} | [{name}]({REPO}/releases/download/v{version}/{name}) | {note} |")
     out += [
         "",
-        "Builds are not code-signed yet. On Windows, SmartScreen may warn: choose **More info**, then "
-        "**Run anyway**. On macOS, open Floe once, then allow it in **System Settings > Privacy & Security** "
-        "(and grant **Screen Recording** when asked). Linux recording needs an X11 session.",
+        (
+            "Windows builds are unsigned. If SmartScreen warns, choose **More info**, then **Run anyway**. "
+            "Mac builds are ad-hoc signed, not notarized. Open Floe once, then allow it in "
+            "**System Settings > Privacy & Security** and grant **Screen Recording** when asked. "
+            "Linux recording needs an X11 session."
+        ),
         "",
         "Bundled FFmpeg is GPL v3; each package includes `THIRD-PARTY-NOTICES.txt`, its licence and build details.",
     ]

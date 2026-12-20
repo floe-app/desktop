@@ -2,7 +2,7 @@ name: Release
 
 # Tag-gated: only a pushed tag vX.Y.Z[-pre] starts this workflow. The tag must equal the Cargo
 # workspace version and be reachable from the default branch. The Package workflow then tests,
-# builds and smoke-tests Windows (MSI + zip), Linux (AppImage, deb, rpm, tar.gz) and macOS (dmg).
+# builds and smoke-tests Windows (MSI + zip), Linux (AppImage, deb, rpm, tar.gz) and macOS (two DMGs).
 # Only after every package passes is the GitHub release published. A plain tag becomes the latest
 # release; a SemVer suffix (v0.3.0-rc.1) makes a prerelease that is never marked latest.
 on:
@@ -89,7 +89,7 @@ jobs:
             "floe-${VERSION}-windows-x86_64.msi" "floe-${VERSION}-windows-x86_64.zip"
             "floe-${VERSION}-linux-x86_64.AppImage" "floe-${VERSION}-linux-x86_64.deb"
             "floe-${VERSION}-linux-x86_64.rpm" "floe-${VERSION}-linux-x86_64.tar.gz"
-            "floe-${VERSION}-macos-arm64.dmg"
+            "floe-${VERSION}-macos-arm64.dmg" "floe-${VERSION}-macos-x86_64.dmg"
           )
           for file in "${expected[@]}"; do
             [[ -s $file ]] || { echo "::error::missing package $file"; exit 1; }
