@@ -18,7 +18,6 @@ FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 X264_COMMIT=b35605ace3ddf7c1a5d67a2eb553f034aef41d55 # code.videolan.org stable branch
 WINDOWS_URL=https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
 WINDOWS_SHA256=b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
-export MACOSX_DEPLOYMENT_TARGET=12.0
 
 [[ $# -ge 1 ]] || { echo "usage: $0 <output dir> [--github-path]" >&2; exit 2; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,7 +37,12 @@ ncpu() { getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu; }
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) os=windows; exe=.exe ;;
-  Darwin) os=macos; exe= ;;
+  Darwin)
+    os=macos; exe=
+    MACOSX_DEPLOYMENT_TARGET=$(<"$root/scripts/macos-deployment-target")
+    export MACOSX_DEPLOYMENT_TARGET
+    recipe+=" macos $(uname -m) $MACOSX_DEPLOYMENT_TARGET"
+    ;;
   Linux) os=linux; exe= ;;
   *) echo "::error::unsupported OS $(uname -s)" >&2; exit 1 ;;
 esac
