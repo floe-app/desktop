@@ -64,6 +64,8 @@ jobs:
             os: windows-2025
           - name: macOS arm64
             os: macos-15
+          - name: macOS x86_64
+            os: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,12 +81,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test-${{ matrix.os }}
+          key: ${{ env.MACOSX_DEPLOYMENT_TARGET }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache bundled FFmpeg
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ffmpeg
-          key: ffmpeg-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ffmpeg.sh') }}
+          key: ffmpeg-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ffmpeg.sh', 'scripts/macos-deployment-target') }}
       - name: Build or reuse bundled FFmpeg and verify it
         run: scripts/ffmpeg.sh "$RUNNER_TEMP/ffmpeg" --github-path
       - name: cargo clippy (Windows and macOS)
