@@ -44,9 +44,12 @@ Get the latest version from the [releases page](https://github.com/floe-app/desk
 | :-- | :-- | :-- |
 | Windows x64 | `.msi` installer, portable `.zip` | Windows 10 or 11 |
 | Linux x86_64 | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | glibc 2.35+, X11 session for recording |
-| macOS Apple silicon | `.dmg` (experimental) | macOS 12+ |
+| macOS Apple silicon | `macos-arm64.dmg` (experimental) | macOS 12.0+ |
+| macOS Intel | `macos-x86_64.dmg` (experimental) | macOS 12.0+ |
 
-Builds are not code-signed yet. On Windows, if SmartScreen warns you, choose **More info**, then **Run anyway**. On macOS, open Floe once, allow it in **System Settings → Privacy & Security** and grant **Screen Recording** when asked.
+On a Mac, check **About This Mac**. Choose `arm64` for an Apple chip or `x86_64` for an Intel processor. Both builds target macOS 12 (Monterey) or later, including macOS 14 (Sonoma). CI tests both builds on macOS 15 only.
+
+Windows builds are unsigned. Mac builds are ad-hoc signed, not notarized. On Windows, if SmartScreen warns you, choose **More info**, then **Run anyway**. On macOS, open Floe once, allow it in **System Settings → Privacy & Security** and grant **Screen Recording** when asked.
 
 ## Platform support
 
