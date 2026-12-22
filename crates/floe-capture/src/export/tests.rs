@@ -932,14 +932,14 @@ fn compose_breaking_cancels_the_stream() {
     assert_eq!(output.len(), 4 * 8);
 }
 
-/// A one-second take with a real source, for exports that need ffmpeg.
+/// A short take with a real source, for exports that need ffmpeg.
 fn ffv1_take(name: &str) -> TestTake {
     let take = TestTake::new(name);
     assert!(
         program("ffmpeg")
             .current_dir(&take.0)
             .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
-            .arg("testsrc2=size=320x180:rate=30:duration=1")
+            .arg("testsrc2=size=320x180:rate=30:duration=0.9")
             .args(["-c:v", "ffv1", "-threads", "1", "source.mkv"])
             .status()
             .unwrap()
@@ -1007,7 +1007,7 @@ fn cancelling_after_the_last_frame_does_not_publish() {
         },
     )
     .unwrap_err();
-    assert_eq!(calls, 30);
+    assert_eq!(calls, 27);
     assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
     assert!(take.jobs().is_empty());
 }
@@ -1120,14 +1120,17 @@ fn the_first_frame_after_a_cut_shows_the_pointer_where_that_frame_had_it() {
     let take = TestTake::new("cut-pointer");
     // The pointer rests in the first corner, and crosses to the last inside the cut.
     let mut pointer = floe_core::CursorTrack::new();
-    for i in 0..=90 {
-        let at = if i < 36 { 0.1 } else { 0.9 };
+    for i in 0..=27 {
+        let at = if i < 8 { 0.1 } else { 0.9 };
         pointer.push_sample(f64::from(i) / 30., floe_core::Vec2::new(at, at));
     }
     let meta = Take {
         version: 1,
         scene: Scene {
-            cuts: vec![floe_core::CutRange { start: 1., end: 2. }],
+            cuts: vec![floe_core::CutRange {
+                start: 0.2,
+                end: 0.6,
+            }],
             zooms: Some(Vec::new()),
             padding: 0.,
             corner_radius: 0.,
@@ -1135,7 +1138,7 @@ fn the_first_frame_after_a_cut_shows_the_pointer_where_that_frame_had_it() {
             ..Scene::default()
         },
         pointer,
-        duration: 3.,
+        duration: 0.9,
         fps: 30,
     };
     fs::write(take.0.join("take.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
@@ -1143,16 +1146,15 @@ fn the_first_frame_after_a_cut_shows_the_pointer_where_that_frame_had_it() {
         program("ffmpeg")
             .current_dir(&take.0)
             .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
-            .arg("color=gray:size=320x180:rate=30:duration=3")
+            .arg("testsrc2=size=320x180:rate=30:duration=0.9,drawbox=color=gray:t=fill")
             .args(["-c:v", "ffv1", "-threads", "1", "source.mkv"])
             .status()
             .unwrap()
             .success()
     );
-    for (format, rate, before, after) in [
-        (ExportFormat::Mp4, 30, 29, 30),
-        (ExportFormat::Gif, 15, 14, 15),
-    ] {
+    for (format, rate, before, after) in
+        [(ExportFormat::Mp4, 30, 5, 6), (ExportFormat::Gif, 15, 2, 3)]
+    {
         let options = ExportOptions {
             format,
             size: crate::Resolution::Native,
@@ -1186,16 +1188,17 @@ fn the_first_frame_after_a_cut_shows_the_pointer_where_that_frame_had_it() {
     }
 }
 
-/// A three-second take, black but for one white frame, with a short tone that starts
+/// A short take, black but for one white frame, with a short tone that starts
 /// together with that frame. Each track starts where the test says on the file's clock.
 fn flash_and_beep_take(name: &str, video_start: f64, audio_start: f64, flash: u32) -> TestTake {
     let take = TestTake::new(name);
     let video = format!(
-        "color=black:size=64x36:rate=30:duration=3,\
+        "testsrc2=size=64x36:rate=30:duration=0.8,\
          geq=lum='if(eq(N,{flash}),235,16)':cb=128:cr=128"
     );
     let beep = video_start + f64::from(flash) / 30. - audio_start;
-    let audio = format!("aevalsrc='0.8*sin(2*PI*1000*t)*between(t,{beep},{beep}+0.1)':s=48000:d=4");
+    let audio =
+        format!("aevalsrc='0.8*sin(2*PI*1000*t)*between(t,{beep},{beep}+0.04)':s=48000:d=0.85");
     assert!(
         program("ffmpeg")
             .current_dir(&take.0)
@@ -1242,25 +1245,45 @@ fn flash_and_beep(mp4: &Path) -> (f64, f64) {
 #[test]
 fn audio_stays_on_the_video_clock_whichever_track_starts_first() {
     let cut = Scene {
-        cuts: vec![floe_core::CutRange { start: 1., end: 2. }],
+        cuts: vec![floe_core::CutRange {
+            start: 0.2,
+            end: 0.6,
+        }],
         ..Scene::default()
     };
     let trim = Scene {
         trim: Some(floe_core::Trim {
-            start: 0.2,
-            end: 2.8,
+            start: 0.1,
+            end: 0.75,
         }),
         ..Scene::default()
     };
     // Same start as the control, then the microphone late, then the screen late.
-    for (case, video, audio) in [("same", 0., 0.), ("mic", 0., 0.5), ("screen", 0.5, 0.)] {
+    for (case, video, audio) in [("same", 0., 0.), ("mic", 0., 0.1), ("screen", 0.1, 0.)] {
+        let removed = flash_and_beep_take(&format!("removed-{case}"), video, audio, 12);
+        let mp4 = render::export(&removed.0, Some(cut.clone()), &Settings::default()).unwrap();
+        let samples = program("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-i"])
+            .arg(mp4)
+            .args(["-map", "0:a:0", "-f", "s16le", "pipe:1"])
+            .output()
+            .unwrap();
+        assert!(samples.status.success() && !samples.stdout.is_empty());
+        assert!(
+            samples
+                .stdout
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|&s| i16::from_le_bytes(s).unsigned_abs() < 3000)
+        );
         // The flash inside the first segment, and after the cut.
-        for (flash, after_cut) in [(24, 0.8), (75, 1.5)] {
+        for (flash, after_cut) in [(4, 4. / 30.), (20, 8. / 30.)] {
             let take = flash_and_beep_take(&format!("av-{case}-{flash}"), video, audio, flash);
             let at = f64::from(flash) / 30.;
             for (scene, expected) in [
                 (Scene::default(), at),
-                (trim.clone(), at - 0.2),
+                (trim.clone(), at - 0.1),
                 (cut.clone(), after_cut),
             ] {
                 let mp4 =
@@ -1276,12 +1299,12 @@ fn audio_stays_on_the_video_clock_whichever_track_starts_first() {
 
 #[test]
 fn the_studio_seeks_on_the_video_clock_of_a_take_whose_microphone_starts_first() {
-    let take = flash_and_beep_take("av-studio", 0.5, 0., 45);
+    let take = flash_and_beep_take("av-studio", 0.1, 0., 15);
     let white = |frame: &PreviewFrame| frame.rgba[0] > 128;
     let still = |at| preview(&take.0, &Scene::default(), at, (64, 36)).unwrap();
-    assert!(white(&still(1.5)));
-    assert!(!white(&still(1.5 - 1. / 30.)) && !white(&still(1.5 + 1. / 30.)));
-    let playback = Playback::start(&take.0, &Scene::default(), 1.4, (64, 36), Ok);
+    assert!(white(&still(0.5)));
+    assert!(!white(&still(0.5 - 1. / 30.)) && !white(&still(0.5 + 1. / 30.)));
+    let playback = Playback::start(&take.0, &Scene::default(), 0.4, (64, 36), Ok);
     let shown = loop {
         match playback.next() {
             Next::Frame(frame) if white(&frame) => break frame.time,
@@ -1291,5 +1314,5 @@ fn the_studio_seeks_on_the_video_clock_of_a_take_whose_microphone_starts_first()
             Next::Failed(e) => panic!("{e}"),
         }
     };
-    assert!((shown - 1.5).abs() < 1e-6, "shown at {shown}");
+    assert!((shown - 0.5).abs() < 1e-6, "shown at {shown}");
 }
