@@ -1,6 +1,7 @@
 //! Where in the selected take the studio is looking. The position is a frame index,
 //! so stepping and seeking never drift, and the time read from it is always the start
 //! of a real frame.
+use super::timeline::TrimEdge;
 use floe_capture::TakeInfo;
 
 /// Keeps a time computed as `k / fps` on frame `k` despite rounding.
@@ -97,6 +98,16 @@ impl Playhead {
             before = Some(last);
         }
         before.is_some_and(|last| self.go(last))
+    }
+
+    /// Go to the first or the last frame of the kept `segments`. An end of the trim that
+    /// lies in a removed fragment keeps nothing there, so its frame is across the fragment.
+    pub fn go_to_edge(&mut self, edge: TrimEdge, segments: &[(f64, f64)]) {
+        self.go(match edge {
+            TrimEdge::Start => 0,
+            TrimEdge::End => self.last,
+        });
+        self.settle(segments, true);
     }
 }
 
@@ -214,6 +225,25 @@ mod tests {
                 assert_eq!(forward.windows(2).filter(|w| w[1] - w[0] > 1).count(), 1);
             }
         }
+    }
+
+    #[test]
+    fn trimming_into_a_removed_fragment_shows_the_kept_frame_across_it() {
+        let shown = |edge, start, end| {
+            let scene = floe_core::Scene {
+                cuts: vec![floe_core::CutRange { start: 2., end: 5. }],
+                trim: Some(floe_core::Trim { start, end }),
+                ..Default::default()
+            };
+            let mut p = take(10., 30);
+            p.go_to_edge(edge, &scene.kept_segments(10.));
+            p.time()
+        };
+        assert_eq!(shown(TrimEdge::Start, 3., 10.), 5.);
+        assert_eq!(shown(TrimEdge::End, 0., 3.), 59. / 30.);
+        // Outside the fragment the frame is the one at the edge itself.
+        assert_eq!(shown(TrimEdge::Start, 6., 10.), 6.);
+        assert_eq!(shown(TrimEdge::End, 0., 8.), 239. / 30.);
     }
 
     #[test]

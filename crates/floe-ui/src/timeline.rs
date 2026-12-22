@@ -607,12 +607,9 @@ impl Studio {
             TrimEdge::Start => self.set_trim(t, to),
             TrimEdge::End => self.set_trim(from, t),
         }
-        if let (Some((from, to)), Some(playhead)) = (self.kept(), self.playhead.as_mut()) {
-            let at = match edge {
-                TrimEdge::Start => from,
-                TrimEdge::End => (to - 1. / f64::from(playhead.fps())).max(from),
-            };
-            playhead.seek(at);
+        let segments = self.kept_segments();
+        if let Some(playhead) = self.playhead.as_mut() {
+            playhead.go_to_edge(edge, &segments);
         }
         self.show_still(cx);
         cx.notify();
