@@ -96,6 +96,21 @@ pub(super) fn hover_zoom_slot(
     })
 }
 
+/// Applies `change` to the zooms a scene has of its own, or, for a take whose zooms are
+/// still planned from its clicks, to the `planned` ones as shown. The scene keeps the
+/// list only if `change` succeeds: an edit that is refused must not turn the planned
+/// zooms into fixed ones, which no longer follow the zoom settings.
+fn edit_zooms<R>(
+    own: &mut Option<Vec<ZoomSegment>>,
+    planned: &[ZoomSegment],
+    change: impl FnOnce(&mut Vec<ZoomSegment>) -> Option<R>,
+) -> Option<R> {
+    let mut zooms = own.clone().unwrap_or_else(|| planned.to_vec());
+    let done = change(&mut zooms)?;
+    *own = Some(zooms);
+    Some(done)
+}
+
 impl Studio {
     /// Duration of the open take in seconds, or `0.0` when none is open.
     pub(super) fn zoom_duration(&self) -> f64 {
@@ -158,16 +173,12 @@ impl Studio {
         cx.notify();
     }
 
-    /// Ensures `self.scene.zooms` holds an explicit list before applying a manual edit,
-    /// leaving untouched legacy takes with `zooms: None`.
-    fn materialize_zooms(&mut self) -> &mut Vec<ZoomSegment> {
-        if self.scene.zooms.is_none() {
-            self.scene.zooms = Some(self.zooms.clone());
-        }
-        self.scene
-            .zooms
-            .as_mut()
-            .expect("zooms was materialized above")
+    /// [`edit_zooms`] on the open take's scene.
+    fn edit_zooms<R>(
+        &mut self,
+        change: impl FnOnce(&mut Vec<ZoomSegment>) -> Option<R>,
+    ) -> Option<R> {
+        edit_zooms(&mut self.scene.zooms, &self.zooms, change)
     }
 
     /// Whether a new zoom segment can be inserted around `at` seconds inside a kept
@@ -233,12 +244,10 @@ impl Studio {
                 point: Vec2::CENTER,
             }
         };
-        let created = {
-            let segs = self.materialize_zooms();
-            // The kept clip bounds the room, so a new zoom never spills across a cut gap
-            // or into a trimmed-off end.
-            add_zoom_within(segs, at, duration, clip, default_scale, focus)
-        };
+        // The kept clip bounds the room, so a new zoom never spills across a cut gap or
+        // into a trimmed-off end.
+        let created =
+            self.edit_zooms(|segs| add_zoom_within(segs, at, duration, clip, default_scale, focus));
         let Some(id) = created else {
             return;
         };
@@ -263,11 +272,10 @@ impl Studio {
         if self.style_locked() || self.take.is_none() {
             return;
         }
-        let removed = {
-            let segs = self.materialize_zooms();
-            delete_zoom(segs, id)
-        };
-        if !removed {
+        if self
+            .edit_zooms(|segs| delete_zoom(segs, id).then_some(()))
+            .is_none()
+        {
             return;
         }
         if self.selected_zoom == Some(id) {
@@ -369,16 +377,16 @@ impl Studio {
             return;
         };
         let duration = self.zoom_duration();
-        let changed = {
-            let segs = self.materialize_zooms();
+        let changed = self.edit_zooms(|segs| {
             match drag {
                 ZoomDrag::Move {
                     id, grab_offset, ..
                 } => move_zoom(segs, id, t - grab_offset, duration),
                 ZoomDrag::Resize { id, edge, .. } => resize_zoom(segs, id, edge, t, duration),
             }
-        };
-        if changed {
+            .then_some(())
+        });
+        if changed.is_some() {
             if let Some(ZoomDrag::Move { moved, .. } | ZoomDrag::Resize { moved, .. }) =
                 &mut self.zoom_drag
             {
@@ -416,11 +424,8 @@ impl Studio {
         let Some(id) = self.selected_zoom else {
             return;
         };
-        let changed = {
-            let segs = self.materialize_zooms();
-            set_zoom_scale(segs, id, value.start())
-        };
-        if changed {
+        let changed = self.edit_zooms(|segs| set_zoom_scale(segs, id, value.start()).then_some(()));
+        if changed.is_some() {
             self.refresh_zooms();
         }
         if matches!(e, SliderEvent::Release(_)) {
@@ -442,11 +447,8 @@ impl Studio {
         let Some(id) = self.selected_zoom else {
             return;
         };
-        let changed = {
-            let segs = self.materialize_zooms();
-            set_zoom_focus(segs, id, focus)
-        };
-        if changed {
+        let changed = self.edit_zooms(|segs| set_zoom_focus(segs, id, focus).then_some(()));
+        if changed.is_some() {
             self.refresh_zooms();
         }
         if commit {
@@ -504,8 +506,8 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{HOVER_PILL_MAX_W, HOVER_PILL_MIN_W, hover_zoom_slot};
-    use floe_core::{Vec2, ZoomFocus, ZoomOrigin, ZoomSegment};
+    use super::{HOVER_PILL_MAX_W, HOVER_PILL_MIN_W, edit_zooms, hover_zoom_slot};
+    use floe_core::{Vec2, ZoomFocus, ZoomOrigin, ZoomSegment, add_zoom, delete_zoom, move_zoom};
 
     fn seg(id: u64, start: f64, end: f64) -> ZoomSegment {
         ZoomSegment {
@@ -518,6 +520,29 @@ mod tests {
             },
             origin: ZoomOrigin::Manual,
         }
+    }
+
+    #[test]
+    fn a_refused_edit_leaves_the_zooms_planned() {
+        let planned = [seg(1, 1.0, 3.0), seg(2, 6.0, 8.0)];
+        let focus = ZoomFocus::FollowCursor;
+        let mut own = None;
+        // Inside a zoom there is no room for another, and nothing to move or delete.
+        assert!(edit_zooms(&mut own, &planned, |z| add_zoom(z, 2., 10., 2., focus)).is_none());
+        assert!(
+            edit_zooms(&mut own, &planned, |z| move_zoom(z, 1, 1., 10.)
+                .then_some(()))
+            .is_none()
+        );
+        assert!(edit_zooms(&mut own, &planned, |z| delete_zoom(z, 9).then_some(())).is_none());
+        assert_eq!(own, None);
+        // An edit that holds starts from the planned zooms and keeps the whole list.
+        assert!(edit_zooms(&mut own, &planned, |z| add_zoom(z, 4.5, 10., 2., focus)).is_some());
+        assert_eq!(own.as_ref().map(Vec::len), Some(3));
+        // From then on the list of its own counts, not the planned one.
+        let kept = own.clone();
+        assert!(edit_zooms(&mut own, &[], |z| delete_zoom(z, 9).then_some(())).is_none());
+        assert_eq!(own, kept);
     }
 
     #[test]
