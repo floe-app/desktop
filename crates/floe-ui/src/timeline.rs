@@ -585,7 +585,18 @@ impl Studio {
             TrimEdge::Start => self.set_trim(t, to),
             TrimEdge::End => self.set_trim(from, t),
         }
-        self.clamp_to_kept();
+        if self.kept() == Some((from, to)) {
+            return;
+        }
+        // The kept span ends before the frame of its end, so the playhead leaves it.
+        let moved = self.clamp_to_kept();
+        if edge == TrimEdge::End {
+            // Playback has its own copy of the look and would run on past the new end.
+            self.pause(cx);
+        }
+        if moved {
+            self.show_still(cx);
+        }
         self.save_trim(cx);
     }
 

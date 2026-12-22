@@ -228,6 +228,17 @@ mod tests {
     }
 
     #[test]
+    fn ending_the_clip_at_a_frame_goes_back_to_the_one_before_it() {
+        let mut p = take(10., 30);
+        p.go(150);
+        assert!(p.settle(&[(0., p.time())], true), "a new still is due");
+        assert_eq!(p.frame(), 149);
+        // Starting the clip there keeps that frame, and the still with it.
+        p.go(150);
+        assert!(!p.settle(&[(p.time(), 10.)], true));
+    }
+
+    #[test]
     fn trimming_into_a_removed_fragment_shows_the_kept_frame_across_it() {
         let shown = |edge, start, end| {
             let scene = floe_core::Scene {
