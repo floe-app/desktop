@@ -3,25 +3,61 @@ use super::*;
 use floe_capture::{CaptureRate, ExportOptions, ExportProgress};
 use std::{
     ops::ControlFlow,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicU8, AtomicU64, Ordering},
     time::Instant,
 };
 
 /// How often the studio repaints while exporting, to show progress.
 const EXPORT_TICK: Duration = Duration::from_millis(250);
 
+/// Cancel and publication race for the same decision, even after the last frame.
+/// Only the state itself is shared through this atomic, so relaxed ordering suffices.
+#[derive(Default)]
+struct ExportGate(AtomicU8);
+
+impl ExportGate {
+    const OPEN: u8 = 0;
+    const CANCELLED: u8 = 1;
+    const PUBLISHING: u8 = 2;
+
+    fn can_cancel(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == Self::OPEN
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == Self::CANCELLED
+    }
+
+    fn claim(&self, state: u8) -> bool {
+        self.0
+            .compare_exchange(Self::OPEN, state, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    }
+
+    fn cancel(&self) -> bool {
+        self.claim(Self::CANCELLED)
+    }
+
+    fn before_publish(&self) -> ControlFlow<()> {
+        if self.claim(Self::PUBLISHING) {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
+    }
+}
+
 /// A running export as the studio sees it: the exporting thread stores its progress
 /// here, and the studio reads it when it repaints.
 pub(super) struct ExportWatch {
     frames: Arc<AtomicU64>,
     expected: Arc<AtomicU64>,
-    /// Set by Cancel; the exporting thread stops at its next frame.
-    cancel: Arc<AtomicBool>,
+    gate: Arc<ExportGate>,
     started: Instant,
 }
 impl ExportWatch {
-    pub(super) fn cancelling(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+    pub(super) fn can_cancel(&self) -> bool {
+        self.gate.can_cancel()
     }
     pub(super) fn progress(&self) -> ExportProgress {
         ExportProgress {
@@ -32,7 +68,7 @@ impl ExportWatch {
     /// The toast while exporting: how far, and how long is left once the pace
     /// is known.
     pub(super) fn summary(&self) -> String {
-        if self.cancelling() {
+        if self.gate.cancelled() {
             return "Cancelling export…".to_owned();
         }
         export_summary(
@@ -227,23 +263,29 @@ impl Studio {
         self.message = Notice::default();
         let frames = Arc::new(AtomicU64::new(0));
         let expected = Arc::new(AtomicU64::new(0));
-        let cancel = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(ExportGate::default());
         self.export_watch = Some(ExportWatch {
             frames: frames.clone(),
             expected: expected.clone(),
-            cancel: cancel.clone(),
+            gate: gate.clone(),
             started: Instant::now(),
         });
         let job = cx.background_executor().spawn(async move {
-            floe_capture::export_as(&path, Some(scene), &options, |p| {
-                frames.store(p.frames, Ordering::Relaxed);
-                expected.store(p.expected, Ordering::Relaxed);
-                if cancel.load(Ordering::Relaxed) {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            })
+            floe_capture::export_as_with_publish(
+                &path,
+                Some(scene),
+                &options,
+                |p| {
+                    frames.store(p.frames, Ordering::Relaxed);
+                    expected.store(p.expected, Ordering::Relaxed);
+                    if gate.cancelled() {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                },
+                || gate.before_publish(),
+            )
         });
         cx.spawn(async move |this, cx| {
             loop {
@@ -282,10 +324,11 @@ impl Studio {
         cx.notify();
         true
     }
-    /// Stop the running export. It ends at its next frame and leaves no files.
+    /// Stop at the next frame or before publication, whichever comes first.
     pub(super) fn cancel_export(&mut self, cx: &mut Context<Self>) {
-        if let Some(watch) = &self.export_watch {
-            watch.cancel.store(true, Ordering::Relaxed);
+        if let Some(watch) = &self.export_watch
+            && watch.gate.cancel()
+        {
             cx.notify();
         }
     }
@@ -307,10 +350,31 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureRate, ExportProgress, Scene, export_summary, recording_look, saved};
+    use super::{
+        CaptureRate, ExportGate, ExportProgress, Scene, export_summary, recording_look, saved,
+    };
     use crate::Level;
     use floe_core::{Background, Trim, dither::Rgba8};
     use std::time::Duration;
+
+    #[test]
+    fn cancelling_first_blocks_publication() {
+        let gate = ExportGate::default();
+        assert!(gate.can_cancel());
+        assert!(gate.cancel());
+        assert!(!gate.can_cancel());
+        assert!(gate.before_publish().is_break());
+        assert!(gate.cancelled());
+    }
+
+    #[test]
+    fn publishing_first_rejects_a_late_cancel() {
+        let gate = ExportGate::default();
+        assert!(gate.before_publish().is_continue());
+        assert!(!gate.can_cancel());
+        assert!(!gate.cancel());
+        assert!(!gate.cancelled());
+    }
 
     #[test]
     fn a_new_recording_keeps_the_look_but_not_the_trim() {

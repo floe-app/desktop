@@ -149,9 +149,11 @@ pub fn export_as(
     dir: &Path,
     override_scene: Option<Scene>,
     options: &ExportOptions,
-    mut on_progress: impl FnMut(ExportProgress) -> ControlFlow<()>,
+    on_progress: impl FnMut(ExportProgress) -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
-    attempt(dir, override_scene, options, &mut on_progress)
+    export_as_with_publish(dir, override_scene, options, on_progress, || {
+        ControlFlow::Continue(())
+    })
 }
 
 /// libx264 options for an export at `quality`. Frames arrive as limited-range
@@ -241,12 +243,15 @@ const COLOUR_TAGS: [&str; 8] = [
     "bt709",
 ];
 
-/// One render in its own job directory.
-fn attempt(
+/// Like [`export_as`], with one last chance to cancel while FFmpeg finishes.
+/// After validation, `before_publish` runs just before the rename. Returning
+/// `Break` here also leaves no export and returns `ErrorKind::Interrupted`.
+pub fn export_as_with_publish(
     dir: &Path,
     override_scene: Option<Scene>,
     options: &ExportOptions,
-    on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
+    mut on_progress: impl FnMut(ExportProgress) -> ControlFlow<()>,
+    before_publish: impl FnOnce() -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
     // Do not let fresh_dir create an absent take just to log the error.
     if !fs::metadata(dir)?.is_dir() {
@@ -255,7 +260,15 @@ fn attempt(
     let start = Instant::now();
     let job = fresh_dir(&dir.join("renders"))?;
     let mut log = JobLog::open(&job, options.format)?;
-    let result = render(dir, &job, override_scene, options, &mut log, on_progress);
+    let result = render(
+        dir,
+        &job,
+        override_scene,
+        options,
+        &mut log,
+        &mut on_progress,
+        before_publish,
+    );
     if let Err(e) = &result
         && e.kind() == io::ErrorKind::Interrupted
     {
@@ -281,6 +294,7 @@ fn render(
     options: &ExportOptions,
     log: &mut JobLog,
     on_progress: &mut dyn FnMut(ExportProgress) -> ControlFlow<()>,
+    before_publish: impl FnOnce() -> ControlFlow<()>,
 ) -> io::Result<PathBuf> {
     let take = Take::read(dir).map_err(|e| match e {
         ReadError::Open(e) => err(format!("Opening take.json: {e}")),
@@ -525,8 +539,15 @@ fn render(
     options::write_record(job, plan, &scene)?;
     log.stage = "publish";
     let result = job.join(plan.format.file_name());
+    if before_publish().is_break() {
+        return Err(cancelled_export());
+    }
     fs::rename(partial, &result)?;
     Ok(result)
+}
+
+fn cancelled_export() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "Export cancelled")
 }
 
 /// Frames each pipeline stage can hold: one being worked on, one ready, one spare.
@@ -640,10 +661,7 @@ pub(super) fn stream(
         let read = reader.join().unwrap_or_else(|_| Err(panicked("reader")));
         let wrote = writer.join().unwrap_or_else(|_| Err(panicked("writer")));
         if cancelled {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Export cancelled",
-            ));
+            return Err(cancelled_export());
         }
         (times.read, times.write) = (read?, wrote?);
         Ok(times)

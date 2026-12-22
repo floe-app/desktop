@@ -214,6 +214,7 @@ impl Studio {
     pub(super) fn export_button(&self, cx: &Context<Self>) -> Option<Button> {
         self.selected()?;
         let exporting = self.export_watch.is_some();
+        let cancel_disabled = self.export_watch.as_ref().is_some_and(|w| !w.can_cancel());
         let (label, name, tip, keys) = if exporting {
             (
                 "Cancel",
@@ -233,14 +234,14 @@ impl Studio {
             Button::new("export", Kind::Primary, label)
                 .when(!exporting, |b| b.icon(IconName::Upload))
                 .accessibility_label(name)
-                .tooltip(tip, Some(keys))
+                .when(!cancel_disabled, |b| b.tooltip(tip, Some(keys)))
                 .width(size::ACTION)
                 .track_focus(&self.export_focus)
                 .disabled(
                     self.recording().is_some()
                         || (!exporting && self.editing_scene())
                         || self.export_problem().is_some()
-                        || self.export_watch.as_ref().is_some_and(|w| w.cancelling()),
+                        || cancel_disabled,
                 )
                 .on_click(cx.listener(|s, _, w, cx| {
                     if s.exporting() {

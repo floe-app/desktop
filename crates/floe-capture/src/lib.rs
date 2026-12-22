@@ -19,9 +19,9 @@ mod windows_timing;
 
 pub use export::{
     ExportFormat, ExportOptions, ExportPlan, ExportProgress, GIF_FRAME_RATES, Next, Playback,
-    PreviewFrame, SourceInfo, existing_export, export, export_as, export_frame_rates,
-    export_frame_rates_for, export_resolutions, export_with, preview, source_info, source_size,
-    thumbnail, zoom_segments,
+    PreviewFrame, SourceInfo, existing_export, export, export_as, export_as_with_publish,
+    export_frame_rates, export_frame_rates_for, export_resolutions, export_with, preview,
+    source_info, source_size, thumbnail, zoom_segments,
 };
 pub use monitor::{Monitor, monitors};
 pub use recording::{CaptureRate, Recording, State};

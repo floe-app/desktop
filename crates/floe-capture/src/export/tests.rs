@@ -916,6 +916,35 @@ fn playback_reports_a_later_segment_it_cannot_read() {
 }
 
 #[test]
+fn cancelling_after_the_last_frame_does_not_publish() {
+    let take = ffv1_take("late-cancel");
+    let mut calls = 0;
+    let error = crate::export_as_with_publish(
+        &take.0,
+        None,
+        &ExportOptions::default(),
+        |p| {
+            calls += 1;
+            assert_eq!(p.frames, calls);
+            ControlFlow::Continue(())
+        },
+        || {
+            let jobs = take.jobs();
+            assert_eq!(jobs.len(), 1);
+            let job = &jobs[0];
+            assert!(job.join("export.json").is_file());
+            assert!(job.join("render.partial.mp4").is_file());
+            assert!(!job.join("Floe.mp4").exists());
+            ControlFlow::Break(())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(calls, 30);
+    assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    assert!(take.jobs().is_empty());
+}
+
+#[test]
 fn a_cancelled_export_stops_and_leaves_nothing_behind() {
     let take = ffv1_take("cancel");
     assert!(!source_info(&take.0).unwrap().audio);

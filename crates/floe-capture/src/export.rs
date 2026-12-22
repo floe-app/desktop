@@ -589,7 +589,7 @@ pub use options::{
     ExportFormat, ExportOptions, ExportPlan, GIF_FRAME_RATES, existing_export, export_frame_rates,
     export_frame_rates_for, export_resolutions,
 };
-pub use render::{ExportProgress, export, export_as, export_with};
+pub use render::{ExportProgress, export, export_as, export_as_with_publish, export_with};
 
 #[cfg(test)]
 mod tests;
