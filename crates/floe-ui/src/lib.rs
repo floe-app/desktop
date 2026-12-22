@@ -14,6 +14,7 @@ mod player;
 mod playhead;
 mod requirements;
 mod review;
+mod saves;
 mod session;
 mod settings_panel;
 mod stage;
@@ -223,10 +224,7 @@ pub struct Studio {
     inspector_open: bool,
     /// Progress of the running export, shared with the exporting thread.
     export_watch: Option<session::ExportWatch>,
-    /// A look is being written into its take.
-    saving: bool,
-    /// Looks waiting for that write, the newest per take.
-    unsaved: Vec<(PathBuf, Scene)>,
+    saves: saves::SceneSaves,
     /// Undo and redo for the open take's look and trim.
     history: history::History<Scene>,
     activity: Activity,
@@ -303,10 +301,17 @@ impl Studio {
         let desk = cx.new(|_| Desk(weak.clone()));
         w.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |s, cx| {
+                const DISCARD: &str = "Some changes were not saved. Close again to discard them.";
                 let message = if s.recording().is_some() {
                     "Stopping the recording. Close again once the take is saved."
                 } else if s.exporting() {
                     "Export in progress. Close again once it finishes."
+                } else if s.saves.busy() {
+                    "Saving changes. Close again once they are saved."
+                } else if s.saves.has_errors() && s.message.text != DISCARD {
+                    s.message = Notice::error(DISCARD);
+                    cx.notify();
+                    return false;
                 } else {
                     return true;
                 };
@@ -383,8 +388,7 @@ impl Studio {
             takes_folds: 0,
             inspector_open: true,
             export_watch: None,
-            saving: false,
-            unsaved: vec![],
+            saves: Default::default(),
             history: history::History::new(Scene::default()),
             activity: Activity::Idle,
             elapsed: cx.new(|_| Elapsed(0)),

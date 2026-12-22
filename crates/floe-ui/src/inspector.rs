@@ -153,7 +153,7 @@ impl Studio {
     /// ends where it started saves nothing.
     pub(super) fn commit_scene(&mut self, cx: &mut Context<Self>) {
         // A take still being read would get the look of the one before it.
-        if self.opening || !self.history.commit(&self.scene) {
+        if self.opening || self.opened != self.take || !self.history.commit(&self.scene) {
             return;
         }
         if let Some(dir) = self.take.clone() {
@@ -288,26 +288,27 @@ impl Studio {
     /// One save at a time. Looks changed meanwhile wait, the newest per take only, and
     /// are written in turn.
     pub(super) fn save_scene(&mut self, dir: PathBuf, scene: Scene, cx: &mut Context<Self>) {
-        if self.saving {
-            self.unsaved.retain(|(d, _)| *d != dir);
-            self.unsaved.push((dir, scene));
-            return;
+        if let Some((dir, scene)) = self.saves.enqueue(dir, scene) {
+            self.write_scene(dir, scene, cx);
         }
-        self.saving = true;
+    }
+
+    fn write_scene(&mut self, dir: PathBuf, scene: Scene, cx: &mut Context<Self>) {
         let job = cx
             .background_executor()
             .spawn(async move { floe_capture::save_scene(&dir, &scene) });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {
-                s.saving = false;
+                let next = s.saves.finish(result.is_ok());
                 if let Err(e) = result {
-                    s.message = Notice::error(format!("Could not save the look: {e}"));
+                    s.message = Notice::error(format!(
+                        "Could not save changes. The source is unchanged. {e}"
+                    ));
                     cx.notify();
                 }
-                if !s.unsaved.is_empty() {
-                    let (dir, scene) = s.unsaved.remove(0);
-                    s.save_scene(dir, scene, cx);
+                if let Some((dir, scene)) = next {
+                    s.write_scene(dir, scene, cx);
                 }
             });
         })

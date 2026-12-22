@@ -351,6 +351,9 @@ impl Studio {
             self.take_read(None, w, cx);
             return;
         };
+        // Capture this before reading. The write may finish after the worker
+        // reads the old file but before its result reaches the window.
+        let pending = self.saves.latest(&dir).cloned();
         self.opening = true;
         let job = cx
             .background_executor()
@@ -366,7 +369,12 @@ impl Studio {
                 }
                 s.opening = false;
                 let opened = match opened {
-                    Ok(opened) => Some(opened),
+                    Ok(mut opened) => {
+                        if let Some(scene) = pending {
+                            opened.head.scene = scene;
+                        }
+                        Some(opened)
+                    }
                     Err(e) => {
                         s.message = Notice::warning(format!("Take unavailable: {e}"));
                         None
