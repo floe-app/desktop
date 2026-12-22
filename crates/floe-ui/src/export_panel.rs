@@ -23,6 +23,8 @@ enum Existing {
 #[derive(Default)]
 struct TakeSummary {
     source: Option<(u32, u32)>,
+    /// The take has a microphone track; found with `source`.
+    audio: bool,
     take_fps: Option<u32>,
     kept_duration: Option<f64>,
     preview: Option<Arc<RenderImage>>,
@@ -202,6 +204,7 @@ impl ExportPanel {
             .or_else(|| take.thumb.clone());
         TakeSummary {
             source: take.size,
+            audio: take.audio,
             take_fps: take.info.map(|info| info.fps),
             kept_duration,
             preview,
@@ -223,9 +226,7 @@ impl ExportPanel {
             .map(|take| format!("{} fps", o.frame_rate(take)))
             .unwrap_or_else(|| "Take fps".to_owned());
         let duration_badge = summary.kept_duration.map(library::duration);
-        let estimate = plan.zip(summary.kept_duration).map(|(plan, secs)| {
-            format_bytes(plan.estimated_bytes(secs, o.format.supports_audio()))
-        });
+        let estimate = estimated_size(&o, summary).map(format_bytes);
 
         let thumb = div()
             .relative()
@@ -270,16 +271,8 @@ impl ExportPanel {
                 "Identical export exists \u{00b7} opens file directly",
                 Tone::Accent,
             )
-        } else if o.format.supports_audio() {
-            small(
-                "H.264 video \u{00b7} AAC audio if recorded",
-                Tone::TextMuted,
-            )
         } else {
-            small(
-                "Looping GIF \u{00b7} silent (no audio track)",
-                Tone::TextMuted,
-            )
+            small(format_note(o.format, summary), Tone::TextMuted)
         };
 
         row()
@@ -413,6 +406,25 @@ fn choice_row(name: &'static str, note: impl Into<SharedString>, control: impl I
                 .child(small(note.into(), Tone::TextMuted).min_h(px(note_lines))),
         )
         .child(div().w(px(size::EXPORT_CHOICES)).flex_none().child(control))
+}
+
+/// What the file will hold. Until the source is probed it is not known whether a
+/// microphone was recorded.
+fn format_note(format: ExportFormat, take: &TakeSummary) -> &'static str {
+    match (format.supports_audio(), take.source, take.audio) {
+        (false, ..) => "Looping GIF \u{00b7} silent (no audio track)",
+        (true, None, _) => "H.264 video \u{00b7} AAC audio if recorded",
+        (true, Some(_), true) => "H.264 video \u{00b7} AAC audio",
+        (true, Some(_), false) => "H.264 video \u{00b7} no audio recorded",
+    }
+}
+
+/// Approximate bytes of the export, once the take's size and length are known. Sound
+/// counts only when the format holds it and the take has it.
+fn estimated_size(options: &ExportOptions, take: &TakeSummary) -> Option<u64> {
+    let plan = options.plan(take.source?, take.take_fps.unwrap_or(30));
+    let audio = options.format.supports_audio() && take.audio;
+    Some(plan.estimated_bytes(take.kept_duration?, audio))
 }
 
 /// The size the export will have: in pixels once the take's size is known, and
@@ -584,7 +596,9 @@ impl Render for ExportPanel {
 #[cfg(test)]
 mod tests {
     // Named imports: the parent's glob brings GPUI's own `test` attribute.
-    use super::{format_bytes, quality_note, rate_note, size_note};
+    use super::{
+        TakeSummary, estimated_size, format_bytes, format_note, quality_note, rate_note, size_note,
+    };
     use floe_capture::{ExportFormat, ExportOptions, Quality, Resolution};
 
     #[test]
@@ -605,6 +619,32 @@ mod tests {
             "1920 \u{00d7} 1080 px \u{00b7} as recorded"
         );
         assert_eq!(size_note(&options(Resolution::Native), None), "As recorded");
+    }
+
+    #[test]
+    fn only_recorded_sound_counts_towards_the_size() {
+        let take = |audio| TakeSummary {
+            source: Some((1920, 1080)),
+            audio,
+            take_fps: Some(30),
+            kept_duration: Some(10.),
+            preview: None,
+        };
+        let mp4 = ExportOptions::default();
+        let size = |o, audio| estimated_size(o, &take(audio)).unwrap();
+        // 160 kbit/s for ten seconds.
+        assert_eq!(size(&mp4, true) - size(&mp4, false), 200_000);
+        let gif = ExportOptions {
+            format: ExportFormat::Gif,
+            ..mp4
+        };
+        assert_eq!(size(&gif, true), size(&gif, false));
+        assert_eq!(estimated_size(&mp4, &TakeSummary::default()), None);
+
+        let note = |take| format_note(ExportFormat::Mp4, &take);
+        assert!(note(TakeSummary::default()).contains("if recorded"));
+        assert!(note(take(true)).ends_with("AAC audio"));
+        assert!(note(take(false)).ends_with("no audio recorded"));
     }
 
     #[test]

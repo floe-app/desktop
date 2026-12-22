@@ -414,6 +414,11 @@ fn export_keeps_take_rate_settings_and_a_longer_microphone_track() {
         },
         ..Settings::default()
     };
+    let found = SourceInfo {
+        size: (320, 180),
+        audio: true,
+    };
+    assert_eq!(source_info(&take.0).unwrap(), found);
     let output = export(&take.0, None, &settings).unwrap();
     let streams = program("ffprobe")
         .args(["-v", "error", "-count_frames", "-show_entries"])
@@ -913,6 +918,7 @@ fn playback_reports_a_later_segment_it_cannot_read() {
 #[test]
 fn a_cancelled_export_stops_and_leaves_nothing_behind() {
     let take = ffv1_take("cancel");
+    assert!(!source_info(&take.0).unwrap().audio);
     let mut calls = 0;
     let e = render::export_with(&take.0, None, &Settings::default(), |p| {
         calls += 1;

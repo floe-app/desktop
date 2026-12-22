@@ -89,9 +89,24 @@ impl Source {
 pub(super) fn probe(path: &Path) -> io::Result<Source> {
     probe_with_log(path, None)
 }
+/// What a take's `source.mkv` holds, as far as an export's size depends on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceInfo {
+    /// Width and height in pixels.
+    pub size: (u32, u32),
+    /// A microphone was recorded.
+    pub audio: bool,
+}
+/// Read what a take's `source.mkv` holds with FFprobe. The source is not modified.
+pub fn source_info(dir: &Path) -> io::Result<SourceInfo> {
+    probe(&dir.join("source.mkv")).map(|s| SourceInfo {
+        size: (s.w, s.h),
+        audio: s.audio,
+    })
+}
 /// Pixel size of a take's `source.mkv`, read with FFprobe. The source is not modified.
 pub fn source_size(dir: &Path) -> io::Result<(u32, u32)> {
-    probe(&dir.join("source.mkv")).map(|s| (s.w, s.h))
+    source_info(dir).map(|s| s.size)
 }
 fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
     // Avoid including the take directory in ordinary FFprobe diagnostics.

@@ -14,6 +14,8 @@ pub(super) struct TakeEntry {
     pub info: Option<TakeInfo>,
     /// Source size in pixels, probed when the take is first selected.
     pub size: Option<(u32, u32)>,
+    /// The source has a microphone track; found with `size`.
+    pub audio: bool,
     probed: bool,
     focus: FocusHandle,
     /// A frame of the source at the list's size in physical pixels, once read.
@@ -156,6 +158,7 @@ impl Studio {
                     path,
                     info: None,
                     size: None,
+                    audio: false,
                     probed: false,
                     focus: cx.focus_handle(),
                     thumb: None,
@@ -270,7 +273,7 @@ impl Studio {
         self.load_size(cx);
     }
 
-    /// Source size of the selected take, probed once.
+    /// Source size of the selected take and whether it has sound, probed once.
     fn load_size(&mut self, cx: &mut Context<Self>) {
         let Some(t) = self
             .takes
@@ -283,13 +286,14 @@ impl Studio {
         let path = t.path.clone();
         let job = cx.background_executor().spawn({
             let path = path.clone();
-            async move { floe_capture::source_size(&path).ok() }
+            async move { floe_capture::source_info(&path).ok() }
         });
         cx.spawn(async move |this, cx| {
-            let size = job.await;
+            let source = job.await;
             let _ = this.update(cx, |s, cx| {
                 if let Some(t) = s.takes.iter_mut().find(|t| t.path == path) {
-                    t.size = size;
+                    t.size = source.map(|s| s.size);
+                    t.audio = source.is_some_and(|s| s.audio);
                     cx.notify()
                 }
             });
