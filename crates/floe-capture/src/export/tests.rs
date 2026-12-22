@@ -977,6 +977,77 @@ fn cut_filtergraphs_normalize_pts_before_trimming() {
     assert!(af.starts_with("[1:a:0]asetpts=PTS-0.250000/TB,"), "{af}");
 }
 
+#[test]
+fn the_first_frame_after_a_cut_shows_the_pointer_where_that_frame_had_it() {
+    let take = TestTake::new("cut-pointer");
+    // The pointer rests in the first corner, and crosses to the last inside the cut.
+    let mut pointer = floe_core::CursorTrack::new();
+    for i in 0..=90 {
+        let at = if i < 36 { 0.1 } else { 0.9 };
+        pointer.push_sample(f64::from(i) / 30., floe_core::Vec2::new(at, at));
+    }
+    let meta = Take {
+        version: 1,
+        scene: Scene {
+            cuts: vec![floe_core::CutRange { start: 1., end: 2. }],
+            zooms: Some(Vec::new()),
+            padding: 0.,
+            corner_radius: 0.,
+            shadow: 0.,
+            ..Scene::default()
+        },
+        pointer,
+        duration: 3.,
+        fps: 30,
+    };
+    fs::write(take.0.join("take.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("color=gray:size=320x180:rate=30:duration=3")
+            .args(["-c:v", "ffv1", "-threads", "1", "source.mkv"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for (format, rate, before, after) in [
+        (ExportFormat::Mp4, 30, 29, 30),
+        (ExportFormat::Gif, 15, 14, 15),
+    ] {
+        let options = ExportOptions {
+            format,
+            size: crate::Resolution::Native,
+            quality: crate::Quality::High,
+            fps: Some(rate),
+        };
+        let output =
+            render::export_as(&take.0, None, &options, |_| ControlFlow::Continue(())).unwrap();
+        let frames = program("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-i"])
+            .arg(&output)
+            .args(["-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"])
+            .output()
+            .unwrap()
+            .stdout;
+        // How far each corner strays from the plain gray around it.
+        let corners = |frame: usize| {
+            let frame = &frames[frame * 320 * 180..][..320 * 180];
+            let plain = frame[90 * 320 + 160];
+            let stray = |x0: usize, y0: usize| {
+                (y0..y0 + 60)
+                    .flat_map(|y| (x0..x0 + 100).map(move |x| y * 320 + x))
+                    .map(|i| u32::from(frame[i].abs_diff(plain)))
+                    .max()
+                    .unwrap()
+            };
+            (stray(0, 0) > 40, stray(220, 120) > 40)
+        };
+        assert_eq!(corners(before), (true, false), "{format:?} before the cut");
+        assert_eq!(corners(after), (false, true), "{format:?} after the cut");
+    }
+}
+
 /// A three-second take, black but for one white frame, with a short tone that starts
 /// together with that frame. Each track starts where the test says on the file's clock.
 fn flash_and_beep_take(name: &str, video_start: f64, audio_start: f64, flash: u32) -> TestTake {

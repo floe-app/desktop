@@ -260,6 +260,10 @@ pub fn snap_to_kept(segments: &[(f64, f64)], t: f64, prefer_forward: bool) -> f6
 /// Maps an output timestamp `out_t` (`0..=segments_duration(segments)`) to its
 /// original timestamp in the untouched source recording, so cursor motion and camera
 /// zooms stay aligned across every cut.
+///
+/// A segment holds the frames from its start up to, but not including, its end, so the
+/// time where two segments meet is the first frame after the cut. Only the last segment
+/// answers with its own end.
 pub fn source_time_at_output(segments: &[(f64, f64)], out_t: f64) -> f64 {
     let Some(&(first_start, _)) = segments.first() else {
         return out_t.max(0.0);
@@ -267,7 +271,7 @@ pub fn source_time_at_output(segments: &[(f64, f64)], out_t: f64) -> f64 {
     let mut remaining = out_t.max(0.0);
     for &(s, e) in segments {
         let len = (e - s).max(0.0);
-        if remaining <= len + EPS {
+        if remaining < len - EPS {
             return (s + remaining).clamp(s, e);
         }
         remaining -= len;
@@ -401,5 +405,22 @@ mod tests {
         assert!((source_time_at_output(&segs, 2.5) - 5.5).abs() < 1e-9);
         assert!((source_time_at_output(&segs, 4.5) - 8.5).abs() < 1e-9);
         assert!((source_time_at_output(&segs, 6.0) - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_frame_where_two_segments_meet_is_the_first_one_after_the_cut() {
+        let segs = kept_segments(
+            (0.0, 3.0),
+            &[CutRange {
+                start: 1.0,
+                end: 2.0,
+            }],
+        );
+        for (frame, source) in [(29, 29.0 / 30.0), (30, 2.0), (31, 61.0 / 30.0), (60, 3.0)] {
+            let t = source_time_at_output(&segs, f64::from(frame) / 30.0);
+            assert!((t - source).abs() < 1e-9, "frame {frame} is read at {t}");
+        }
+        // A sum of frame times may land a rounding error short of the meeting point.
+        assert_eq!(source_time_at_output(&segs, 1.0 - 1e-12), 2.0);
     }
 }
