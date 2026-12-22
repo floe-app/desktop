@@ -237,10 +237,22 @@ fn cursor_anchored_scroll_x(
 
 /// Advances or rewinds `scroll_x` only when the playhead approaches or leaves the
 /// visible viewport window, keeping a comfortable margin from both edges.
-fn follow_playhead_scroll_x(scroll_x: f32, viewport_px: f32, zoom: f32, playhead_frac: f32) -> f32 {
+///
+/// While something on the timeline is `held` it stays where it is: moving it would put
+/// another time under a pointer that has not moved, and the drag would follow.
+fn follow_playhead_scroll_x(
+    scroll_x: f32,
+    viewport_px: f32,
+    zoom: f32,
+    playhead_frac: f32,
+    held: bool,
+) -> f32 {
     let max_scroll = max_scroll_x(viewport_px, zoom);
     if max_scroll <= 0.0 {
         return 0.0;
+    }
+    if held {
+        return scroll_x.clamp(0.0, max_scroll);
     }
     let px_pos = playhead_frac.clamp(0.0, 1.0) * viewport_px * zoom;
     let margin = (viewport_px * 0.12).min(48.0);
@@ -344,7 +356,8 @@ impl Studio {
         }
     }
 
-    /// Ensures the playhead stays comfortably inside the visible viewport when zoomed.
+    /// Ensures the playhead stays comfortably inside the visible viewport when zoomed,
+    /// unless a zoom, a cut or an end of the clip is being dragged.
     pub(super) fn keep_playhead_visible(&mut self) {
         let vp = self.timeline_viewport_px();
         self.timeline_scroll_x = follow_playhead_scroll_x(
@@ -352,6 +365,7 @@ impl Studio {
             vp,
             self.timeline_zoom,
             self.playhead_frac(),
+            self.zoom_drag.is_some() || self.cut_drag.is_some() || self.trimming.is_some(),
         );
     }
 
@@ -2104,8 +2118,24 @@ mod tests {
         assert!((back - 1500.).abs() < 1e-4);
 
         // Playhead inside visible window leaves scroll unchanged; beyond right edge advances it.
-        assert_eq!(follow_playhead_scroll_x(1000., 1000., 4.0, 0.35), 1000.);
-        assert!(follow_playhead_scroll_x(1000., 1000., 4.0, 0.55) > 1200.);
-        assert!(follow_playhead_scroll_x(1000., 1000., 4.0, 0.10) < 400.);
+        let follow = |frac| follow_playhead_scroll_x(1000., 1000., 4.0, frac, false);
+        assert_eq!(follow(0.35), 1000.);
+        assert!(follow(0.55) > 1200.);
+        assert!(follow(0.10) < 400.);
+    }
+
+    #[test]
+    fn a_held_zoom_keeps_its_time_under_a_still_pointer() {
+        // A 40 s take at 4x in 1000 px. The zoom from 9 to 11 s runs past the right edge;
+        // pressing it at x = 950 seeks to its middle, 10 s, which is out of view.
+        let pointer_time = |scroll: f32| f64::from((scroll + 950.) / 4000.) * 40.;
+        let grab_offset = pointer_time(0.) - 9.;
+        let start = |held| {
+            let scroll = follow_playhead_scroll_x(0., 1000., 4.0, 10. / 40., held);
+            pointer_time(scroll) - grab_offset
+        };
+        assert_eq!(start(true), 9., "the zoom moved without the pointer");
+        // Once it is let go, the timeline follows the playhead again.
+        assert!(start(false) > 9.4);
     }
 }

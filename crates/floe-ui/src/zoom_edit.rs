@@ -321,17 +321,19 @@ impl Studio {
         let pointer_t = self.time_at_x(x).unwrap_or(seg.start);
         let grab_offset = (pointer_t - seg.start).clamp(0.0, seg.duration());
         self.select_zoom(Some(id), true, w, cx);
+        // Held from here on, so the seek below does not scroll the zoom from under the
+        // pointer.
+        self.zoom_drag = Some(ZoomDrag::Move {
+            id,
+            grab_offset,
+            moved: false,
+        });
         let inside = self
             .playhead
             .is_some_and(|p| p.time() >= seg.start && p.time() <= seg.end);
         if !inside {
             self.seek_to((seg.start + seg.end) / 2.0, cx);
         }
-        self.zoom_drag = Some(ZoomDrag::Move {
-            id,
-            grab_offset,
-            moved: false,
-        });
     }
 
     /// Starts dragging the start or end handle of zoom segment `id`.
@@ -398,6 +400,9 @@ impl Studio {
         };
         if moved {
             self.restyled_scene(cx);
+        } else {
+            // A plain press went to the zoom; show the playhead there now.
+            self.keep_playhead_visible();
         }
         cx.notify();
     }
