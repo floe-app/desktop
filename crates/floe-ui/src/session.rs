@@ -205,7 +205,11 @@ impl Studio {
     /// The selected take can be exported now: nothing else runs, it has finished
     /// opening, and FFmpeg can encode.
     pub(super) fn export_ready(&self) -> bool {
-        !self.busy() && !self.opening && self.take.is_some() && self.export_problem().is_none()
+        !self.busy()
+            && !self.editing_scene()
+            && !self.opening
+            && self.take.is_some()
+            && self.export_problem().is_none()
     }
     /// Export the selected take as `options` describe. False when it cannot start.
     pub(super) fn render_take(&mut self, options: ExportOptions, cx: &mut Context<Self>) -> bool {

@@ -459,12 +459,24 @@ impl Studio {
         self.timeline_pan = None;
     }
 
+    /// Do not clear a live gesture to open the dialog: release must record it first.
+    fn editing_scene(&self) -> bool {
+        self.trimming.is_some()
+            || self.zoom_drag.is_some()
+            || self.cut_drag.is_some()
+            || !self.history.is_current(&self.scene)
+    }
+
     /// The export dialog for the selected take. Playback stops, as an export would
     /// stop it; the dialog's Export waits for the take to finish opening. When the
     /// take already has an export like the one chosen, the main button shows that
     /// file instead of exporting again.
     fn open_export(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.selected().is_none() || self.export_problem().is_some() {
+        if self.busy()
+            || self.editing_scene()
+            || self.selected().is_none()
+            || self.export_problem().is_some()
+        {
             return;
         }
         self.pause(cx);

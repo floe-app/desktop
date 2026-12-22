@@ -26,11 +26,16 @@ impl<T: Clone + PartialEq> History<T> {
         }
     }
 
+    /// A preview shown during a gesture is not yet a scene we can export.
+    pub fn is_current(&self, state: &T) -> bool {
+        *state == self.saved
+    }
+
     /// `state` was saved. A state equal to the last saved one is not a step; any other
     /// becomes the new present and clears what could be redone. Returns whether a step
     /// was recorded.
     pub fn commit(&mut self, state: &T) -> bool {
-        if *state == self.saved {
+        if self.is_current(state) {
             return false;
         }
         let before = std::mem::replace(&mut self.saved, state.clone());
@@ -71,6 +76,16 @@ impl<T: Clone + PartialEq> History<T> {
 #[cfg(test)]
 mod tests {
     use super::{History, LIMIT};
+
+    #[test]
+    fn a_drag_preview_is_not_current_until_release() {
+        let mut history = History::new((9, 11));
+        assert!(!history.is_current(&(10, 12)));
+        assert!(history.commit(&(10, 12)));
+        assert!(history.is_current(&(10, 12)));
+        assert_eq!(history.undo(), Some((9, 11)));
+        assert!(history.is_current(&(9, 11)));
+    }
 
     #[test]
     fn a_new_history_has_nothing_to_undo_or_redo() {

@@ -238,6 +238,7 @@ impl Studio {
                 .track_focus(&self.export_focus)
                 .disabled(
                     self.recording().is_some()
+                        || (!exporting && self.editing_scene())
                         || self.export_problem().is_some()
                         || self.export_watch.as_ref().is_some_and(|w| w.cancelling()),
                 )
