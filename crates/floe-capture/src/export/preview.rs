@@ -26,14 +26,7 @@ pub fn preview(dir: &Path, scene: &Scene, at: f64, max: (u32, u32)) -> io::Resul
     let fps = take.frame_rate() as f64;
     let time = frame_time(at, source.duration, fps);
     let result = program("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-nostdin",
-            "-ss",
-            &format!("{time:.6}"),
-            "-i",
-        ])
+        .args(["-v", "error", "-nostdin", "-ss", &source.seek(time), "-i"])
         .arg(input)
         .args([
             "-an",
@@ -88,14 +81,7 @@ pub fn thumbnail(dir: &Path, max: (u32, u32)) -> io::Result<PreviewFrame> {
     let (width, height) = render::output_size(source.w, source.h, Some(max));
     let time = (source.duration / 2.).clamp(0., 1.);
     let result = program("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-nostdin",
-            "-ss",
-            &format!("{time:.6}"),
-            "-i",
-        ])
+        .args(["-v", "error", "-nostdin", "-ss", &source.seek(time), "-i"])
         .arg(input)
         .args([
             "-an",

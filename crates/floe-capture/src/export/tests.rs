@@ -973,6 +973,114 @@ fn cut_filtergraphs_normalize_pts_before_trimming() {
     let segs = [(0.0, 1.0), (2.0, 3.5)];
     let vf = render::video_cut_filter(&segs, 30, 640, 360);
     assert!(vf.starts_with("[0:v:0]setpts=PTS-STARTPTS,split=2"));
-    let af = render::audio_cut_filter(&segs);
-    assert!(af.starts_with("[1:a:0]asetpts=PTS-STARTPTS,asplit=2"));
+    let af = render::audio_cut_filter(&segs, 0.25);
+    assert!(af.starts_with("[1:a:0]asetpts=PTS-0.250000/TB,"), "{af}");
+}
+
+/// A three-second take, black but for one white frame, with a short tone that starts
+/// together with that frame. Each track starts where the test says on the file's clock.
+fn flash_and_beep_take(name: &str, video_start: f64, audio_start: f64, flash: u32) -> TestTake {
+    let take = TestTake::new(name);
+    let video = format!(
+        "color=black:size=64x36:rate=30:duration=3,\
+         geq=lum='if(eq(N,{flash}),235,16)':cb=128:cr=128"
+    );
+    let beep = video_start + f64::from(flash) / 30. - audio_start;
+    let audio = format!("aevalsrc='0.8*sin(2*PI*1000*t)*between(t,{beep},{beep}+0.1)':s=48000:d=4");
+    assert!(
+        program("ffmpeg")
+            .current_dir(&take.0)
+            .args(["-v", "error", "-nostdin"])
+            .args(["-itsoffset", &video_start.to_string()])
+            .args(["-f", "lavfi", "-i", &video])
+            .args(["-itsoffset", &audio_start.to_string()])
+            .args(["-f", "lavfi", "-i", &audio])
+            .args(["-map", "0:v", "-map", "1:a"])
+            .args(["-c:v", "ffv1", "-c:a", "pcm_s16le", "source.mkv"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    take
+}
+
+/// When the white frame shows and when the tone starts in an exported MP4, in seconds.
+fn flash_and_beep(mp4: &Path) -> (f64, f64) {
+    let decode = |args: &str| {
+        let out = program("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-i"])
+            .arg(mp4)
+            .args(args.split(' '))
+            .arg("pipe:1")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        out.stdout
+    };
+    let luma = decode("-map 0:v:0 -vf scale=1:1 -pix_fmt gray -f rawvideo");
+    // Silence stands in for a gap before the first packet, so a sample's index is its time.
+    let tone = decode("-map 0:a:0 -af aresample=async=1:first_pts=0 -ac 1 -ar 48000 -f s16le");
+    let flash = luma.iter().position(|&y| y > 128).expect("a white frame");
+    let beep = tone
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|&s| i16::from_le_bytes(s).unsigned_abs() > 3000)
+        .expect("a tone");
+    (flash as f64 / 30., beep as f64 / 48_000.)
+}
+
+#[test]
+fn audio_stays_on_the_video_clock_whichever_track_starts_first() {
+    let cut = Scene {
+        cuts: vec![floe_core::CutRange { start: 1., end: 2. }],
+        ..Scene::default()
+    };
+    let trim = Scene {
+        trim: Some(floe_core::Trim {
+            start: 0.2,
+            end: 2.8,
+        }),
+        ..Scene::default()
+    };
+    // Same start as the control, then the microphone late, then the screen late.
+    for (case, video, audio) in [("same", 0., 0.), ("mic", 0., 0.5), ("screen", 0.5, 0.)] {
+        // The flash inside the first segment, and after the cut.
+        for (flash, after_cut) in [(24, 0.8), (75, 1.5)] {
+            let take = flash_and_beep_take(&format!("av-{case}-{flash}"), video, audio, flash);
+            let at = f64::from(flash) / 30.;
+            for (scene, expected) in [
+                (Scene::default(), at),
+                (trim.clone(), at - 0.2),
+                (cut.clone(), after_cut),
+            ] {
+                let mp4 =
+                    render::export(&take.0, Some(scene.clone()), &Settings::default()).unwrap();
+                let (seen, heard) = flash_and_beep(&mp4);
+                let context = format!("{case} {flash} trim={:?} cuts={:?}", scene.trim, scene.cuts);
+                assert!((seen - expected).abs() < 0.001, "{context}: seen {seen}");
+                assert!((heard - expected).abs() < 0.03, "{context}: heard {heard}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_studio_seeks_on_the_video_clock_of_a_take_whose_microphone_starts_first() {
+    let take = flash_and_beep_take("av-studio", 0.5, 0., 45);
+    let white = |frame: &PreviewFrame| frame.rgba[0] > 128;
+    let still = |at| preview(&take.0, &Scene::default(), at, (64, 36)).unwrap();
+    assert!(white(&still(1.5)));
+    assert!(!white(&still(1.5 - 1. / 30.)) && !white(&still(1.5 + 1. / 30.)));
+    let playback = Playback::start(&take.0, &Scene::default(), 1.4, (64, 36), Ok);
+    let shown = loop {
+        match playback.next() {
+            Next::Frame(frame) if white(&frame) => break frame.time,
+            Next::Frame(_) => {}
+            Next::Pending => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Next::Ended => panic!("no white frame"),
+            Next::Failed(e) => panic!("{e}"),
+        }
+    };
+    assert!((shown - 1.5).abs() < 1e-6, "shown at {shown}");
 }

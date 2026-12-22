@@ -115,7 +115,7 @@ fn play<T>(
                     "error",
                     "-nostdin",
                     "-ss",
-                    &format!("{seg_from:.6}"),
+                    &source.seek(seg_from),
                     "-t",
                     &format!("{seg_len:.6}"),
                     "-i",

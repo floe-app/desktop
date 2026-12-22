@@ -207,11 +207,18 @@ pub(super) fn video_cut_filter(segments: &[(f64, f64)], rate: u32, dw: u32, dh: 
 
 /// FFmpeg filtergraph that keeps and concatenates the matching audio segments from
 /// input stream `1:a:0` so microphone audio stays locked to video across every cut.
-pub(super) fn audio_cut_filter(segments: &[(f64, f64)]) -> String {
+///
+/// The segments are times on the video's clock, whose first frame plays `lead` seconds
+/// into the file. The microphone may start or stop at another moment, so its track is
+/// put on that clock first and silence fills what it does not cover: every segment is
+/// then as long as its video, and none moves the ones after it.
+pub(super) fn audio_cut_filter(segments: &[(f64, f64)], lead: f64) -> String {
     let n = segments.len();
     let splits: String = (0..n).map(|i| format!("[a{i}]")).collect();
     let mut parts = Vec::with_capacity(n + 2);
-    parts.push(format!("[1:a:0]asetpts=PTS-STARTPTS,asplit={n}{splits}"));
+    parts.push(format!(
+        "[1:a:0]asetpts=PTS-{lead:.6}/TB,aresample=async=1:first_pts=0,apad,asplit={n}{splits}"
+    ));
     for (i, &(start, end)) in segments.iter().enumerate() {
         parts.push(format!(
             "[a{i}]atrim=start={start:.6}:end={end:.6},asetpts=PTS-STARTPTS[ac{i}]"
@@ -317,11 +324,14 @@ fn render(
     // cursor motion match the studio across every cut.
     let segments = scene.kept_segments(src.duration);
     let kept_total = floe_core::segments_duration(&segments);
-    let single_cut = if segments.len() == 1 && (scene.trim.is_some() || !scene.cuts.is_empty()) {
+    // A microphone heard before the first frame needs the cut too, or it would play late.
+    let single_cut = if segments.len() == 1
+        && (scene.trim.is_some() || !scene.cuts.is_empty() || src.lead > 0.)
+    {
         let (from, to) = segments[0];
         Some([
             "-ss".to_string(),
-            format!("{from:.6}"),
+            src.seek(from),
             "-t".to_string(),
             format!("{:.6}", to - from),
         ])
@@ -419,7 +429,7 @@ fn render(
                 if multi_segment {
                     encoder
                         .args(["-i", "../../source.mkv"])
-                        .args(["-filter_complex", &audio_cut_filter(&segments)])
+                        .args(["-filter_complex", &audio_cut_filter(&segments, src.lead)])
                         .args(["-map", "0:v:0", "-map", "[aout]"])
                         .args(["-c:a", "aac", "-b:a", "160k"]);
                 } else {

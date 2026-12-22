@@ -27,7 +27,16 @@ struct Stream {
     tags: std::collections::BTreeMap<String, String>,
 }
 impl Stream {
-    /// Matroska keeps per-track durations in a `DURATION` tag (`HH:MM:SS.nnnnnnnnn`).
+    /// When the track's first packet plays, on the file's clock.
+    fn start(&self) -> Option<f64> {
+        self.start_time
+            .as_deref()
+            .and_then(|t| t.parse().ok())
+            .filter(|t: &f64| t.is_finite())
+    }
+    /// How long the track plays from its first packet. Matroska keeps when each track
+    /// ends on the file's clock in a `DURATION` tag (`HH:MM:SS.nnnnnnnnn`), so a track
+    /// that starts late is shorter than its tag says.
     fn duration(&self) -> Option<f64> {
         let clock = |text: &str| {
             let mut seconds = 0.;
@@ -44,6 +53,7 @@ impl Stream {
                     .iter()
                     .find(|(k, _)| k.to_ascii_uppercase().starts_with("DURATION"))
                     .and_then(|(_, v)| clock(v))
+                    .map(|end| end - self.start().unwrap_or(0.))
             })
             .filter(|d: &f64| d.is_finite() && *d > 0.)
     }
@@ -63,8 +73,18 @@ pub(super) struct Source {
     /// Length of the video stream. A microphone track may run a little longer or shorter.
     pub duration: f64,
     pub video_start: Option<f64>,
+    /// How far into the file the first video frame plays, when the microphone was heard
+    /// before it. Every time in a take counts from its first frame, while FFmpeg's `-ss`
+    /// counts from the file's earliest track.
+    lead: f64,
     /// The take has a recorded audio track (microphone).
     audio: bool,
+}
+impl Source {
+    /// The value for FFmpeg's `-ss` that reaches `t` seconds of the take.
+    fn seek(&self, t: f64) -> String {
+        format!("{:.6}", self.lead + t)
+    }
 }
 pub(super) fn probe(path: &Path) -> io::Result<Source> {
     probe_with_log(path, None)
@@ -117,15 +137,17 @@ fn probe_with_log(path: &Path, log: Option<&fs::File>) -> io::Result<Source> {
             "Invalid dimensions or duration; export supports takes up to 24 hours",
         ));
     }
+    let earliest = r
+        .streams
+        .iter()
+        .filter_map(Stream::start)
+        .fold(f64::INFINITY, f64::min);
     Ok(Source {
         w,
         h,
         duration: d,
-        video_start: s
-            .start_time
-            .as_ref()
-            .and_then(|t| t.parse::<f64>().ok())
-            .filter(|v| v.is_finite()),
+        video_start: s.start(),
+        lead: s.start().map_or(0., |start| start - earliest),
         audio: r.streams.iter().any(|s| s.codec_type == "audio"),
     })
 }
