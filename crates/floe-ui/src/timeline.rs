@@ -512,32 +512,9 @@ impl Studio {
     /// an interior cut gap to land on via `prefer_forward`.
     pub(super) fn clamp_to_kept_dir(&mut self, prefer_forward: bool) -> bool {
         let segments = self.kept_segments();
-        let Some(&(_, last_end)) = segments.last() else {
-            return false;
-        };
-        let Some(playhead) = self.playhead.as_mut() else {
-            return false;
-        };
-        let frame = 1. / f64::from(playhead.fps());
-        let t = playhead.time();
-        let snapped = floe_core::snap_to_kept(&segments, t, prefer_forward);
-        // Never step onto the exclusive end timestamp past the final kept frame.
-        let target = if (snapped - last_end).abs() <= 1e-6 {
-            (last_end - frame).max(segments[0].0)
-        } else if !prefer_forward
-            && segments
-                .iter()
-                .any(|&(_, seg_end)| (snapped - seg_end).abs() <= 1e-6 && seg_end < last_end)
-        {
-            (snapped - frame).max(segments[0].0)
-        } else {
-            snapped
-        };
-        if (target - t).abs() > 1e-6 {
-            playhead.seek(target)
-        } else {
-            false
-        }
+        self.playhead
+            .as_mut()
+            .is_some_and(|p| p.settle(&segments, prefer_forward))
     }
 
     /// Set the kept span to `start..end` seconds; a span that covers the whole take

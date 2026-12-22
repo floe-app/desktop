@@ -74,6 +74,30 @@ impl Playhead {
     pub fn step(&mut self, frames: i64) -> bool {
         self.go(self.frame.saturating_add_signed(frames))
     }
+
+    /// Keep to the frames of the kept `segments`: a segment has the frames from the one
+    /// at its start up to the last that begins before its end. From a removed fragment go
+    /// on to the next segment's first frame when moving `forward`, or back to the last
+    /// frame before the fragment. Returns whether it moved.
+    pub fn settle(&mut self, segments: &[(f64, f64)], forward: bool) -> bool {
+        let position = |seconds: f64| seconds.max(0.) * f64::from(self.fps);
+        let mut before = None;
+        for &(start, end) in segments {
+            let first = (position(start) + TOLERANCE).floor() as u64;
+            let ends = (position(end) - TOLERANCE).ceil() as u64;
+            let last = ends.saturating_sub(1).max(first);
+            if self.frame <= last {
+                let nearest = before.filter(|_| !forward).unwrap_or(first);
+                return self.go(if self.frame < first {
+                    nearest
+                } else {
+                    self.frame
+                });
+            }
+            before = Some(last);
+        }
+        before.is_some_and(|last| self.go(last))
+    }
 }
 
 /// `m:ss.cc`, or `h:mm:ss.cc` from an hour. Hundredths, because frames up to 60 fps are
@@ -136,6 +160,60 @@ mod tests {
         assert!(p.seek(0.5));
         assert_eq!(p.frame(), 15);
         assert!(!p.seek(0.51));
+    }
+
+    #[test]
+    fn stepping_crosses_a_removed_fragment_in_both_directions() {
+        let segments = [(0., 1.), (2., 3.)];
+        let mut p = take(3., 30);
+        let mut stepped = |from, frames| {
+            p.go(from);
+            p.step(frames);
+            p.settle(&segments, frames > 0);
+            p.frame()
+        };
+        assert_eq!(stepped(28, 1), 29);
+        assert_eq!(stepped(29, 1), 60);
+        assert_eq!(stepped(60, 1), 61);
+        assert_eq!(stepped(61, -1), 60);
+        assert_eq!(stepped(60, -1), 29);
+        // A second at a time, and at both ends of the take.
+        assert_eq!(stepped(15, 30), 60);
+        assert_eq!(stepped(75, -30), 29);
+        assert_eq!(stepped(89, 1), 89);
+        assert_eq!(stepped(0, -1), 0);
+    }
+
+    #[test]
+    fn every_kept_frame_is_reached_whatever_the_bounds() {
+        for fps in [24, 30, 60] {
+            for end in 1..40 {
+                // Bounds a few milliseconds off the frame grid, as a drag leaves them.
+                let cut = (1. + f64::from(end) * 0.013, 1.5 + f64::from(end) * 0.031);
+                let segments = [(0.27, cut.0), (cut.1, 3.71)];
+                let mut p = take(4., fps);
+                let mut walk = |from, step| {
+                    p.go(from);
+                    p.settle(&segments, step > 0);
+                    let mut frames = vec![p.frame()];
+                    loop {
+                        p.step(step);
+                        p.settle(&segments, step > 0);
+                        if frames.last() == Some(&p.frame()) {
+                            return frames;
+                        }
+                        frames.push(p.frame());
+                    }
+                };
+                let forward = walk(0, 1);
+                let mut back = walk(u64::MAX, -1);
+                back.reverse();
+                assert_eq!(forward, back);
+                // Only the removed fragment is stepped over.
+                assert!(forward.windows(2).all(|w| w[0] < w[1]));
+                assert_eq!(forward.windows(2).filter(|w| w[1] - w[0] > 1).count(), 1);
+            }
+        }
     }
 
     #[test]
