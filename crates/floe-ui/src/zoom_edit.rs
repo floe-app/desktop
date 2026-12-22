@@ -7,8 +7,8 @@
 use super::inspector::Page;
 use super::*;
 use floe_core::{
-    MIN_ZOOM_DURATION, Vec2, ZoomEdge, ZoomFocus, ZoomSegment, add_zoom, delete_zoom, free_gaps,
-    merge_auto_zooms, move_zoom, resize_zoom, set_zoom_focus, set_zoom_scale,
+    MIN_ZOOM_DURATION, Vec2, ZoomEdge, ZoomFocus, ZoomSegment, add_zoom_within, delete_zoom,
+    free_gaps, merge_auto_zooms, move_zoom, resize_zoom, set_zoom_focus, set_zoom_scale, zoom_room,
 };
 use gpui::component::slider::SliderEvent;
 
@@ -178,23 +178,15 @@ impl Studio {
             return false;
         }
         let at = at.clamp(0.0, duration);
-        let kept = self.kept_segments();
-        let Some(&(clip_lo, clip_hi)) = kept
-            .iter()
-            .find(|&&(s, e)| at >= s - 1e-6 && at <= e + 1e-6)
-        else {
-            return false;
-        };
-        if self.zooms.iter().any(|s| at > s.start && at < s.end) {
-            return false;
-        }
-        free_gaps(&self.zooms, duration, MIN_ZOOM_DURATION)
+        self.kept_clip_at(at)
+            .is_some_and(|clip| zoom_room(&self.zooms, at, duration, clip).is_some())
+    }
+
+    /// The kept clip segment `at` seconds lies in.
+    fn kept_clip_at(&self, at: f64) -> Option<(f64, f64)> {
+        self.kept_segments()
             .into_iter()
-            .any(|(lo, hi)| {
-                let lo = lo.max(clip_lo);
-                let hi = hi.min(clip_hi);
-                hi - lo + 1e-9 >= MIN_ZOOM_DURATION && at >= lo - 1e-9 && at <= hi + 1e-9
-            })
+            .find(|&(s, e)| at >= s - 1e-6 && at <= e + 1e-6)
     }
 
     /// Update the hovered timestamp on the zoom lane (used to position the single
@@ -228,16 +220,9 @@ impl Studio {
             return;
         }
         let duration = self.zoom_duration();
-        let kept = self.kept_segments();
-        let Some(&(clip_lo, clip_hi)) = kept
-            .iter()
-            .find(|&&(s, e)| at >= s - 1e-6 && at <= e + 1e-6)
-        else {
+        let Some(clip) = self.kept_clip_at(at) else {
             return;
         };
-        if clip_hi - clip_lo + 1e-9 < MIN_ZOOM_DURATION {
-            return;
-        }
         self.exit_cut_mode(cx);
         self.zoom_hover_t = None;
         let default_scale = self.scene.zoom.scale;
@@ -250,46 +235,9 @@ impl Studio {
         };
         let created = {
             let segs = self.materialize_zooms();
-            // Insert inside the free gap intersected with the enclosing kept clip so a
-            // new zoom never spills across a cut gap or into a trimmed-off end.
-            let free = free_gaps(segs, duration, MIN_ZOOM_DURATION)
-                .into_iter()
-                .filter_map(|(lo, hi)| {
-                    let lo = lo.max(clip_lo);
-                    let hi = hi.min(clip_hi);
-                    (hi - lo + 1e-9 >= MIN_ZOOM_DURATION && at >= lo - 1e-9 && at <= hi + 1e-9)
-                        .then_some((lo, hi))
-                })
-                .next();
-            if let Some((lo, hi)) = free {
-                let span = floe_core::DEFAULT_NEW_ZOOM_DURATION.min(hi - lo);
-                let start = (at - span / 2.0).clamp(lo, hi - span);
-                let end = (start + span).min(hi);
-                let id = floe_core::next_zoom_id(segs);
-                segs.push(ZoomSegment {
-                    id,
-                    start,
-                    end,
-                    scale: default_scale
-                        .clamp(floe_core::MIN_ZOOM_SCALE, floe_core::MAX_ZOOM_SCALE),
-                    focus: focus.clamped(),
-                    origin: floe_core::ZoomOrigin::Manual,
-                });
-                segs.sort_by(|a, b| a.start.total_cmp(&b.start));
-                Some(id)
-            } else {
-                add_zoom(segs, at, duration, default_scale, focus).filter(|&id| {
-                    // Reject fallback if it would lie outside the kept clip.
-                    let ok = segs
-                        .iter()
-                        .find(|s| s.id == id)
-                        .is_some_and(|s| s.start >= clip_lo - 1e-6 && s.end <= clip_hi + 1e-6);
-                    if !ok {
-                        delete_zoom(segs, id);
-                    }
-                    ok
-                })
-            }
+            // The kept clip bounds the room, so a new zoom never spills across a cut gap
+            // or into a trimmed-off end.
+            add_zoom_within(segs, at, duration, clip, default_scale, focus)
         };
         let Some(id) = created else {
             return;

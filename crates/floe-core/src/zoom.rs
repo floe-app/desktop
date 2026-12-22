@@ -254,29 +254,39 @@ pub fn free_gaps(segments: &[ZoomSegment], duration: f64, min_gap: f64) -> Vec<(
     gaps
 }
 
-/// Inserts a new manual zoom segment around `at` inside the enclosing free gap,
-/// keeping `segments` sorted and non-overlapping. Returns the new segment's id, or
-/// `None` if `at` lies inside an existing segment or its gap is shorter than
-/// [`MIN_ZOOM_DURATION`].
-pub fn add_zoom(
+/// The open room `(start, end)` around `at` where a new zoom segment fits: the free gap
+/// it lies in, kept inside the clip `within`. `None` if `at` is taken by a segment or
+/// outside the clip, or if the room is shorter than [`MIN_ZOOM_DURATION`].
+pub fn zoom_room(
+    segments: &[ZoomSegment],
+    at: f64,
+    duration: f64,
+    within: (f64, f64),
+) -> Option<(f64, f64)> {
+    if !at.is_finite() {
+        return None;
+    }
+    free_gaps(segments, duration, MIN_ZOOM_DURATION)
+        .into_iter()
+        .map(|(lo, hi)| (lo.max(within.0), hi.min(within.1)))
+        .find(|&(lo, hi)| hi - lo >= MIN_ZOOM_DURATION - 1e-9 && at >= lo - 1e-9 && at <= hi + 1e-9)
+}
+
+/// Inserts a new manual zoom segment around `at`, keeping `segments` sorted and
+/// non-overlapping and the new one inside the clip `within`. Returns the new segment's
+/// id, or `None` with `segments` untouched if there is no [`zoom_room`] for it.
+pub fn add_zoom_within(
     segments: &mut Vec<ZoomSegment>,
     at: f64,
     duration: f64,
+    within: (f64, f64),
     scale: f32,
     focus: ZoomFocus,
 ) -> Option<u64> {
-    if !at.is_finite() || !duration.is_finite() || duration < MIN_ZOOM_DURATION {
-        return None;
-    }
-    let at = at.clamp(0.0, duration);
-    if segments.iter().any(|s| at > s.start && at < s.end) {
-        return None;
-    }
-    let (lo, hi) = free_gaps(segments, duration, MIN_ZOOM_DURATION)
-        .into_iter()
-        .find(|&(lo, hi)| at >= lo - 1e-9 && at <= hi + 1e-9)?;
+    let (lo, hi) = zoom_room(segments, at, duration, within)?;
     let span = DEFAULT_NEW_ZOOM_DURATION.min(hi - lo);
-    let start = (at - span / 2.0).clamp(lo, hi - span);
+    // A segment that fills the room may compute a last start just before the room.
+    let start = (at - span / 2.0).clamp(lo, (hi - span).max(lo));
     let end = (start + span).min(hi);
     let id = next_zoom_id(segments);
     segments.push(ZoomSegment {
@@ -289,6 +299,21 @@ pub fn add_zoom(
     });
     segments.sort_by(|a, b| a.start.total_cmp(&b.start));
     Some(id)
+}
+
+/// [`add_zoom_within`] the whole take.
+pub fn add_zoom(
+    segments: &mut Vec<ZoomSegment>,
+    at: f64,
+    duration: f64,
+    scale: f32,
+    focus: ZoomFocus,
+) -> Option<u64> {
+    if !at.is_finite() || !duration.is_finite() || duration < MIN_ZOOM_DURATION {
+        return None;
+    }
+    let at = at.clamp(0.0, duration);
+    add_zoom_within(segments, at, duration, (0.0, duration), scale, focus)
 }
 
 /// Slides segment `id` to `new_start` while preserving its duration and staying
@@ -445,6 +470,52 @@ mod tests {
         assert!((segments[0].end - (4.0 + config.hold)).abs() < 1e-9);
         assert!(segments[1].contains(15.0));
         assert!(segments.windows(2).all(|pair| pair[0].end <= pair[1].start));
+    }
+
+    #[test]
+    fn a_new_zoom_fills_room_of_any_length_without_leaving_it() {
+        // A clip from frame 12 to 45 at 30 fps ends before `start + (end - start)`.
+        let clip = (12. / 30., 45. / 30.);
+        let mut segs = Vec::new();
+        add_zoom_within(&mut segs, 0.9, 3., clip, 2., ZoomFocus::FollowCursor).unwrap();
+        assert_eq!(segs[0].start, clip.0);
+        assert!((segs[0].end - clip.1).abs() < 1e-9 && segs[0].end <= clip.1);
+
+        // Every clip on the frame grid, and the same room between two neighbours.
+        for fps in [24., 25., 30., 50., 60.] {
+            for first in 0..90 {
+                for frames in 1..150 {
+                    let (lo, hi) = (f64::from(first) / fps, f64::from(first + frames) / fps);
+                    for at in [lo, (lo + hi) / 2., hi] {
+                        let mut clipped = Vec::new();
+                        let id = add_zoom_within(
+                            &mut clipped,
+                            at,
+                            20.,
+                            (lo, hi),
+                            2.,
+                            ZoomFocus::FollowCursor,
+                        );
+                        assert_eq!(id.is_some(), hi - lo >= MIN_ZOOM_DURATION - 1e-9);
+                        let near = |id, start, end| ZoomSegment {
+                            id,
+                            start,
+                            end,
+                            scale: 2.,
+                            focus: ZoomFocus::FollowCursor,
+                            origin: ZoomOrigin::Manual,
+                        };
+                        let mut between = vec![near(1, 0., lo), near(2, hi, 20.)];
+                        let added = add_zoom(&mut between, at, 20., 2., ZoomFocus::FollowCursor);
+                        assert_eq!(added.is_some(), id.is_some());
+                        let new = clipped.iter().chain(between.iter().filter(|z| z.id > 2));
+                        for z in new {
+                            assert!(z.start >= lo && z.end <= hi && z.start < z.end);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
