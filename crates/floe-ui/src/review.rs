@@ -2,7 +2,7 @@
 //! view. It is read when a take opens, when the playhead moves and when the look
 //! changes, by one decoder that keeps only the newest ask waiting. Reading never blocks
 //! recording, export or selection: a frame that lands for a take no longer selected,
-//! or once recording starts, is dropped.
+//! once recording starts, or after playback has shown a frame of its own, is dropped.
 use super::*;
 
 pub(super) struct ReviewImage {
@@ -20,6 +20,15 @@ pub(super) struct Ask {
     scene: Scene,
     /// Physical pixels the frame is shown at.
     size: (u32, u32),
+    /// How many frames playback had shown when this one was asked for.
+    played: u64,
+}
+impl Ask {
+    /// Whether the frame still belongs on screen once it is read: the take is the one
+    /// open, and playback, which moves the playhead, has shown nothing since.
+    fn is_current(&self, open: Option<&Path>, played: u64) -> bool {
+        open == Some(&self.dir) && self.played == played
+    }
 }
 /// RenderImage expects BGRA bytes in an RgbaImage container. A buffer that does not
 /// hold `w` x `h` pixels is reported as an error rather than a panic.
@@ -85,6 +94,7 @@ impl Studio {
             at: playhead.time(),
             scene: self.scene(),
             size: self.still_size,
+            played: self.played,
         };
         if let Some(ask) = self.reader.ask(ask) {
             self.read(ask, cx);
@@ -105,8 +115,9 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             let result = decode.await;
             let _ = this.update(cx, |s, cx| {
-                let wanted =
-                    s.still_on && s.recording().is_none() && s.take.as_ref() == Some(&ask.dir);
+                let wanted = s.still_on
+                    && s.recording().is_none()
+                    && ask.is_current(s.take.as_deref(), s.played);
                 match result {
                     Ok(frame) if wanted => {
                         if let Some(old) = s.review.replace(frame) {
@@ -130,7 +141,33 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::from_rgba;
+    use super::{Ask, Path, Scene, from_rgba};
+    use crate::still::Latest;
+
+    #[test]
+    fn a_still_read_across_playback_is_late() {
+        let ask = |at, played| Ask {
+            dir: "a".into(),
+            at,
+            scene: Scene::default(),
+            size: (64, 36),
+            played,
+        };
+        let open = Some(Path::new("a"));
+        // The still a second in is slow. Playback starts and stops before showing
+        // anything, so that still is the frame at the playhead.
+        let first = ask(1., 0);
+        assert!(first.is_current(open, 0));
+        assert!(!first.is_current(Some(Path::new("b")), 0));
+        assert!(!first.is_current(None, 0));
+        // Playback shows 40 frames: neither its frame nor its error may land now.
+        assert!(!first.is_current(open, 40));
+        // Going back to the same frame asks again rather than waiting for the late one.
+        let mut reader = Latest::default();
+        assert!(reader.ask(first).is_some());
+        assert!(reader.ask(ask(1., 40)).is_none());
+        assert!(reader.done().is_some_and(|next| next.is_current(open, 40)));
+    }
 
     #[test]
     fn a_short_frame_is_an_error() {

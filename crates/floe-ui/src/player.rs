@@ -151,6 +151,9 @@ impl Studio {
                 playhead.seek(frame.time);
             }
             self.keep_playhead_visible();
+            // A still asked for before this frame is out of date, read or waiting.
+            self.played += 1;
+            self.reader.forget();
             if let Some(old) = self.review.replace(frame) {
                 cx.drop_image(old.image, None)
             }

@@ -206,6 +206,9 @@ pub struct Studio {
     play: Option<player::Play>,
     /// Playback runs started, so a tick of a replaced run stops itself.
     plays: u64,
+    /// Frames playback has put on screen, so a still asked for before the last of them
+    /// does not land over it.
+    played: u64,
     /// Playback paused for a drag on the timeline, to carry on when it ends.
     resume_after_scrub: bool,
     /// The take list is shown beside the frame. Ctrl/Cmd+B folds it.
@@ -372,6 +375,7 @@ impl Studio {
             thumb_scale: 0.,
             play: None,
             plays: 0,
+            played: 0,
             resume_after_scrub: false,
             takes_open: true,
             takes_motion: None,
