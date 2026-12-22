@@ -106,27 +106,35 @@ impl ExportOptions {
     }
 
     /// The frame rate these options give a take recorded at `take_fps`: the one
-    /// chosen, never above the take's (and capped at 30 fps for GIF).
+    /// chosen, never above the take's (and capped at 30 fps for GIF). A GIF rate chosen
+    /// for a take of another rate becomes the nearest lower one this take offers.
     pub fn frame_rate(&self, take_fps: u32) -> u32 {
         let take_fps = take_fps.max(1);
         match self.format {
             ExportFormat::Mp4 => self.fps.map_or(take_fps, |f| f.clamp(1, take_fps)),
             ExportFormat::Gif => {
                 let cap = take_fps.min(GIF_MAX_FPS);
-                self.fps
-                    .map_or(GIF_DEFAULT_FPS.min(cap), |f| f.clamp(1, cap))
+                let nearest = |f: u32| {
+                    export_frame_rates_for(ExportFormat::Gif, take_fps)
+                        .into_iter()
+                        .rfind(|&rate| rate <= f)
+                        .unwrap_or(f.clamp(1, cap))
+                };
+                self.fps.map_or(GIF_DEFAULT_FPS.min(cap), nearest)
             }
         }
     }
 
     /// Replace a frame rate edited by hand that is not valid for the selected
-    /// export format with `None`.
+    /// export format with `None`. Valid is whatever the export offers for a take of any
+    /// rate Floe records at, so a choice made there is kept.
     pub(crate) fn sanitized(mut self) -> Self {
-        let valid: &[u32] = match self.format {
-            ExportFormat::Mp4 => &FRAME_RATES,
-            ExportFormat::Gif => &GIF_FRAME_RATES,
+        let offered = |f| {
+            FRAME_RATES
+                .iter()
+                .any(|&take| export_frame_rates_for(self.format, take).contains(&f))
         };
-        if self.fps.is_some_and(|f| !valid.contains(&f)) {
+        if self.fps.is_some_and(|f| !offered(f)) {
             self.fps = None;
         }
         self
@@ -376,6 +384,32 @@ mod tests {
         };
         assert_eq!(gif.frame_rate(60), 15);
         assert_eq!(gif.frame_rate(10), 10);
+    }
+
+    #[test]
+    fn every_offered_rate_is_kept_and_used() {
+        for format in ExportFormat::ALL {
+            for take in FRAME_RATES {
+                for fps in export_frame_rates_for(format, take) {
+                    let chosen = ExportOptions {
+                        format,
+                        fps: Some(fps),
+                        ..ExportOptions::default()
+                    };
+                    assert_eq!(chosen.sanitized(), chosen, "{format:?} {fps} of {take}");
+                    assert_eq!(chosen.plan((1920, 1080), take).fps, fps);
+                }
+            }
+        }
+        let chosen = |format, fps| ExportOptions {
+            format,
+            fps: Some(fps),
+            ..ExportOptions::default()
+        };
+        // The rate of a 24 fps take is not one a 60 fps take offers.
+        assert_eq!(chosen(ExportFormat::Gif, 24).frame_rate(60), 20);
+        assert_eq!(chosen(ExportFormat::Gif, 60).sanitized().fps, None);
+        assert_eq!(chosen(ExportFormat::Mp4, 20).sanitized().fps, None);
     }
 
     #[test]

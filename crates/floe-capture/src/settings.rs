@@ -294,6 +294,22 @@ mod tests {
     }
 
     #[test]
+    fn the_gif_rate_of_a_24_fps_take_survives_a_restart() {
+        let dir = Scratch::new("settings-gif-24");
+        let path = dir.join("settings.json");
+        let s = Settings {
+            export: ExportOptions {
+                format: crate::ExportFormat::Gif,
+                fps: Some(24),
+                ..ExportOptions::default()
+            },
+            ..Settings::default()
+        };
+        s.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path).unwrap(), s);
+    }
+
+    #[test]
     fn hand_edited_values_are_sanitized() {
         let dir = Scratch::new("settings-sanitize");
         let path = dir.join("settings.json");
