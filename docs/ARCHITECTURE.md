@@ -65,6 +65,8 @@ source.mkv ──ffmpeg decode──▶ RGBA frames ──compose (Rust)──�
 5. **Encode.** FFmpeg encodes H.264 (`yuv420p`) and re-encodes the microphone track from the source as AAC.
 6. **Publish.** The export is written as `render.partial.mp4` and renamed to `Floe.mp4` only after the decoded frame count matches the source duration. `export.json` is written first, so every published file has one.
 
+GIF export streams the same decode and composition twice. First, `palettegen` builds a global palette from changed pixels and writes one 16×16 BGRA frame in the job folder. Then `paletteuse` reads that palette from the start, so FFmpeg does not queue the video waiting for the palette. Progress counts both passes, each pass checks its own frame count, and the temporary palette is removed on success, failure or cancellation.
+
 The still and playback in the studio use the same `compose_frame` step, so they show what export writes.
 
 Before an export starts, the export dialog looks for a render folder whose `export.json` has the take's current scene, the same plan and this Floe version, and whose file is still there. When it finds one, it shows that file instead of making it again. Exports made before Floe kept this record have no `export.json` and never match.

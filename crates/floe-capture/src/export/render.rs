@@ -10,9 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How far an export is: frames handed to the encoder out of the frames the take
-/// should have. `expected` comes from the probed duration, so the count can end one
-/// frame off it.
+/// Frames processed across all passes, including the palette pass for GIFs.
+/// `expected` comes from the probed duration, so the count can be slightly off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExportProgress {
     pub frames: u64,
@@ -142,7 +141,7 @@ pub fn export_with(
 /// called this; returning `Break` cancels the export, which then fails with
 /// `ErrorKind::Interrupted` and leaves nothing behind.
 ///
-/// Exports always encode with libx264. Screen recordings are mostly still, which
+/// MP4 exports always encode with libx264. Screen recordings are mostly still, which
 /// x264 compresses far better than the GPU encoders at the same quality, and it is
 /// fast enough not to hold an export back once frames reach it as 4:2:0.
 pub fn export_as(
@@ -172,18 +171,31 @@ pub(super) fn x264_args(quality: Quality) -> Vec<String> {
     .collect()
 }
 
-/// FFmpeg adaptive-palette filtergraph for a GIF export at `quality`.
-pub(super) fn gif_filter(quality: Quality) -> &'static str {
+const PALETTE_FILE: &str = "palette.bgra";
+
+/// Only the palette survives between GIF passes. Remove it even if a pass fails.
+struct GifPalette(PathBuf);
+impl Drop for GifPalette {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The first pass counts changed colours; the second dithers with that global palette.
+fn gif_filters(quality: Quality) -> (&'static str, &'static str) {
     match quality {
-        Quality::Standard => {
-            "split[s0][s1];[s0]palettegen=max_colors=128:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle"
-        }
-        Quality::High => {
-            "split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=2:diff_mode=rectangle"
-        }
-        Quality::Maximum => {
-            "split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=floyd_steinberg:diff_mode=rectangle"
-        }
+        Quality::Standard => (
+            "palettegen=max_colors=128:stats_mode=diff",
+            "[0:v][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle",
+        ),
+        Quality::High => (
+            "palettegen=max_colors=256:stats_mode=diff",
+            "[0:v][1:v]paletteuse=dither=bayer:bayer_scale=2:diff_mode=rectangle",
+        ),
+        Quality::Maximum => (
+            "palettegen=max_colors=256:stats_mode=diff",
+            "[0:v][1:v]paletteuse=dither=floyd_steinberg:diff_mode=rectangle",
+        ),
     }
 }
 
@@ -326,13 +338,6 @@ fn render(
     let rate = plan.fps;
     let fps = f64::from(rate);
     let has_audio = src.audio && plan.format.supports_audio();
-    let encoder_args: Vec<String> = match plan.format {
-        ExportFormat::Mp4 => x264_args(plan.quality),
-        ExportFormat::Gif => ["-vf", gif_filter(plan.quality), "-loop", "0", "-f", "gif"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-    };
     // Kept segments come from the outer trim minus any interior cut fragments; the
     // camera and pointer are still planned over the untouched source so zooms and
     // cursor motion match the studio across every cut.
@@ -366,11 +371,6 @@ fn render(
         src.duration,
         kept_desc.join(",")
     )?;
-    writeln!(
-        log.render,
-        "floe render: size={dims} fps={rate} take_fps={take_rate} audio={has_audio} expected_frames_approx={expected} args={}",
-        encoder_args.join(" ")
-    )?;
     let motion = Motion::new(
         &take.pointer,
         &scene,
@@ -382,7 +382,6 @@ fn render(
     writeln!(log.decode, "floe decode: decode_size={dw}x{dh}")?;
     let layout =
         FrameLayout::new(w as usize, h as usize, &scene).with_source(dw as usize, dh as usize);
-    log.stage = "start_decoder";
     let partial_name = plan.format.partial_file_name();
     let partial = job.join(partial_name);
     let mut decoder = program("ffmpeg");
@@ -420,18 +419,16 @@ fn render(
             &format!("setpts=PTS-STARTPTS,fps={rate},scale={dw}:{dh}:flags=area"),
         ]);
     }
-    let mut decode = Process(
-        decoder
-            .args([
-                "-pix_fmt", "rgba", "-threads", "2", "-f", "rawvideo", "pipe:1",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(log.decode.try_clone()?)
-            .spawn()?,
-    );
-    log.stage = "start_encoder";
+    decoder
+        .args([
+            "-pix_fmt", "rgba", "-threads", "2", "-f", "rawvideo", "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(log.decode.try_clone()?);
+
     let mut encoder = program("ffmpeg");
-    match plan.format {
+    let mut passes = Vec::new();
+    let encoder_args = match plan.format {
         ExportFormat::Mp4 => {
             encoder
                 .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "yuv420p"])
@@ -455,27 +452,45 @@ fn render(
             } else {
                 encoder.arg("-an");
             }
+            let encoder_args = x264_args(plan.quality);
             encoder
                 .args(&encoder_args)
                 .args(["-movflags", "+faststart"]);
+            encoder_args
         }
         ExportFormat::Gif => {
+            // With split, paletteuse queues the whole video until palettegen reaches EOF.
+            // Replay the same decoder and composition instead, keeping one 16x16 BGRA frame.
+            let (generate, apply) = gif_filters(plan.quality);
             encoder
                 .args(["-v", "error", "-n", "-f", "rawvideo", "-pix_fmt", "rgba"])
                 .args(["-video_size", &dims, "-framerate", &rate.to_string()])
-                .args(["-i", "pipe:0", "-an"])
-                .args(&encoder_args);
+                .args(["-i", "pipe:0"]);
+            let mut palette = program("ffmpeg");
+            palette
+                .args(encoder.get_args())
+                .args(["-vf", generate, "-pix_fmt", "bgra", "-threads", "1"])
+                .args(["-f", "rawvideo", PALETTE_FILE]);
+            passes.push(palette);
+            encoder
+                .args(["-f", "rawvideo", "-pix_fmt", "bgra", "-video_size", "16x16"])
+                .args(["-i", PALETTE_FILE, "-an"]);
+            let encoder_args: Vec<String> = ["-filter_complex", apply, "-loop", "0", "-f", "gif"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            encoder.args(&encoder_args);
+            writeln!(log.render, "floe render: palette={generate}")?;
+            encoder_args
         }
-    }
-    let mut encode = Process(
-        encoder
-            .current_dir(job)
-            .arg(partial_name)
-            .stdin(Stdio::piped())
-            .stderr(log.render.try_clone()?)
-            .spawn()?,
-    );
-    log.stage = "stream";
+    };
+    encoder.arg(partial_name);
+    passes.push(encoder);
+    writeln!(
+        log.render,
+        "floe render: size={dims} fps={rate} take_fps={take_rate} audio={has_audio} expected_frames_approx={expected} args={}",
+        encoder_args.join(" ")
+    )?;
     let (dw, dh, w, h) = (dw as usize, dh as usize, w as usize, h as usize);
     let out_len = match plan.format {
         ExportFormat::Mp4 => yuv::frame_len(w, h),
@@ -487,53 +502,71 @@ fn render(
     } else {
         Vec::new()
     };
-    let streamed = stream(
-        decode.0.stdout.take().unwrap(),
-        encode.0.stdin.take().unwrap(),
-        (dw * dh * 4, out_len),
-        |index, frame, out| {
-            let t = floe_core::source_time_at_output(&segments, index as f64 / fps);
-            let start = Instant::now();
-            match plan.format {
-                ExportFormat::Mp4 => {
-                    layout.compose_frame(frame, &motion, t, scene.cursor.size, &mut composed);
-                    let composed_at = Instant::now();
-                    yuv::from_rgba(&composed, w, h, out);
-                    log.compose_time += composed_at - start;
-                    log.convert_time += composed_at.elapsed();
+    let _palette = (plan.format == ExportFormat::Gif).then(|| GifPalette(job.join(PALETTE_FILE)));
+    let total = expected.saturating_mul(passes.len() as u64);
+    for mut encoder in passes {
+        log.stage = "start_decoder";
+        let mut decode = Process(decoder.spawn()?);
+        log.stage = "start_encoder";
+        let mut encode = Process(
+            encoder
+                .current_dir(job)
+                .stdin(Stdio::piped())
+                .stderr(log.render.try_clone()?)
+                .spawn()?,
+        );
+        log.stage = "stream";
+        let times = stream(
+            decode.0.stdout.take().unwrap(),
+            encode.0.stdin.take().unwrap(),
+            (dw * dh * 4, out_len),
+            |index, frame, out| {
+                let t = floe_core::source_time_at_output(&segments, index as f64 / fps);
+                let start = Instant::now();
+                match plan.format {
+                    ExportFormat::Mp4 => {
+                        layout.compose_frame(frame, &motion, t, scene.cursor.size, &mut composed);
+                        let composed_at = Instant::now();
+                        yuv::from_rgba(&composed, w, h, out);
+                        log.compose_time += composed_at - start;
+                        log.convert_time += composed_at.elapsed();
+                    }
+                    ExportFormat::Gif => {
+                        layout.compose_frame(frame, &motion, t, scene.cursor.size, out);
+                        log.compose_time += start.elapsed();
+                    }
                 }
-                ExportFormat::Gif => {
-                    layout.compose_frame(frame, &motion, t, scene.cursor.size, out);
-                    log.compose_time += start.elapsed();
-                }
-            }
-            log.decoded = index + 1;
-            log.submitted = index + 1;
-            on_progress(ExportProgress {
-                frames: index + 1,
-                expected,
-            })
-        },
-    );
-    log.stream = streamed?;
-    log.stage = "check_processes";
-    let decoded = decode.0.wait()?;
-    let encoded = encode.0.wait()?;
-    writeln!(log.decode, "floe decode: ffmpeg {decoded}")?;
-    writeln!(log.render, "floe render: ffmpeg {encoded}")?;
-    if !decoded.success() || !encoded.success() {
-        return Err(err(format!("Decoder {decoded}; encoder {encoded}")));
-    }
-    log.stage = "validate_frames";
-    // The Matroska demuxer can report premature EOF yet return success. The
-    // constant-rate conversion should span the probed video duration (one frame
-    // of tolerance per kept segment for timestamp rounding), whether or not there is audio.
-    let count = log.decoded;
-    let tolerance = segments.len().max(1) as u64;
-    if count == 0 || count.abs_diff(expected) > tolerance {
-        return Err(err(format!(
-            "Incomplete export: decoded {count} frames, expected about {expected}"
-        )));
+                log.decoded += 1;
+                log.submitted += 1;
+                on_progress(ExportProgress {
+                    frames: log.submitted,
+                    expected: total,
+                })
+            },
+        )?;
+        log.stream.wait_decode += times.wait_decode;
+        log.stream.wait_encode += times.wait_encode;
+        log.stream.read += times.read;
+        log.stream.write += times.write;
+        log.stage = "check_processes";
+        let decoded = decode.0.wait()?;
+        let encoded = encode.0.wait()?;
+        writeln!(log.decode, "floe decode: ffmpeg {decoded}")?;
+        writeln!(log.render, "floe render: ffmpeg {encoded}")?;
+        if !decoded.success() || !encoded.success() {
+            return Err(err(format!("Decoder {decoded}; encoder {encoded}")));
+        }
+        log.stage = "validate_frames";
+        // The Matroska demuxer can report premature EOF yet return success. The
+        // constant-rate conversion should span the probed video duration (one frame
+        // of tolerance per kept segment for timestamp rounding), whether or not there is audio.
+        let count = times.frames;
+        let tolerance = segments.len().max(1) as u64;
+        if count == 0 || count.abs_diff(expected) > tolerance {
+            return Err(err(format!(
+                "Incomplete export: decoded {count} frames, expected about {expected}"
+            )));
+        }
     }
     log.stage = "record";
     options::write_record(job, plan, &scene)?;

@@ -495,8 +495,7 @@ fn an_export_below_the_take_rate_keeps_its_length_with_fewer_frames() {
     assert!(render.contains("fps=15 take_fps=60 "), "{render}");
 }
 
-#[test]
-fn export_gif_writes_valid_gif_and_matches_existing_export() {
+fn gif_take() -> (TestTake, ExportOptions) {
     let take = TestTake::new("gif");
     assert!(
         program("ffmpeg")
@@ -514,9 +513,38 @@ fn export_gif_writes_valid_gif_and_matches_existing_export() {
         quality: crate::Quality::High,
         fps: Some(15),
     };
+    (take, options)
+}
+
+#[test]
+fn export_gif_writes_valid_gif_and_matches_existing_export() {
+    let (take, options) = gif_take();
     let look = Scene::default();
     assert_eq!(existing_export(&take.0, &look, &options).unwrap(), None);
-    let output = render::export_as(&take.0, None, &options, |_| ControlFlow::Continue(())).unwrap();
+    let mut progress = Vec::new();
+    let output = render::export_as(&take.0, None, &options, |p| {
+        progress.push((p.frames, p.expected));
+        ControlFlow::Continue(())
+    })
+    .unwrap();
+    // Nine frames at 15 fps, composed once for the palette and once for the GIF.
+    assert_eq!(progress, (1..=18).map(|n| (n, 18)).collect::<Vec<_>>());
+    assert!(!output.parent().unwrap().join("palette.bgra").exists());
+    let probe = program("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-count_frames",
+            "-show_entries",
+            "stream=width,height,nb_read_frames",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    assert_eq!(String::from_utf8(probe.stdout).unwrap().trim(), "160,90,9");
     assert_eq!(
         output.file_name().and_then(|n| n.to_str()),
         Some("Floe.gif")
@@ -529,6 +557,46 @@ fn export_gif_writes_valid_gif_and_matches_existing_export() {
     );
     let (_, render) = take.logs(output.parent().unwrap(), "export_status=success");
     assert!(render.contains("output=Floe.gif codec=gif "), "{render}");
+}
+
+#[test]
+fn cancelling_either_gif_pass_removes_the_job() {
+    let (take, mut options) = gif_take();
+    options.quality = crate::Quality::Maximum;
+    for stop in [3, 12] {
+        let failure = render::export_as(&take.0, None, &options, |p| {
+            if p.frames == stop {
+                if stop == 12 {
+                    let palette = take.jobs()[0].join("palette.bgra");
+                    assert_eq!(fs::metadata(palette).unwrap().len(), 16 * 16 * 4);
+                }
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(failure.kind(), io::ErrorKind::Interrupted);
+        assert!(take.jobs().is_empty());
+    }
+}
+
+#[test]
+fn failed_gif_encoding_keeps_logs_but_not_the_palette() {
+    let (take, options) = gif_take();
+    render::export_as(&take.0, None, &options, |p| {
+        if p.frames == 1 {
+            // Block the second pass from opening its output after the palette is ready.
+            fs::create_dir(take.jobs()[0].join("render.partial.gif")).unwrap();
+        }
+        ControlFlow::Continue(())
+    })
+    .unwrap_err();
+    let job = &take.jobs()[0];
+    take.logs(job, "export_status=failed");
+    for file in ["palette.bgra", "Floe.gif", "export.json"] {
+        assert!(!job.join(file).exists());
+    }
 }
 
 #[test]
