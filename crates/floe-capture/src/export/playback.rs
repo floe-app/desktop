@@ -97,7 +97,6 @@ fn play<T>(
     let layout = FrameLayout::new(width as usize, height as usize, scene)
         .with_source(dw as usize, dh as usize);
     let mut decoded = vec![0; dw as usize * dh as usize * 4];
-    let mut total_delivered = 0u64;
 
     for (seg_start, seg_end) in segments {
         if seg_end <= start + 1e-6 {
@@ -140,11 +139,14 @@ fn play<T>(
                 .spawn()?,
         );
         let mut stdout = decoder.0.stdout.take().expect("stdout is piped");
-        let mut seg_delivered = 0u64;
-        loop {
-            let time = seg_from + seg_delivered as f64 / fps;
-            if time >= seg_end || !read_frame(&mut stdout, &mut decoded)? {
-                break;
+        let mut delivered = 0u64;
+        let ran_out = loop {
+            let time = seg_from + delivered as f64 / fps;
+            if time >= seg_end {
+                break false;
+            }
+            if !read_frame(&mut stdout, &mut decoded)? {
+                break true;
             }
             let mut rgba = vec![0; width as usize * height as usize * 4];
             layout.compose_frame(&decoded, &motion, time, scene.cursor.size, &mut rgba);
@@ -157,13 +159,13 @@ fn play<T>(
             if send.send(Ok(frame)).is_err() {
                 return Ok(());
             }
-            seg_delivered += 1;
-            total_delivered += 1;
-        }
+            delivered += 1;
+        };
         drop(stdout);
         // Stopping at the end of a segment may leave the decoder writing into a closed
-        // pipe, so its status only matters when it never produced a frame.
-        if seg_delivered == 0 && total_delivered == 0 && !decoder.0.wait()?.success() {
+        // pipe, so its status only matters when it ran out of frames by itself: a take
+        // that cannot be read any further has failed, in whichever segment.
+        if ran_out && !decoder.0.wait()?.success() {
             return Err(err("Could not play the take; the source is unchanged."));
         }
     }

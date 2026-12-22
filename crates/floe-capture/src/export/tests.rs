@@ -876,6 +876,41 @@ fn ffv1_take(name: &str) -> TestTake {
 }
 
 #[test]
+fn playback_reports_a_later_segment_it_cannot_read() {
+    let take = ffv1_take("play-lost");
+    let scene = Scene {
+        cuts: vec![floe_core::CutRange {
+            start: 0.4,
+            end: 0.7,
+        }],
+        ..Scene::default()
+    };
+    // The file goes bad with the last frame before the cut, so the first segment plays
+    // to its end and the second has nothing to decode.
+    let source = take.0.join("source.mkv");
+    let playback = Playback::start(&take.0, &scene, 0., (64, 36), move |frame| {
+        if frame.time > 0.35 {
+            fs::write(&source, "gone")?;
+        }
+        Ok(frame.time)
+    });
+    let mut shown = 0;
+    let failure = loop {
+        match playback.next() {
+            Next::Frame(_) => shown += 1,
+            Next::Pending => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Next::Ended => panic!("playback ended as if the take were over"),
+            Next::Failed(e) => break e,
+        }
+    };
+    assert_eq!(shown, 12);
+    assert_eq!(
+        failure.to_string(),
+        "Could not play the take; the source is unchanged."
+    );
+}
+
+#[test]
 fn a_cancelled_export_stops_and_leaves_nothing_behind() {
     let take = ffv1_take("cancel");
     let mut calls = 0;
