@@ -32,7 +32,7 @@ struct TakeSummary {
 
 pub(super) struct ExportPanel {
     studio: WeakEntity<Studio>,
-    /// The settings as last saved, which the next change is saved into.
+    /// The latest settings, including changes still waiting for disk.
     settings: Settings,
     /// The options on screen; the export uses these.
     options: ExportOptions,
@@ -41,7 +41,6 @@ pub(super) struct ExportPanel {
     checks: u64,
     /// The studio could export when last seen.
     was_ready: bool,
-    error: Option<String>,
 }
 
 impl ExportPanel {
@@ -73,7 +72,6 @@ impl ExportPanel {
             existing: Existing::Checking,
             checks: 0,
             was_ready: false,
-            error: None,
         };
         panel.was_ready = ready;
         if ready {
@@ -130,16 +128,10 @@ impl ExportPanel {
             export: options,
             ..self.settings.clone()
         };
-        match next.save() {
-            Ok(()) => {
-                self.error = None;
-                self.settings = next.clone();
-                let _ = self
-                    .studio
-                    .update(cx, |studio, cx| studio.apply_settings(next, cx));
-            }
-            Err(e) => self.error = Some(format!("Not kept for the next export: {e}")),
-        }
+        self.settings = next.clone();
+        let _ = self
+            .studio
+            .update(cx, |studio, cx| studio.apply_settings(next, cx));
         cx.notify();
     }
 
@@ -589,7 +581,12 @@ impl Render for ExportPanel {
             .child(self.preview_card(&summary))
             .child(self.format_cards(cx))
             .child(controls_card)
-            .when_some(self.error.clone(), |el, e| el.child(small(e, Tone::Danger)))
+            .when_some(
+                self.studio
+                    .upgrade()
+                    .and_then(|s| s.read(cx).settings_error.clone()),
+                |el, e| el.child(small(e, Tone::Danger)),
+            )
     }
 }
 

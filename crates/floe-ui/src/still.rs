@@ -19,6 +19,11 @@ impl<T> Default for Latest<T> {
 }
 
 impl<T: Clone + PartialEq> Latest<T> {
+    /// A worker is still responsible for the current job and any waiting one.
+    pub fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// Ask for `job`. Returns it when it should start now. Otherwise it waits in place of
     /// any job already waiting, or is dropped when it repeats the one running.
     pub fn ask(&mut self, job: T) -> Option<T> {
@@ -69,6 +74,23 @@ impl Newest {
 #[cfg(test)]
 mod tests {
     use super::{Latest, Newest};
+
+    #[test]
+    fn a_slow_settings_write_only_yields_to_the_last_choice() {
+        use floe_capture::Settings;
+        let mut writes = Latest::default();
+        let mut settings = Settings::default();
+        assert!(writes.ask(settings.clone()).is_some());
+        for fps in [60, 24] {
+            settings.fps = fps;
+            assert!(writes.ask(settings.clone()).is_none());
+        }
+        assert!(writes.busy());
+        assert_eq!(writes.done(), Some(settings));
+        assert!(writes.busy());
+        assert!(writes.done().is_none());
+        assert!(!writes.busy());
+    }
 
     #[test]
     fn only_the_job_started_last_is_current() {

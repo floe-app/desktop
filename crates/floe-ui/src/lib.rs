@@ -127,6 +127,8 @@ pub struct Studio {
     /// FFmpeg has been checked once, so the empty frame may invite a recording.
     tools_checked: bool,
     settings: Settings,
+    settings_writes: still::Latest<Settings>,
+    settings_error: Option<String>,
     /// The look of the selected take, as saved in it.
     scene: Scene,
     /// The take the look, playhead and still were opened for.
@@ -306,9 +308,11 @@ impl Studio {
                     "Stopping the recording. Close again once the take is saved."
                 } else if s.exporting() {
                     "Export in progress. Close again once it finishes."
-                } else if s.saves.busy() {
+                } else if s.saves.busy() || s.settings_writes.busy() {
                     "Saving changes. Close again once they are saved."
-                } else if s.saves.has_errors() && s.message.text != DISCARD {
+                } else if (s.saves.has_errors() || s.settings_error.is_some())
+                    && s.message.text != DISCARD
+                {
                     s.message = Notice::error(DISCARD);
                     cx.notify();
                     return false;
@@ -330,6 +334,8 @@ impl Studio {
             checking_tools: false,
             tools_checked: false,
             settings: Settings::load(),
+            settings_writes: Default::default(),
+            settings_error: None,
             scene: Scene::default(),
             opened: None,
             look: look::Look::new(&Scene::default(), cx),
@@ -409,9 +415,36 @@ impl Studio {
         studio.check_tools(cx);
         studio
     }
-    /// Adopt settings saved by the settings screen.
+    /// Both dialogs share a file, so only one background writer may own it.
+    fn write_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        let job = cx
+            .background_executor()
+            .spawn(async move { settings.save() });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |s, cx| {
+                if let Some(next) = s.settings_writes.done() {
+                    s.write_settings(next, cx);
+                } else if let Err(error) = result {
+                    let text = format!(
+                        "Could not save settings. Changes apply only this session. {error}"
+                    );
+                    s.message = Notice::error(text.clone());
+                    s.settings_error = Some(text);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Apply a choice now, keeping only the newest snapshot behind a slow write.
     fn apply_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
-        let library_changed = settings.library().ok() != self.settings.library().ok();
+        let library_changed = settings.library != self.settings.library;
+        self.settings_error = None;
+        if let Some(next) = self.settings_writes.ask(settings.clone()) {
+            self.write_settings(next, cx);
+        }
         self.settings = settings;
         if library_changed {
             // A still from the old folder must not stay on screen without its take.

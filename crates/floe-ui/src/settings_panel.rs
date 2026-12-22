@@ -23,7 +23,6 @@ pub(super) struct SettingsPanel {
     fps: Choice,
     quality: Choice,
     encoder: Choice,
-    error: Option<String>,
 }
 
 fn position<T: PartialEq>(all: &[T], value: &T) -> Option<IndexPath> {
@@ -37,6 +36,9 @@ impl SettingsPanel {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(entity) = studio.upgrade() {
+            cx.observe(&entity, |_, _, cx| cx.notify()).detach();
+        }
         let choice = |labels: &[&'static str], selected, w: &mut Window, cx: &mut Context<Self>| {
             let labels = labels.to_vec();
             cx.new(|cx| SelectState::new(labels, selected, w, cx))
@@ -119,27 +121,20 @@ impl SettingsPanel {
             fps,
             quality,
             encoder,
-            error: None,
         }
     }
 
-    /// Save first; the studio only adopts settings that reached the disk.
+    /// Apply changes immediately; the studio owns the write even after dismissal.
     fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Settings)) {
         let mut next = self.settings.clone();
         edit(&mut next);
         if next == self.settings {
             return;
         }
-        match next.save() {
-            Ok(()) => {
-                self.error = None;
-                self.settings = next.clone();
-                let _ = self
-                    .studio
-                    .update(cx, |studio, cx| studio.apply_settings(next, cx));
-            }
-            Err(e) => self.error = Some(format!("Could not save settings: {e}")),
-        }
+        self.settings = next.clone();
+        let _ = self
+            .studio
+            .update(cx, |studio, cx| studio.apply_settings(next, cx));
         cx.notify();
     }
 
@@ -263,6 +258,6 @@ impl Render for SettingsPanel {
                 ),
             ))
             .child(folder)
-            .when_some(self.error.clone(), |el, e| el.child(small(e, Tone::Danger)))
+            .when_some(self.studio.upgrade().and_then(|s| s.read(cx).settings_error.clone()), |el, e| el.child(small(e, Tone::Danger)))
     }
 }
