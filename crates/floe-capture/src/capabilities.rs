@@ -1,4 +1,4 @@
-//! Optional Windows encoders: an inventory entry is not a successful device open.
+//! Optional capture encoders: an inventory entry is not a successful device open.
 use crate::{
     atomic,
     settings::{Quality, Settings},
@@ -19,6 +19,7 @@ pub(super) enum Encoder {
     Amf,
     Nvenc,
     Qsv,
+    VideoToolbox,
 }
 impl Encoder {
     pub fn name(self) -> &'static str {
@@ -27,6 +28,7 @@ impl Encoder {
             Self::Amf => "h264_amf",
             Self::Nvenc => "h264_nvenc",
             Self::Qsv => "h264_qsv",
+            Self::VideoToolbox => "h264_videotoolbox",
         }
     }
     pub fn hardware_args(self, cmd: &mut Command, quality: Quality) {
@@ -43,6 +45,16 @@ impl Encoder {
             }
             Self::Qsv => {
                 cmd.args(["-preset", "veryfast", "-global_quality", &qp]);
+            }
+            Self::VideoToolbox => {
+                // VideoToolbox global quality increases with quality, unlike CRF.
+                // Avoid -q:v because FFmpeg restricts that form to Apple silicon.
+                let percent = match quality {
+                    Quality::Standard => "55",
+                    Quality::High => "75",
+                    Quality::Maximum => "95",
+                };
+                cmd.args(["-allow_sw", "0", "-realtime", "1", "-global_quality", percent]);
             }
             Self::Cpu => unreachable!("not a hardware encoder"),
         }
@@ -130,7 +142,7 @@ pub(crate) fn finishes(cmd: &mut Command, timeout: Duration) -> bool {
     }
 }
 fn select(names: &[String], cpu: bool, mut probe: impl FnMut(Encoder) -> bool) -> Encoder {
-    [Encoder::Amf, Encoder::Nvenc, Encoder::Qsv]
+    [Encoder::Amf, Encoder::Nvenc, Encoder::Qsv, Encoder::VideoToolbox]
         .into_iter()
         .find(|e| !cpu && names.iter().any(|n| n == e.name()) && probe(*e))
         .unwrap_or(Encoder::Cpu)
@@ -216,6 +228,21 @@ mod tests {
         assert_eq!(select(&enc, true, |_| panic!()), Encoder::Cpu);
         assert_eq!(select(&enc, false, |_| false), Encoder::Cpu);
     }
+    #[test]
+    fn videotoolbox_requires_a_working_device_and_respects_cpu_only() {
+        let enc = Encoder::VideoToolbox;
+        let names = vec![enc.name().to_owned()];
+        assert_eq!(select(&names, false, |_| true), enc);
+        assert_eq!(select(&names, false, |_| false), Encoder::Cpu);
+        assert_eq!(select(&names, true, |_| panic!()), Encoder::Cpu);
+        for (q, percent) in Quality::ALL.into_iter().zip(["55", "75", "95"]) {
+            let mut cmd = Command::new("ffmpeg");
+            enc.hardware_args(&mut cmd, q);
+            let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+            assert!(args.ends_with(&["-allow_sw", "0", "-realtime", "1", "-global_quality", percent]));
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn hanging_probe_is_killed() {

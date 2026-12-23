@@ -5,16 +5,16 @@ use std::{ffi::OsString, io, process::Command};
 
 pub(super) enum Input {
     Gdi,
-    AvFoundation,
+    AvFoundation(usize),
     X11(OsString),
 }
 
 impl Input {
-    pub(super) fn current() -> io::Result<Self> {
+    pub(super) fn current(index: usize) -> io::Result<Self> {
         Ok(if cfg!(windows) {
             Self::Gdi
         } else if cfg!(target_os = "macos") {
-            Self::AvFoundation
+            Self::AvFoundation(index)
         } else {
             Self::X11(std::env::var_os("DISPLAY").ok_or_else(|| err("No X11 display"))?)
         })
@@ -48,7 +48,7 @@ impl Microphone {
                         err("No microphone found. Connect one or turn off the microphone in Settings.")
                     })
             }
-            Input::AvFoundation => Ok(Self::AvFoundation),
+            Input::AvFoundation(_) => Ok(Self::AvFoundation),
             Input::X11(_) => Ok(Self::Alsa),
         }
     }
@@ -104,6 +104,7 @@ pub(super) struct Options {
     pub threads: usize,
     pub monitor: Option<crate::Monitor>,
     pub use_ddagrab: bool,
+    pub embed_cursor: bool,
     pub fps: u32,
     pub resolution: Resolution,
     pub quality: Quality,
@@ -119,6 +120,7 @@ impl Options {
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             monitor: None,
             use_ddagrab: false,
+            embed_cursor: false,
             fps: settings.fps,
             resolution: if native {
                 Resolution::Native
@@ -178,7 +180,7 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
         "-filter_threads",
         "2",
     ]);
-    if dda.is_none() && !matches!(input, Input::AvFoundation) {
+    if dda.is_none() && !matches!(input, Input::AvFoundation(_)) {
         // Known fixed-rate desktop device: keep the first packet (GDI needs its
         // BMP header), but don't buffer a stream's worth of frames to guess FPS.
         cmd.args([
@@ -213,17 +215,26 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
             }
             cmd.args(["-i", "desktop"])
         }
-        Input::X11(display) => cmd
-            .args(["-f", "x11grab", "-framerate", &fps])
-            .args(["-draw_mouse", "1", "-i"])
-            .arg(display),
-        Input::AvFoundation => cmd
-            .args(["-f", "avfoundation", "-capture_cursor", "1"])
-            .args(["-framerate", &fps, "-i"])
-            .arg(match options.microphone {
-                Some(Microphone::AvFoundation) => "Capture screen 0:default",
-                _ => "Capture screen 0:none",
-            }),
+        Input::X11(display) => {
+            cmd.args(["-f", "x11grab", "-framerate", &fps, "-draw_mouse",
+                if options.embed_cursor { "1" } else { "0" }]);
+            if let Some(m) = &options.monitor {
+                cmd.args(["-grab_x", &m.left.to_string(), "-grab_y", &m.top.to_string(),
+                    "-video_size", &format!("{}x{}", m.width, m.height)]);
+            }
+            cmd.arg("-i").arg(display)
+        }
+        Input::AvFoundation(index) => {
+            let audio = if matches!(options.microphone, Some(Microphone::AvFoundation)) {
+                "default"
+            } else {
+                "none"
+            };
+            cmd.args(["-f", "avfoundation", "-capture_cursor",
+                if options.embed_cursor { "1" } else { "0" },
+                "-capture_mouse_clicks", "0", "-framerate", &fps, "-i"])
+                .arg(format!("Capture screen {index}:{audio}"))
+        }
     };
     // FFmpeg reads every input on its own thread. The bundled FFmpeg 9.1 treats
     // `-thread_queue_size` as output-only and refuses to open an input after it.
@@ -293,6 +304,7 @@ mod tests {
             threads: 16,
             monitor: None,
             use_ddagrab: false,
+            embed_cursor: false,
             fps: 30,
             resolution,
             quality: Quality::High,
@@ -304,7 +316,7 @@ mod tests {
     fn resize_only_after_opening_the_full_device() {
         for (input, device, cursor) in [
             (Input::Gdi, "desktop", "0"),
-            (Input::X11(":97".into()), ":97", "1"),
+            (Input::X11(":97".into()), ":97", "0"),
         ] {
             for resolution in Resolution::ALL {
                 let args = args(&command(&input, &options(resolution)));
@@ -318,6 +330,27 @@ mod tests {
                 }));
                 assert!(has(after, ["-vf", &video_filter(resolution)]));
                 assert!(after.contains(&"-an".to_owned()));
+            }
+        }
+    }
+
+    #[test]
+    fn one_cursor_and_the_selected_display_with_or_without_a_microphone() {
+        let mut o = options(Resolution::P720);
+        o.monitor = Some(crate::Monitor { left: 1920, top: 30, width: 1280, height: 960, ..side_monitor() });
+        for embed in [true, false] {
+            o.embed_cursor = embed;
+            let flag = if embed { "1" } else { "0" };
+            let x = args(&command(&Input::X11(":11.1".into()), &o));
+            for pair in [["-grab_x", "1920"], ["-grab_y", "30"], ["-video_size", "1280x960"], ["-draw_mouse", flag], ["-i", ":11.1"]] {
+                assert!(has(&x, pair));
+            }
+            for mic in [true, false] {
+                o.microphone = mic.then_some(Microphone::AvFoundation);
+                let mac = args(&command(&Input::AvFoundation(2), &o));
+                assert!(has(&mac, ["-capture_cursor", flag]));
+                assert!(has(&mac, ["-capture_mouse_clicks", "0"]));
+                assert!(has(&mac, ["-i", if mic { "Capture screen 2:default" } else { "Capture screen 2:none" }]));
             }
         }
     }
@@ -385,6 +418,7 @@ mod tests {
                                 Encoder::Amf => "-qp_p",
                                 Encoder::Nvenc => "-qp",
                                 Encoder::Qsv => "-global_quality",
+                                Encoder::VideoToolbox => unreachable!("Windows encoder set"),
                             };
                             assert!(has(&a, [key, &quality.capture_crf().to_string()]));
                             if mic {
@@ -456,11 +490,11 @@ mod tests {
         }
 
         o.microphone = Some(Microphone::AvFoundation);
-        let mac = args(&command(&Input::AvFoundation, &o));
+        let mac = args(&command(&Input::AvFoundation(0), &o));
         assert!(has(&mac, ["-i", "Capture screen 0:default"]));
         assert_eq!(mac.iter().filter(|a| *a == "-i").count(), 1);
         o.microphone = None;
-        let silent = args(&command(&Input::AvFoundation, &o));
+        let silent = args(&command(&Input::AvFoundation(0), &o));
         assert!(
             has(&silent, ["-i", "Capture screen 0:none"]) && silent.contains(&"-an".to_owned())
         );

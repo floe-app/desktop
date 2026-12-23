@@ -5,6 +5,7 @@ mod capture_command;
 mod capture_progress;
 mod export;
 mod monitor;
+mod pointer;
 mod recording;
 mod requirements;
 #[cfg(test)]

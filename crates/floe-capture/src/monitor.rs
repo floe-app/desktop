@@ -1,4 +1,4 @@
-//! Physical desktop coordinates and DXGI indices are taken from the same descriptor.
+//! Capture bounds are in the native pointer coordinate system of each display.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Monitor {
     pub name: String,
@@ -74,7 +74,11 @@ pub fn monitors() -> Vec<Monitor> {
     list.sort_by_key(|m| (m.left != 0 || m.top != 0, m.name.clone()));
     list
 }
-#[cfg(not(windows))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn monitors() -> Vec<Monitor> {
+    crate::pointer::monitors()
+}
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn monitors() -> Vec<Monitor> {
     Vec::new()
 }

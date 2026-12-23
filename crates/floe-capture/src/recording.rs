@@ -1,12 +1,13 @@
 //! A live recording: the worker thread that owns FFmpeg, the state the UI polls, the
-//! one-time fallback to GDI and libx264, and publishing the finished take.
+//! one-time fallback to software capture, and publishing the finished take.
 use crate::{
     atomic, capabilities, capture_command, capture_progress, err, export, monitors,
     settings::Settings,
     take::{Take, fresh_dir},
 };
 #[cfg(windows)]
-use crate::{windows_pointer, windows_timing};
+use crate::windows_timing;
+use crate::pointer;
 use floe_core::{CursorSample, CursorTrack, Scene};
 use std::{
     fs,
@@ -130,17 +131,9 @@ impl Recording {
         let root = settings.library()?;
         let native =
             std::env::var_os("FLOE_CAPTURE_NATIVE").as_deref() == Some(std::ffi::OsStr::new("1"));
-        let mut options = capture_command::Options::from_settings(settings, native);
-        if cfg!(windows) {
-            let monitor = monitors()
-                .into_iter()
-                .find(|m| settings.monitor.as_ref().is_none_or(|n| &m.name == n))
-                .ok_or_else(|| {
-                    err("Selected monitor not connected. Choose an available monitor in Settings.")
-                })?;
-            options.use_ddagrab = !settings.force_gdi && monitor.duplication.is_some();
-            options.monitor = Some(monitor);
-        }
+        let options = capture_command::Options::from_settings(settings, native);
+        let selected = settings.monitor.clone();
+        let force_gdi = settings.force_gdi;
         let microphone = settings.microphone;
         let (stop, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::Starting));
@@ -156,6 +149,8 @@ impl Recording {
                     scene,
                     options,
                     microphone,
+                    selected.as_deref(),
+                    force_gdi,
                     rx,
                     reports,
                     |origin| shared.lock().unwrap().on_first_frame(origin),
@@ -216,41 +211,44 @@ fn stop_requested(events: &mpsc::Receiver<CaptureEvent>) -> bool {
         .any(|e| matches!(e, CaptureEvent::Stop(_)))
 }
 
+/// Keep the native enumeration index: AVFoundation uses it to select the screen.
+fn select_monitor(list: Vec<crate::Monitor>, selected: Option<&str>) -> io::Result<(usize, crate::Monitor)> {
+    list.into_iter().enumerate().find(|(_, m)| selected.is_none_or(|n| m.name == n))
+        .ok_or_else(|| err("Selected monitor not connected. Choose an available monitor in Settings."))
+}
+
 fn record(
     root: &Path,
     scene: Scene,
     mut options: capture_command::Options,
     microphone: bool,
+    selected: Option<&str>,
+    force_gdi: bool,
     events: mpsc::Receiver<CaptureEvent>,
     reports: mpsc::Sender<CaptureEvent>,
     on_first_frame: impl Fn(Instant) -> bool,
     on_fallback: impl Fn(String),
 ) -> io::Result<Outcome> {
-    let input = capture_command::Input::current()?;
+    // Probe before enumerating displays so the index is fresh when FFmpeg starts.
+    let info = capabilities::discover(options.cpu_only);
+    if stop_requested(&events) { return Ok(Outcome::Cancelled); }
+    let (index, monitor) = select_monitor(monitors(), selected)?;
+    options.use_ddagrab = !force_gdi && info.ddagrab && monitor.duplication.is_some();
+    options.encoder = info.encoder;
+    options.monitor = Some(monitor);
+    let input = capture_command::Input::current(index)?;
     // Look for the microphone and the encoders before reserving a take, so a missing
     // device, or a stop while FFmpeg is asked what it can do, leaves no folder.
     if microphone {
         options.microphone = Some(capture_command::Microphone::find(&input)?);
     }
-    let header = matches!(input, capture_command::Input::Gdi).then(|| {
-        let info = capabilities::discover(options.cpu_only);
-        options.encoder = info.encoder;
-        options.use_ddagrab &= info.ddagrab;
-        format!(
-            "floe ffmpeg: {} ddagrab={} video_encoders={}",
-            info.version,
-            info.ddagrab,
-            info.encoders.join(",")
-        )
-    });
     if stop_requested(&events) {
         return Ok(Outcome::Cancelled);
     }
     let dir = fresh_dir(root)?;
     let log = dir.join("capture.log");
-    if let Some(header) = header {
-        writeln!(fs::File::create(&log)?, "{header}")?;
-    }
+    writeln!(fs::File::create(&log)?, "floe ffmpeg: {} ddagrab={} video_encoders={}",
+        info.version, info.ddagrab, info.encoders.join(","))?;
     let session = Session {
         dir: &dir,
         log: &log,
@@ -264,11 +262,15 @@ fn record(
         let attempt = if stop_requested(&events) {
             Attempt::Cancelled
         } else {
+            let sampler = options.monitor.as_ref().and_then(pointer::Sampler::open);
+            // Keep a native cursor without a duplicate if sampling is unavailable.
+            options.embed_cursor = sampler.is_none();
             record_attempt(
                 &session,
                 &options,
                 attempt,
                 capture_command::command(&input, &options),
+                sampler,
             )?
         };
         match attempt {
@@ -355,6 +357,7 @@ fn record_attempt(
     options: &capture_command::Options,
     attempt: u8,
     mut c: Command,
+    mut sampler: Option<pointer::Sampler>,
 ) -> io::Result<Attempt> {
     let Session {
         dir,
@@ -383,7 +386,7 @@ fn record_attempt(
         match input {
             capture_command::Input::Gdi => "gdigrab",
             capture_command::Input::X11(_) => "x11grab",
-            capture_command::Input::AvFoundation => "avfoundation",
+            capture_command::Input::AvFoundation(_) => "avfoundation",
         }
     };
     let args: Vec<_> = c
@@ -427,11 +430,6 @@ fn record_attempt(
             })
         })?;
     let mut pointer = CursorTrack::new();
-    #[cfg(windows)]
-    let mut sampler = windows_pointer::PointerSampler::new(
-        options.monitor.as_ref().expect("resolved Windows monitor"),
-    );
-    #[cfg(windows)]
     let mut cursor_polls = 0_u64;
     let mut origin = None;
     // The recording showed as started before any stop: the stop then saves the take
@@ -439,14 +437,10 @@ fn record_attempt(
     let mut shown = false;
     let mut stopping = None;
     loop {
-        #[cfg(windows)]
-        if stopping.is_none() {
+        if stopping.is_none() && sampler.is_some() {
             cursor_polls += 1;
         }
-        #[cfg(windows)]
-        if stopping.is_none()
-            && let Some((x, y, click)) = sampler.sample()
-        {
+        if stopping.is_none() && let Some((x, y, click)) = sampler.as_mut().and_then(pointer::Sampler::sample) {
             let t = start.elapsed().as_secs_f64();
             let p = floe_core::Vec2::new(x, y);
             pointer.push_sample(t, p);
@@ -473,8 +467,8 @@ fn record_attempt(
                     )));
                 }
                 return Ok(Attempt::Fallback(format!(
-                    "{method}/{encoder} failed ({status}): {}. Using GDI / libx264.",
-                    log_tail(log)
+                    "{method}/{encoder} failed ({status}): {}. Using {} / libx264.",
+                    log_tail(log), if matches!(input, capture_command::Input::Gdi) { "GDI" } else { method }
                 )));
             }
             if !status.success() || stopping.is_none() {
@@ -495,13 +489,8 @@ fn record_attempt(
         if stopping.is_none() && origin.is_none() && start.elapsed() > Duration::from_secs(25) {
             return Err(err(format!("No frames arrived. Check {}", log.display())));
         }
-        // Stop and first progress wake immediately. Only Windows needs to wake
-        // frequently while recording (to sample the unembedded pointer).
-        let poll_ms = if cfg!(windows) || stopping.is_some() {
-            12
-        } else {
-            200
-        };
+        // Sample faster than a frame to distinguish short primary presses on X11.
+        let poll_ms = if stopping.is_some() || cfg!(windows) { 12 } else if sampler.is_some() { 8 } else { 200 };
         match events.recv_timeout(Duration::from_millis(poll_ms)) {
             Ok(CaptureEvent::First(id, report)) if id == attempt => {
                 let o = report.origin(start);
@@ -520,10 +509,11 @@ fn record_attempt(
         }
     }
     let exited = Instant::now();
-    #[cfg(windows)]
     {
-        let active = period.0;
-        drop(period);
+        #[cfg(windows)]
+        let active = { let active = period.0; drop(period); active };
+        #[cfg(not(windows))]
+        let active = false;
         if let Ok(mut file) = fs::OpenOptions::new().append(true).open(log) {
             let sample_wall_s = stopping
                 .unwrap_or(exited)
@@ -636,6 +626,17 @@ mod tests {
     use super::*;
     use floe_core::{MouseButton, Vec2};
 
+    #[test]
+    fn a_disconnected_display_never_selects_another_one() {
+        let list = || ["Primary", "Side"].map(|name| crate::Monitor {
+            name: name.into(), left: 0, top: 0, width: 1280, height: 800, duplication: None
+        }).to_vec();
+        assert_eq!(select_monitor(list(), None).unwrap().0, 0);
+        assert_eq!(select_monitor(list(), Some("Side")).unwrap().0, 1);
+        assert!(select_monitor(list(), Some("Missing")).is_err());
+        assert!(select_monitor(vec![], None).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn early_failure_preserves_source_retries_only_once_and_honors_stop() {
@@ -665,7 +666,7 @@ mod tests {
                 reports: &tx,
                 on_first_frame: &|_| true,
             };
-            record_attempt(&session, &o, attempt, cmd)
+            record_attempt(&session, &o, attempt, cmd, None)
         };
         assert!(
             matches!(run(0,false),Ok(Attempt::Fallback(s)) if s.contains("device unavailable"))
@@ -705,7 +706,7 @@ mod tests {
             on_first_frame: &|_| true,
         };
         assert!(matches!(
-            record_attempt(&session, &o, 0, cmd),
+            record_attempt(&session, &o, 0, cmd, None),
             Ok(Attempt::Cancelled)
         ));
         assert!(!root.join("take.json").exists());
