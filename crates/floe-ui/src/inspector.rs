@@ -94,12 +94,11 @@ impl Page {
         }
     }
 
-    /// Why the page has nothing to style on this system, if so. Only Windows
-    /// records the pointer for cursor styling; manual zooms work on every platform.
-    fn unavailable(self) -> Option<&'static str> {
+    /// Manual zooms work even on old takes whose cursor is baked into the video.
+    fn unavailable(self, has_pointer: bool) -> Option<&'static str> {
         match self {
             Page::Look | Page::Zoom => None,
-            Page::Cursor => (!cfg!(windows)).then_some("the pointer is recorded only on Windows"),
+            Page::Cursor => (!has_pointer).then_some("no separate pointer track is available"),
         }
     }
 }
@@ -334,7 +333,7 @@ impl Studio {
     /// Open `page` in the inspector, unfolding it if it was folded away. The tab of
     /// the page already on screen folds the inspector, as side bars in editors do.
     fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if page.unavailable().is_some() {
+        if page.unavailable(self.has_pointer_track()).is_some() {
             return;
         }
         if self.inspector_open && self.page == page {
@@ -359,9 +358,9 @@ impl Studio {
     }
 
     /// The page the inspector shows: the one last opened, unless it has nothing to
-    /// style on this system.
+    /// style on this take.
     fn shown_page(&self) -> Page {
-        if self.page.unavailable().is_some() {
+        if self.page.unavailable(self.has_pointer_track()).is_some() {
             Page::default()
         } else {
             self.page
@@ -377,7 +376,7 @@ impl Studio {
             RailTab::new(("inspector-page", page as usize), page.icon(), page.name())
                 .selected(selected)
                 .when(selected, |t| t.keys("secondary-alt-b"))
-                .unavailable(page.unavailable())
+                .unavailable(page.unavailable(self.has_pointer_track()))
                 .on_click(cx.listener(move |s, _, _, cx| s.open_page(page, cx)))
         });
         Rail::new("inspector-pages", "Inspector pages")
@@ -496,7 +495,10 @@ impl Studio {
     /// depth, Auto/Manual focus and aim point, or delete it), or add a zoom at the
     /// playhead, above the take-wide auto-zoom defaults.
     fn zoom_page(&self, locked: bool, cx: &Context<Self>) -> Div {
-        let can_auto_clicks = cfg!(windows);
+        let can_auto_clicks = self
+            .pointer
+            .as_ref()
+            .is_some_and(|(track, _)| !track.is_empty() && !track.clicks.is_empty());
         let auto_section = section("Auto-zoom").child(
             col()
                 .w_full()
@@ -504,7 +506,7 @@ impl Studio {
                 .child(self.switch_for(Toggle::Zoom, locked || !can_auto_clicks, cx))
                 .when(!can_auto_clicks, |el| {
                     el.child(small(
-                        "Click tracking is recorded on Windows.",
+                        "No recorded clicks are available.",
                         Tone::TextMuted,
                     ))
                 })
@@ -531,7 +533,7 @@ impl Studio {
                 .when(!can_follow, |s| {
                     s.cursor_default()
                         .opacity(opacity::DISABLED)
-                        .tooltip(tooltip("Follows the recorded pointer (Windows only)", None))
+                        .tooltip(tooltip("This take has no separate pointer track.", None))
                 })
                 .when(!locked && can_follow, |s| {
                     s.on_click(cx.listener(|s, _, _, cx| {
@@ -677,9 +679,16 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{PANEL_TRANSITION, PanelMotion};
+    use super::{PANEL_TRANSITION, Page, PanelMotion};
     use crate::design::{font, size, space};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn cursor_controls_depend_on_the_take_not_the_host() {
+        assert!(Page::Cursor.unavailable(false).is_some());
+        assert!(Page::Cursor.unavailable(true).is_none());
+        assert!(Page::Zoom.unavailable(false).is_none());
+    }
 
     #[test]
     fn panel_motion_interpolates_and_retargets_mid_flight() {

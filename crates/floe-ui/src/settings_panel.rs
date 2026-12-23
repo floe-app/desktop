@@ -11,6 +11,12 @@ use gpui::component::{
 
 type Choice = Entity<SelectState<Vec<&'static str>>>;
 
+const AUTOMATIC: &str = if cfg!(target_os = "linux") {
+    "Entire desktop (automatic)"
+} else {
+    "Primary (automatic)"
+};
+
 const FPS_LABELS: [&str; 4] = ["15 fps", "24 fps", "30 fps", "60 fps"];
 const RESOLUTION_LABELS: [&str; 4] = ["Up to 720p", "Up to 1080p", "Up to 1440p", "Native size"];
 const QUALITY_LABELS: [&str; 3] = ["Standard", "High", "Maximum"];
@@ -43,13 +49,27 @@ impl SettingsPanel {
             let labels = labels.to_vec();
             cx.new(|cx| SelectState::new(labels, selected, w, cx))
         };
-        let mut names = vec!["Primary (automatic)".to_owned()];
-        names.extend(floe_capture::monitors().into_iter().map(|m| m.name));
-        let selected = settings
-            .monitor
-            .as_ref()
-            .map_or(Some(0), |n| names.iter().position(|v| v == n));
-        let monitor = cx.new(|cx| SelectState::new(names, selected.map(IndexPath::new), w, cx));
+        let monitor = cx.new(|cx| {
+            SelectState::new(vec![AUTOMATIC.to_owned()], None, w, cx)
+        });
+        // Enumerating displays may contact the X server. Never block the window.
+        let list = cx.background_executor().spawn(async { floe_capture::monitors() });
+        cx.spawn_in(w, async move |this, cx| {
+            let mut names = vec![AUTOMATIC.to_owned()];
+            names.extend(list.await.into_iter().map(|m| m.name).filter(|name| {
+                !cfg!(target_os = "linux") || name != "Entire desktop"
+            }));
+            let _ = this.update_in(cx, |this, w, cx| {
+                let selected = this.settings.monitor.as_ref().map_or(Some(0), |name| {
+                    names.iter().position(|n| n == name)
+                });
+                this.monitor.update(cx, |state, cx| {
+                    state.set_items(names, w, cx);
+                    state.set_selected_index(selected.map(IndexPath::new), w, cx);
+                });
+            });
+        })
+        .detach();
         cx.subscribe_in(
             &monitor,
             w,
@@ -58,7 +78,7 @@ impl SettingsPanel {
                     return;
                 };
                 this.change(cx, |s| {
-                    s.monitor = (name != "Primary (automatic)").then(|| name.clone())
+                    s.monitor = (name != AUTOMATIC).then(|| name.clone())
                 });
             },
         )
@@ -218,8 +238,7 @@ impl Render for SettingsPanel {
                     .id("quality")
                     .accessibility_label("Quality"),
             ))
-            .when(cfg!(windows), |el| {
-                el.child(setting_row(
+            .child(setting_row(
                     "Encoder",
                     Some(
                         "For recording. Auto uses the GPU when it works; CPU uses x264. Exports always use x264.",
@@ -235,7 +254,8 @@ impl Render for SettingsPanel {
                         .id("monitor")
                         .accessibility_label("Capture monitor"),
                 ))
-                .child(setting_row(
+            .when(cfg!(windows), |el| {
+                el.child(setting_row(
                     "Use GDI capture",
                     Some("Skip Desktop Duplication for this display."),
                     end(
