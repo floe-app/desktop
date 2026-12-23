@@ -35,7 +35,7 @@ def target(run):
 def candidate(run, name):
     path = f'actions/runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs?per_page=100'
     page = api(path)
-    # Fail closed on an incomplete list or any other failing job. Publish is skipped.
+    # Fail closed on an incomplete list or any other failing job.
     jobs = page['jobs']
     if not jobs or len(jobs) != page['total_count']:
         return None
@@ -43,8 +43,12 @@ def candidate(run, name):
     if len(failed) != 1:
         return None
     job = failed[0]
+    # Older tags have a direct matrix job. New ones call a per-platform workflow.
+    names = {name}
+    if run['path'] == '.github/workflows/release.yml':
+        names.add(f'{name} / Build and check')
     if not (
-        job['name'] == name
+        job['name'] in names
         and job['labels'] == ['macos-15']
         and job['conclusion'] == 'cancelled'
         and job['runner_id'] == 0

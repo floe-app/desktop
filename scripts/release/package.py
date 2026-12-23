@@ -55,7 +55,7 @@ Prefer an installer with a Start menu entry and clean uninstall? Download
 floe-{version}-windows-x86_64.msi from the same release page instead.
 
 This build is not code-signed, so Windows SmartScreen may warn the first time. Choose
-"More info", then "Run anyway". Check the download against SHA256SUMS on the release page:
+"More info", then "Run anyway". Check the download against SHA256SUMS-windows on the release page:
 
     Get-FileHash .\\floe-{version}-windows-x86_64.zip
 

@@ -61,6 +61,14 @@ class RetryMacOS(unittest.TestCase):
         retry.recover(22, 5)
         self.assertEqual(len(self.posts), 4)
 
+    def test_retry_only_the_build_in_the_per_platform_release_workflow(self):
+        self.job['name'] += ' / Build and check'
+        self.source['run_attempt'] = 4
+        retry.recover(22, 4)
+        self.assertEqual(self.posts, ['actions/jobs/33/rerun'])
+        self.job['name'] = 'Package / Package (macOS arm64) / Publish downloads'
+        self.assertIsNone(retry.candidate(self.source, retry.target(self.source)[1]))
+
     def test_main_ci_stops_after_success(self):
         self.source.update(path='.github/workflows/ci.yml', head_branch='main')
         self.job['name'] = 'Build and test (macOS arm64)'

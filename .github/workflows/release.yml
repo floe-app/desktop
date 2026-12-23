@@ -3,8 +3,7 @@ name: Release
 # Tag-gated: only a pushed tag vX.Y.Z[-pre] starts this workflow. The tag must equal the Cargo
 # workspace version and be reachable from the default branch. The Package workflow then tests,
 # builds and smoke-tests Windows (MSI + zip), Linux (AppImage, deb, rpm, tar.gz) and macOS (two DMGs).
-# Only after every package passes is the GitHub release published. A plain tag becomes the latest
-# release; a SemVer suffix (v0.3.0-rc.1) makes a prerelease that is never marked latest.
+# Publish the page first. Each platform adds its own verified files and updates Downloads.
 on:
   push:
     tags:
@@ -24,12 +23,11 @@ defaults:
 jobs:
   verify:
     name: Verify tag
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       version: ${{ steps.check.outputs.version }}
-      prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,73 +51,34 @@ jobs:
             exit 1
           fi
 
-  package:
-    name: Package
+  create:
+    name: Open release page
     needs: verify
-    uses: ./.github/workflows/package.yml
-    with:
-      version: ${{ needs.verify.outputs.version }}
-
-  publish:
-    name: Publish GitHub release
-    needs: [verify, package]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: write
-      id-token: write
-      attestations: write
-    env:
-      VERSION: ${{ needs.verify.outputs.version }}
-      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
-      GH_TOKEN: ${{ github.token }}
+    # Serialize changes to the release body and the repository-wide Latest pointer.
+    # Without queue: max GitHub replaces a pending publisher when another arrives.
+    concurrency:
+      group: floe-release-writer
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: floe-${{ needs.verify.outputs.version }}-*
-          merge-multiple: true
-          path: dist
-      - name: Checksums and notes
-        run: |
-          cd dist
-          expected=(
-            "floe-${VERSION}-windows-x86_64.msi" "floe-${VERSION}-windows-x86_64.zip"
-            "floe-${VERSION}-linux-x86_64.AppImage" "floe-${VERSION}-linux-x86_64.deb"
-            "floe-${VERSION}-linux-x86_64.rpm" "floe-${VERSION}-linux-x86_64.tar.gz"
-            "floe-${VERSION}-macos-arm64.dmg" "floe-${VERSION}-macos-x86_64.dmg"
-          )
-          for file in "${expected[@]}"; do
-            [[ -s $file ]] || { echo "::error::missing package $file"; exit 1; }
-          done
-          sha256sum "${expected[@]}" > SHA256SUMS
-          cat SHA256SUMS
-          cd ..
-          # The annotated tag message is the change list; a lightweight tag has none.
-          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
-            --jq '"\(.object.type) \(.object.sha)"')
-          : > changes.md
-          if [[ $type == tag ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.message' > changes.md
-          fi
-          python3 scripts/release/notes.py "$VERSION" dist changes.md > notes.md
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/floe-${{ needs.verify.outputs.version }}-*
-            dist/SHA256SUMS
-      - name: Create release
-        run: |
-          latest=true
-          if [[ $PRERELEASE == true ]]; then latest=false; fi
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --title "Floe ${VERSION}" \
-            --notes-file notes.md \
-            --prerelease="$PRERELEASE" \
-            --latest="$latest" \
-            dist/floe-"${VERSION}"-* dist/SHA256SUMS
+      - name: Create or resume the verified release without promoting it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/publish.py create
+
+  package:
+    name: Package
+    needs: [verify, create]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/package.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
