@@ -60,3 +60,11 @@ The Release workflow rejects a tag that doesn't match the Cargo version or isn't
 
 - A plain tag such as `v0.6.0` becomes the latest release.
 - A tag with a prerelease suffix such as `v0.6.0-rc.1` becomes a prerelease and is never marked latest.
+
+## When GitHub cannot allocate a Mac
+
+[Retry macOS runner allocation](../.github/workflows/retry-infrastructure.yml) watches failed Release tag pushes and CI pushes to `main`, not pull requests. It retries only when the sole unsuccessful job (apart from skipped jobs) is macOS arm64, no runner or step started and GitHub reports `The job was not acquired by Runner of type hosted even after multiple attempts`. It does not retry test failures, failed builds or cancelled workflows.
+
+The delays before attempts 2 through 5 are 2, 5, 10 and 20 minutes. Manual attempts count too. The controller checks the current tag or branch and attempt again before retrying. It watches each intermediate retry for up to 35 minutes; stopping the controller never cancels the build. Only the affected job and its dependants run again. Release still requires every package before publishing.
+
+If capacity is still unavailable, check the latest **Release** attempt in Actions. Once no retry is pending, use **Re-run failed jobs** on that run. Do not move the tag or start a separate Package run. A retry of CI alone cannot publish the release.
