@@ -2,18 +2,18 @@
 //! scaling the video. The renderer consumes the existing version-one track.
 use crate::Monitor;
 
-#[cfg(target_os = "linux")]
-mod x11;
 #[cfg(target_os = "macos")]
 mod quartz;
 #[cfg(target_os = "linux")]
-use x11 as native;
-#[cfg(target_os = "macos")]
-use quartz as native;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use native::monitors;
+mod x11;
 #[cfg(windows)]
 pub(crate) use crate::windows_pointer::PointerSampler as Sampler;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use native::monitors;
+#[cfg(target_os = "macos")]
+use quartz as native;
+#[cfg(target_os = "linux")]
+use x11 as native;
 #[cfg(windows)]
 impl Sampler {
     pub fn open(monitor: &Monitor) -> Option<Self> {
@@ -31,7 +31,10 @@ impl Monitor {
             (size > 1 && (0.0..f64::from(size)).contains(&offset))
                 .then(|| (offset / f64::from(size - 1)).min(1.0) as f32)
         };
-        Some((axis(x, self.left, self.width)?, axis(y, self.top, self.height)?))
+        Some((
+            axis(x, self.left, self.width)?,
+            axis(y, self.top, self.height)?,
+        ))
     }
 }
 
@@ -76,8 +79,12 @@ impl Sampler {
 pub(crate) struct Sampler;
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl Sampler {
-    pub fn open(_: &Monitor) -> Option<Self> { None }
-    pub fn sample(&mut self) -> Option<(f32, f32, bool)> { None }
+    pub fn open(_: &Monitor) -> Option<Self> {
+        None
+    }
+    pub fn sample(&mut self) -> Option<(f32, f32, bool)> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -86,7 +93,14 @@ mod tests {
 
     #[test]
     fn normalize_fractional_points_before_video_scaling() {
-        let m = Monitor { name: "Left".into(), left: -1440, top: -100, width: 1440, height: 900, duplication: None };
+        let m = Monitor {
+            name: "Left".into(),
+            left: -1440,
+            top: -100,
+            width: 1440,
+            height: 900,
+            duplication: None,
+        };
         assert_eq!(m.position(-1440., -100.), Some((0., 0.)));
         assert_eq!(m.position(-720.5, 349.5), Some((0.5, 0.5)));
         assert_eq!(m.position(-0.5, 799.5), Some((1., 1.)));
@@ -98,14 +112,20 @@ mod tests {
 
     #[test]
     fn held_record_button_drag_release_and_tap() {
-        let held = Button { down: true, presses: 0 };
+        let held = Button {
+            down: true,
+            presses: 0,
+        };
         let mut state = held;
         assert!(!state.update(held));
         assert!(!state.update(Button::default()));
         assert!(state.update(held));
         assert!(!state.update(held));
         assert!(!state.update(Button::default()));
-        let tap = Button { down: false, presses: 1 };
+        let tap = Button {
+            down: false,
+            presses: 1,
+        };
         assert!(state.update(tap));
         assert!(!state.update(tap));
     }

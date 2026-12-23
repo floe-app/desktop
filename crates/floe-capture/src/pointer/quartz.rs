@@ -4,11 +4,20 @@ use super::{Button, Monitor};
 use std::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Point { x: f64, y: f64 }
+struct Point {
+    x: f64,
+    y: f64,
+}
 #[repr(C)]
-struct Size { width: f64, height: f64 }
+struct Size {
+    width: f64,
+    height: f64,
+}
 #[repr(C)]
-struct Rect { origin: Point, size: Size }
+struct Rect {
+    origin: Point,
+    size: Size,
+}
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
@@ -19,7 +28,9 @@ unsafe extern "C" {
     fn CGEventSourceCounterForEventType(state: i32, kind: u32) -> u32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" { fn CFRelease(value: *const c_void); }
+unsafe extern "C" {
+    fn CFRelease(value: *const c_void);
+}
 
 pub(crate) fn monitors() -> Vec<Monitor> {
     let mut count = 0;
@@ -33,12 +44,20 @@ pub(crate) fn monitors() -> Vec<Monitor> {
         if CGGetActiveDisplayList(count, ids.as_mut_ptr(), &mut count) != 0 {
             return vec![];
         }
-        ids.into_iter().take(count as usize).map(|id| {
-            let r = CGDisplayBounds(id);
-            Monitor { name: format!("Display {id}"), left: r.origin.x as i32,
-                top: r.origin.y as i32, width: r.size.width as u32,
-                height: r.size.height as u32, duplication: None }
-        }).collect()
+        ids.into_iter()
+            .take(count as usize)
+            .map(|id| {
+                let r = CGDisplayBounds(id);
+                Monitor {
+                    name: format!("Display {id}"),
+                    left: r.origin.x as i32,
+                    top: r.origin.y as i32,
+                    width: r.size.width as u32,
+                    height: r.size.height as u32,
+                    duplication: None,
+                }
+            })
+            .collect()
     }
 }
 
@@ -57,11 +76,15 @@ impl Source {
         // before any early return. No event tap or interception is needed.
         unsafe {
             let event = CGEventCreate(ptr::null());
-            if event.is_null() { return None; }
+            if event.is_null() {
+                return None;
+            }
             let p = CGEventGetLocation(event);
             CFRelease(event);
-            let button = Button { down: CGEventSourceButtonState(SESSION, LEFT),
-                presses: CGEventSourceCounterForEventType(SESSION, LEFT_DOWN) };
+            let button = Button {
+                down: CGEventSourceButtonState(SESSION, LEFT),
+                presses: CGEventSourceCounterForEventType(SESSION, LEFT_DOWN),
+            };
             Some((self.0.position(p.x, p.y), button))
         }
     }

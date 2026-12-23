@@ -505,10 +505,7 @@ impl Studio {
                 .gap(px(space::M))
                 .child(self.switch_for(Toggle::Zoom, locked || !can_auto_clicks, cx))
                 .when(!can_auto_clicks, |el| {
-                    el.child(small(
-                        "No recorded clicks are available.",
-                        Tone::TextMuted,
-                    ))
+                    el.child(small("No recorded clicks are available.", Tone::TextMuted))
                 })
                 .child(
                     Slider::new(

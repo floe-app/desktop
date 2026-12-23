@@ -54,7 +54,14 @@ impl Encoder {
                     Quality::High => "75",
                     Quality::Maximum => "95",
                 };
-                cmd.args(["-allow_sw", "0", "-realtime", "1", "-global_quality", percent]);
+                cmd.args([
+                    "-allow_sw",
+                    "0",
+                    "-realtime",
+                    "1",
+                    "-global_quality",
+                    percent,
+                ]);
             }
             Self::Cpu => unreachable!("not a hardware encoder"),
         }
@@ -142,10 +149,15 @@ pub(crate) fn finishes(cmd: &mut Command, timeout: Duration) -> bool {
     }
 }
 fn select(names: &[String], cpu: bool, mut probe: impl FnMut(Encoder) -> bool) -> Encoder {
-    [Encoder::Amf, Encoder::Nvenc, Encoder::Qsv, Encoder::VideoToolbox]
-        .into_iter()
-        .find(|e| !cpu && names.iter().any(|n| n == e.name()) && probe(*e))
-        .unwrap_or(Encoder::Cpu)
+    [
+        Encoder::Amf,
+        Encoder::Nvenc,
+        Encoder::Qsv,
+        Encoder::VideoToolbox,
+    ]
+    .into_iter()
+    .find(|e| !cpu && names.iter().any(|n| n == e.name()) && probe(*e))
+    .unwrap_or(Encoder::Cpu)
 }
 pub(super) fn discover(cpu: bool) -> Inventory {
     let binary = tool("ffmpeg");
@@ -239,7 +251,14 @@ mod tests {
             let mut cmd = Command::new("ffmpeg");
             enc.hardware_args(&mut cmd, q);
             let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
-            assert!(args.ends_with(&["-allow_sw", "0", "-realtime", "1", "-global_quality", percent]));
+            assert!(args.ends_with(&[
+                "-allow_sw",
+                "0",
+                "-realtime",
+                "1",
+                "-global_quality",
+                percent
+            ]));
         }
     }
 

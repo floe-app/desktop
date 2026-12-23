@@ -49,20 +49,25 @@ impl SettingsPanel {
             let labels = labels.to_vec();
             cx.new(|cx| SelectState::new(labels, selected, w, cx))
         };
-        let monitor = cx.new(|cx| {
-            SelectState::new(vec![AUTOMATIC.to_owned()], None, w, cx)
-        });
+        let monitor = cx.new(|cx| SelectState::new(vec![AUTOMATIC.to_owned()], None, w, cx));
         // Enumerating displays may contact the X server. Never block the window.
-        let list = cx.background_executor().spawn(async { floe_capture::monitors() });
+        let list = cx
+            .background_executor()
+            .spawn(async { floe_capture::monitors() });
         cx.spawn_in(w, async move |this, cx| {
             let mut names = vec![AUTOMATIC.to_owned()];
-            names.extend(list.await.into_iter().map(|m| m.name).filter(|name| {
-                !cfg!(target_os = "linux") || name != "Entire desktop"
-            }));
+            names.extend(
+                list.await
+                    .into_iter()
+                    .map(|m| m.name)
+                    .filter(|name| !cfg!(target_os = "linux") || name != "Entire desktop"),
+            );
             let _ = this.update_in(cx, |this, w, cx| {
-                let selected = this.settings.monitor.as_ref().map_or(Some(0), |name| {
-                    names.iter().position(|n| n == name)
-                });
+                let selected = this
+                    .settings
+                    .monitor
+                    .as_ref()
+                    .map_or(Some(0), |name| names.iter().position(|n| n == name));
                 this.monitor.update(cx, |state, cx| {
                     state.set_items(names, w, cx);
                     state.set_selected_index(selected.map(IndexPath::new), w, cx);

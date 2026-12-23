@@ -216,11 +216,23 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
             cmd.args(["-i", "desktop"])
         }
         Input::X11(display) => {
-            cmd.args(["-f", "x11grab", "-framerate", &fps, "-draw_mouse",
-                if options.embed_cursor { "1" } else { "0" }]);
+            cmd.args([
+                "-f",
+                "x11grab",
+                "-framerate",
+                &fps,
+                "-draw_mouse",
+                if options.embed_cursor { "1" } else { "0" },
+            ]);
             if let Some(m) = &options.monitor {
-                cmd.args(["-grab_x", &m.left.to_string(), "-grab_y", &m.top.to_string(),
-                    "-video_size", &format!("{}x{}", m.width, m.height)]);
+                cmd.args([
+                    "-grab_x",
+                    &m.left.to_string(),
+                    "-grab_y",
+                    &m.top.to_string(),
+                    "-video_size",
+                    &format!("{}x{}", m.width, m.height),
+                ]);
             }
             cmd.arg("-i").arg(display)
         }
@@ -230,10 +242,18 @@ pub(super) fn arguments(input: &Input, options: &Options) -> Vec<OsString> {
             } else {
                 "none"
             };
-            cmd.args(["-f", "avfoundation", "-capture_cursor",
+            cmd.args([
+                "-f",
+                "avfoundation",
+                "-capture_cursor",
                 if options.embed_cursor { "1" } else { "0" },
-                "-capture_mouse_clicks", "0", "-framerate", &fps, "-i"])
-                .arg(format!("Capture screen {index}:{audio}"))
+                "-capture_mouse_clicks",
+                "0",
+                "-framerate",
+                &fps,
+                "-i",
+            ])
+            .arg(format!("Capture screen {index}:{audio}"))
         }
     };
     // FFmpeg reads every input on its own thread. The bundled FFmpeg 9.1 treats
@@ -337,12 +357,24 @@ mod tests {
     #[test]
     fn one_cursor_and_the_selected_display_with_or_without_a_microphone() {
         let mut o = options(Resolution::P720);
-        o.monitor = Some(crate::Monitor { left: 1920, top: 30, width: 1280, height: 960, ..side_monitor() });
+        o.monitor = Some(crate::Monitor {
+            left: 1920,
+            top: 30,
+            width: 1280,
+            height: 960,
+            ..side_monitor()
+        });
         for embed in [true, false] {
             o.embed_cursor = embed;
             let flag = if embed { "1" } else { "0" };
             let x = args(&command(&Input::X11(":11.1".into()), &o));
-            for pair in [["-grab_x", "1920"], ["-grab_y", "30"], ["-video_size", "1280x960"], ["-draw_mouse", flag], ["-i", ":11.1"]] {
+            for pair in [
+                ["-grab_x", "1920"],
+                ["-grab_y", "30"],
+                ["-video_size", "1280x960"],
+                ["-draw_mouse", flag],
+                ["-i", ":11.1"],
+            ] {
                 assert!(has(&x, pair));
             }
             for mic in [true, false] {
@@ -350,7 +382,17 @@ mod tests {
                 let mac = args(&command(&Input::AvFoundation(2), &o));
                 assert!(has(&mac, ["-capture_cursor", flag]));
                 assert!(has(&mac, ["-capture_mouse_clicks", "0"]));
-                assert!(has(&mac, ["-i", if mic { "Capture screen 2:default" } else { "Capture screen 2:none" }]));
+                assert!(has(
+                    &mac,
+                    [
+                        "-i",
+                        if mic {
+                            "Capture screen 2:default"
+                        } else {
+                            "Capture screen 2:none"
+                        }
+                    ]
+                ));
             }
         }
     }

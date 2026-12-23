@@ -1,13 +1,13 @@
 //! A live recording: the worker thread that owns FFmpeg, the state the UI polls, the
 //! one-time fallback to software capture, and publishing the finished take.
+use crate::pointer;
+#[cfg(windows)]
+use crate::windows_timing;
 use crate::{
     atomic, capabilities, capture_command, capture_progress, err, export, monitors,
     settings::Settings,
     take::{Take, fresh_dir},
 };
-#[cfg(windows)]
-use crate::windows_timing;
-use crate::pointer;
 use floe_core::{CursorSample, CursorTrack, Scene};
 use std::{
     fs,
@@ -212,9 +212,16 @@ fn stop_requested(events: &mpsc::Receiver<CaptureEvent>) -> bool {
 }
 
 /// Keep the native enumeration index: AVFoundation uses it to select the screen.
-fn select_monitor(list: Vec<crate::Monitor>, selected: Option<&str>) -> io::Result<(usize, crate::Monitor)> {
-    list.into_iter().enumerate().find(|(_, m)| selected.is_none_or(|n| m.name == n))
-        .ok_or_else(|| err("Selected monitor not connected. Choose an available monitor in Settings."))
+fn select_monitor(
+    list: Vec<crate::Monitor>,
+    selected: Option<&str>,
+) -> io::Result<(usize, crate::Monitor)> {
+    list.into_iter()
+        .enumerate()
+        .find(|(_, m)| selected.is_none_or(|n| m.name == n))
+        .ok_or_else(|| {
+            err("Selected monitor not connected. Choose an available monitor in Settings.")
+        })
 }
 
 fn record(
@@ -231,7 +238,9 @@ fn record(
 ) -> io::Result<Outcome> {
     // Probe before enumerating displays so the index is fresh when FFmpeg starts.
     let info = capabilities::discover(options.cpu_only);
-    if stop_requested(&events) { return Ok(Outcome::Cancelled); }
+    if stop_requested(&events) {
+        return Ok(Outcome::Cancelled);
+    }
     let (index, monitor) = select_monitor(monitors(), selected)?;
     options.use_ddagrab = !force_gdi && info.ddagrab && monitor.duplication.is_some();
     options.encoder = info.encoder;
@@ -247,8 +256,13 @@ fn record(
     }
     let dir = fresh_dir(root)?;
     let log = dir.join("capture.log");
-    writeln!(fs::File::create(&log)?, "floe ffmpeg: {} ddagrab={} video_encoders={}",
-        info.version, info.ddagrab, info.encoders.join(","))?;
+    writeln!(
+        fs::File::create(&log)?,
+        "floe ffmpeg: {} ddagrab={} video_encoders={}",
+        info.version,
+        info.ddagrab,
+        info.encoders.join(",")
+    )?;
     let session = Session {
         dir: &dir,
         log: &log,
@@ -440,7 +454,9 @@ fn record_attempt(
         if stopping.is_none() && sampler.is_some() {
             cursor_polls += 1;
         }
-        if stopping.is_none() && let Some((x, y, click)) = sampler.as_mut().and_then(pointer::Sampler::sample) {
+        if stopping.is_none()
+            && let Some((x, y, click)) = sampler.as_mut().and_then(pointer::Sampler::sample)
+        {
             let t = start.elapsed().as_secs_f64();
             let p = floe_core::Vec2::new(x, y);
             pointer.push_sample(t, p);
@@ -468,7 +484,12 @@ fn record_attempt(
                 }
                 return Ok(Attempt::Fallback(format!(
                     "{method}/{encoder} failed ({status}): {}. Using {} / libx264.",
-                    log_tail(log), if matches!(input, capture_command::Input::Gdi) { "GDI" } else { method }
+                    log_tail(log),
+                    if matches!(input, capture_command::Input::Gdi) {
+                        "GDI"
+                    } else {
+                        method
+                    }
                 )));
             }
             if !status.success() || stopping.is_none() {
@@ -490,7 +511,13 @@ fn record_attempt(
             return Err(err(format!("No frames arrived. Check {}", log.display())));
         }
         // Sample faster than a frame to distinguish short primary presses on X11.
-        let poll_ms = if stopping.is_some() || cfg!(windows) { 12 } else if sampler.is_some() { 8 } else { 200 };
+        let poll_ms = if stopping.is_some() || cfg!(windows) {
+            12
+        } else if sampler.is_some() {
+            8
+        } else {
+            200
+        };
         match events.recv_timeout(Duration::from_millis(poll_ms)) {
             Ok(CaptureEvent::First(id, report)) if id == attempt => {
                 let o = report.origin(start);
@@ -511,7 +538,11 @@ fn record_attempt(
     let exited = Instant::now();
     {
         #[cfg(windows)]
-        let active = { let active = period.0; drop(period); active };
+        let active = {
+            let active = period.0;
+            drop(period);
+            active
+        };
         #[cfg(not(windows))]
         let active = false;
         if let Ok(mut file) = fs::OpenOptions::new().append(true).open(log) {
@@ -628,9 +659,18 @@ mod tests {
 
     #[test]
     fn a_disconnected_display_never_selects_another_one() {
-        let list = || ["Primary", "Side"].map(|name| crate::Monitor {
-            name: name.into(), left: 0, top: 0, width: 1280, height: 800, duplication: None
-        }).to_vec();
+        let list = || {
+            ["Primary", "Side"]
+                .map(|name| crate::Monitor {
+                    name: name.into(),
+                    left: 0,
+                    top: 0,
+                    width: 1280,
+                    height: 800,
+                    duplication: None,
+                })
+                .to_vec()
+        };
         assert_eq!(select_monitor(list(), None).unwrap().0, 0);
         assert_eq!(select_monitor(list(), Some("Side")).unwrap().0, 1);
         assert!(select_monitor(list(), Some("Missing")).is_err());
