@@ -57,9 +57,9 @@ Windows builds are unsigned. Mac builds are ad-hoc signed, not notarized. On Win
 | :-- | :-: | :-: | :-: |
 | Screen recording | Yes | X11 only | Experimental |
 | Microphone | Yes | Yes | Experimental |
-| Auto-zoom and smooth cursor | Yes | Not yet | Not yet |
+| Auto-zoom and smooth cursor | Yes | X11 only | Experimental |
 
-On Linux the pointer is part of the captured video for now, so Floe cannot smooth it or follow it with the camera.
+New takes record the pointer separately when native tracking is available. Older takes with the cursor in the video still support manual zooms. On X11, the default captures the entire desktop; individual displays are listed when `xrandr` is available.
 
 ## Roadmap
 

@@ -13,7 +13,7 @@ floe (binary)
 ```
 
 - **`floe-core`** has no UI or platform code. It turns a pointer track into a smoothed cursor path, clicks into zoom segments, and both into a camera position for every frame. It is tested on its own.
-- **`floe-capture`** runs FFmpeg to record and export, owns the take folder format and the user settings, and on Windows samples the pointer and picks the monitor and encoder.
+- **`floe-capture`** runs FFmpeg to record and export, owns the take folder format and the user settings, and samples the pointer and picks the monitor and encoder.
 - **`floe-ui`** is the studio: record and stop, the takes list, preview and export. It never reads takes, decodes or encodes on the UI thread.
 
 ## Requirements
@@ -25,12 +25,12 @@ Recording needs a session Floe can capture, and everything that reads a take nee
 1. Floe creates a new take folder, `Take-<unix millis>-<n>`, in the takes folder.
 2. FFmpeg captures the screen into `source.mkv`:
    - Windows: Desktop Duplication (`ddagrab`) or GDI (`gdigrab`), encoded with a hardware encoder when one works, otherwise `libx264`. The pointer is not drawn into the video.
-   - Linux: `x11grab`, with the pointer drawn into the video.
-   - macOS (experimental): `avfoundation`, with the pointer drawn into the video.
-3. On Windows, Floe samples the pointer position and clicks in physical desktop coordinates while FFmpeg records.
+   - Linux: `x11grab`, with XCB pointer positions in root pixels.
+   - macOS (experimental): `avfoundation`, with the display index from `CGGetActiveDisplayList` and pointer positions in Quartz points.
+3. Each capture attempt samples primary clicks and pointer motion relative to the selected display. On macOS and X11, if tracking cannot start, FFmpeg draws the native cursor and the pointer track stays empty.
 4. On stop, FFmpeg finalizes the file. The pointer track is trimmed to the recorded media interval and `take.json` is written. The take appears in the studio once `take.json` exists.
 
-If a Windows hardware capture path fails in its first 5 seconds, Floe retries once with `gdigrab` and `libx264` on the same display. The file from the failed attempt is kept as `source-attempt-1.mkv`.
+Auto probes available hardware encoders before recording. If hardware capture fails in its first 5 seconds, Floe retries once with `libx264` on the same display, using `gdigrab` on Windows. The file from the failed attempt is kept as `source-attempt-1.mkv`.
 
 A stop before the studio shows the recording as started cancels it: nothing is saved, and the take folder goes again when it holds only `capture.log` and `source.mkv`. A folder with anything else, such as `source-attempt-1.mkv`, is kept for diagnosis.
 
