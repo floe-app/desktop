@@ -102,6 +102,10 @@ enum Phase {
 /// controls that would start another.
 enum Activity {
     Idle,
+    /// The first library scan has not established whether there is a project yet.
+    Restoring {
+        show_status: bool,
+    },
     /// A folder chooser or project read. Never replace the open scene on failure.
     Opening,
     /// Moving a confirmed project as a unit. No writes can begin until it lands.
@@ -554,7 +558,7 @@ impl Studio {
         self.scene.clone()
     }
     fn screen(&self) -> Screen {
-        Screen::for_state(self.take.is_some(), self.recording().is_some())
+        Screen::for_state(self.take.is_some(), &self.activity)
     }
     fn busy(&self) -> bool {
         !matches!(self.activity, Activity::Idle)
@@ -833,6 +837,18 @@ impl Render for Studio {
         self.arm_toast(cx);
         let screen = self.screen();
         let desk = match screen {
+            Screen::Restoring { show_status } => col()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .when(show_status, |el| {
+                    el.child(
+                        small("Looking for recordings…", Tone::TextMuted)
+                            .id("restoring")
+                            .role(Role::Status),
+                    )
+                })
+                .into_any_element(),
             Screen::Start => self.start_view(cx).into_any_element(),
             Screen::Capture => self
                 .desk
@@ -957,7 +973,9 @@ impl Render for Studio {
                 }
                 cx.stop_propagation();
             }))
-            .when(screen != Screen::Start, |el| el.child(self.top_bar(w, cx)))
+            .when(matches!(screen, Screen::Editor | Screen::Capture), |el| {
+                el.child(self.top_bar(w, cx))
+            })
             .child(div().flex_1().min_h_0().w_full().child(desk))
             // With a take's frame on screen the toast sits inside it; otherwise it
             // floats at the bottom of the window.

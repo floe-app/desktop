@@ -1,24 +1,26 @@
 //! The frame, rail and optional inspector sit above a full-width timeline.
-use crate::design::size;
+use crate::{Activity, design::size};
 use gpui::{Pixels, Size, px};
 
 /// The presence of a project decides which controls are mounted and which
 /// shortcuts work. Capture takes precedence over a previously open project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
+    Restoring { show_status: bool },
     Start,
     Capture,
     Editor,
 }
 
 impl Screen {
-    pub fn for_state(project_open: bool, recording: bool) -> Self {
-        if recording {
-            Self::Capture
-        } else if project_open {
-            Self::Editor
-        } else {
-            Self::Start
+    pub fn for_state(project_open: bool, activity: &Activity) -> Self {
+        match activity {
+            Activity::Restoring { show_status } => Self::Restoring {
+                show_status: *show_status,
+            },
+            Activity::Recording(..) => Self::Capture,
+            _ if project_open => Self::Editor,
+            _ => Self::Start,
         }
     }
 }
@@ -33,16 +35,26 @@ const _: () = assert!(size::WINDOW_MIN_W <= 1280. && size::WINDOW_MIN_H <= 720.)
 
 #[cfg(test)]
 mod tests {
-    use super::Screen;
+    use super::{Activity, Screen};
     use crate::design::{size, space};
 
     #[test]
-    fn editor_tools_only_belong_to_a_visible_project() {
-        assert_eq!(Screen::for_state(false, false), Screen::Start);
-        assert_eq!(Screen::for_state(true, false), Screen::Editor);
-        for open in [false, true] {
-            assert_eq!(Screen::for_state(open, true), Screen::Capture);
+    fn startup_never_mounts_the_launcher_before_discovery_finishes() {
+        for show_status in [false, true] {
+            let scan = Activity::Restoring { show_status };
+            assert_eq!(
+                Screen::for_state(false, &scan),
+                Screen::Restoring { show_status }
+            );
         }
+        assert_eq!(Screen::for_state(true, &Activity::Idle), Screen::Editor);
+        assert_eq!(Screen::for_state(false, &Activity::Idle), Screen::Start);
+    }
+
+    #[test]
+    fn the_folder_picker_keeps_the_screen_that_opened_it() {
+        assert_eq!(Screen::for_state(false, &Activity::Opening), Screen::Start);
+        assert_eq!(Screen::for_state(true, &Activity::Opening), Screen::Editor);
     }
 
     #[test]

@@ -64,15 +64,32 @@ impl Studio {
     }
 
     /// A path comes from a completed recording or the folder picker. At startup
-    /// load preferences and the latest recording from the configured folder. The
-    /// Opening activity serializes these jobs, including the native picker.
+    /// load preferences and the latest recording from the configured folder.
+    /// Only that initial scan has no previous screen to keep visible.
     pub(super) fn read_project(
         &mut self,
         dir: Option<PathBuf>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.activity = Activity::Opening;
+        self.activity = if dir.is_some() {
+            Activity::Opening
+        } else {
+            // Delay the hint, never the read. Fast local scans should not flash
+            // a message; a slow drive should not leave an unexplained blank window.
+            let delay = cx.background_executor().timer(Duration::from_millis(350));
+            cx.spawn(async move |this, cx| {
+                delay.await;
+                let _ = this.update(cx, |s, cx| {
+                    if let Activity::Restoring { show_status } = &mut s.activity {
+                        *show_status = true;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            Activity::Restoring { show_status: false }
+        };
         // A queued save can finish after the read but before it reaches the window.
         let pending = dir.as_deref().and_then(|p| self.saves.latest(p)).cloned();
         let job = cx.background_executor().spawn(async move {
