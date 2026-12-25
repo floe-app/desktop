@@ -73,13 +73,15 @@ impl Studio {
         }
     }
     /// Keep the current project visible even as a picker or export runs. The
-    /// project and look switch together; capture alone replaces the whole desk.
+    /// project and look switch together; a recording or removal hides the old project.
     pub(super) fn show_still(&mut self, cx: &mut Context<Self>) {
         let (Some(dir), Some(playhead)) = (self.project_dir().map(Path::to_owned), self.playhead)
         else {
             return;
         };
-        if self.recording().is_some() || self.blocking_problem().is_some() {
+        if matches!(self.activity, Activity::Recording(..) | Activity::Trashing)
+            || self.blocking_problem().is_some()
+        {
             return;
         }
         self.still_on = true;
@@ -116,7 +118,7 @@ impl Studio {
             let result = decode.await;
             let _ = this.update(cx, |s, cx| {
                 let wanted = s.still_on
-                    && s.recording().is_none()
+                    && !matches!(s.activity, Activity::Recording(..) | Activity::Trashing)
                     && ask.is_current(s.project_dir(), s.played);
                 match result {
                     Ok(frame) if wanted => {

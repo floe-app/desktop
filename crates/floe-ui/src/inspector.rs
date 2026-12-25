@@ -304,8 +304,9 @@ impl Studio {
                     s.message = Notice::error(format!(
                         "Could not save changes. The source is unchanged. {e}"
                     ));
-                    cx.notify();
                 }
+                // The project action unlocks when its last write succeeds.
+                cx.notify();
                 if let Some((dir, scene)) = next {
                     s.write_scene(dir, scene, cx);
                 }

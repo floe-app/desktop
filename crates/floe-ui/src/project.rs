@@ -158,21 +158,101 @@ impl Studio {
         if self.blocking_problem().is_some() {
             return;
         }
-        let dir = take.project.path().to_owned();
+        let project = take.project.clone();
         let job = cx.background_executor().spawn(async move {
-            let source = floe_capture::source_info(&dir).ok();
-            (dir, source)
+            let source = floe_capture::source_info(project.path()).ok();
+            (project, source)
         });
         cx.spawn(async move |this, cx| {
-            let (dir, source) = job.await;
+            let (project, source) = job.await;
             let _ = this.update(cx, |s, cx| {
-                if let Some(take) = s.take.as_mut().filter(|t| t.project.path() == dir) {
+                if let Some(take) = s.take.as_mut().filter(|t| t.project == project) {
                     take.source = source;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// A pending or failed save belongs to this path. Never move it out from
+    /// under the writer, or lose an edit still held only in memory.
+    fn can_trash(&self, project: &Project) -> bool {
+        !self.busy()
+            && !self.editing_scene()
+            && project.can_trash()
+            && self.saves.latest(project.path()).is_none()
+            && self.take.as_ref().is_some_and(|t| t.project == *project)
+    }
+
+    fn confirm_trash(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.take.as_ref().map(|t| t.project.clone()) else {
+            return;
+        };
+        if !self.can_trash(&project) {
+            return;
+        }
+        self.pause(cx);
+        let studio = cx.weak_entity();
+        w.open_dialog(cx, move |dialog, _, _| {
+            let studio = studio.clone();
+            let project = project.clone();
+            let name = project.path().file_name().unwrap_or_default().to_string_lossy().into_owned();
+            dialog
+                .title("Move project to Floe Trash?")
+                .w(px(size::DIALOG))
+                .child(col().gap(px(space::S))
+                    .child(text(name, Tone::Text).truncate())
+                    .child(text("The entire folder, including the original recording and all exports, will move to Floe Trash beside it. To restore it, move the folder back.", Tone::TextMuted)))
+                // Enter on the dialog itself must not confirm a destructive action.
+                .on_ok(|_, _, _| false)
+                .footer(row().w_full().justify_end().gap(px(space::S))
+                    .child(Button::new("trash-cancel", Kind::Ghost, "Cancel")
+                        .on_click(|_, w, cx| w.close_dialog(cx)))
+                    .child(Button::new("trash-confirm", Kind::Secondary, "Move to Floe Trash")
+                        .icon(IconName::Trash)
+                        .on_click(move |_, w, cx| {
+                            w.close_dialog(cx);
+                            let _ = studio.update(cx, |s, cx| s.trash_project(&project, w, cx));
+                        })))
+        });
+        cx.notify();
+    }
+
+    /// The confirmation names a specific project. Keep that project intact in the
+    /// editor on any failure and discard the preview and undo history on success.
+    fn trash_project(&mut self, project: &Project, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_trash(project) {
+            return;
+        }
+        self.activity = Activity::Trashing;
+        self.reader.forget();
+        let project = project.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { project.move_to_trash() });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = job.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                s.activity = Activity::Idle;
+                match result {
+                    Ok(moved) => {
+                        s.set_project(None, w, cx);
+                        s.message = Notice::info("Project moved to Floe Trash.");
+                        s.message.reveal = Some(moved);
+                    }
+                    Err(e) => {
+                        s.message = Notice::error(format!(
+                            "Could not move the project. No files were removed. {e}"
+                        ));
+                        s.show_still(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// The left edge of the top bar. The title doubles as Show in folder, so the
@@ -192,9 +272,20 @@ impl Studio {
                 .disabled(self.busy() || self.editing_scene())
                 .on_click(cx.listener(|s, _, w, cx| s.choose_project(w, cx))),
         );
-        let Some(dir) = self.project_dir() else {
-            return left;
+        let Some(take) = &self.take else { return left };
+        let dir = take.project.path();
+        let tip = if !take.project.can_trash() {
+            "Only .floe projects and original take folders outside Floe Trash can be moved"
+        } else if self.saves.latest(dir).is_some() {
+            "Save changes before moving this project to Floe Trash"
+        } else {
+            "Move project to Floe Trash"
         };
+        let left = left.child(
+            IconButton::new("trash-project", IconName::Trash, tip)
+                .disabled(!self.can_trash(&take.project))
+                .on_click(cx.listener(|s, _, w, cx| s.confirm_trash(w, cx))),
+        );
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         let (stem, suffix) = title_parts(&name);
         let action = if self.output.is_some() {

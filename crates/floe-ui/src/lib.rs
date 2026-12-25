@@ -51,6 +51,8 @@ struct Notice {
     text: String,
     level: Level,
     since: std::time::Instant,
+    /// A moved project can be revealed for recovery directly from the toast.
+    reveal: Option<PathBuf>,
 }
 impl Default for Notice {
     fn default() -> Self {
@@ -63,6 +65,7 @@ impl Notice {
             text: text.into(),
             level,
             since: std::time::Instant::now(),
+            reveal: None,
         }
     }
     /// How long the toast has left on screen; `None` while it stays until replaced.
@@ -99,6 +102,8 @@ enum Activity {
     Idle,
     /// A folder chooser or project read. Never replace the open scene on failure.
     Opening,
+    /// Moving a confirmed project as a unit. No writes can begin until it lands.
+    Trashing,
     /// A recording, with the phase last polled from it.
     Recording(Recording, Phase),
     Exporting,
@@ -281,6 +286,8 @@ impl Studio {
                     "Stopping the recording. Close again once the take is saved."
                 } else if s.exporting() {
                     "Export in progress. Close again once it finishes."
+                } else if matches!(s.activity, Activity::Trashing) {
+                    "Moving the project to Floe Trash. Close again once it finishes."
                 } else if s.saves.busy() || s.settings_writes.busy() {
                     "Saving changes. Close again once they are saved."
                 } else if (s.saves.has_errors() || s.settings_error.is_some())
@@ -737,6 +744,17 @@ impl Studio {
                 .border_color(Tone::BorderStrong)
                 .shadow_md()
                 .child(ui::text(text, tone).min_w_0().flex_1())
+                .when_some(self.message.reveal.clone(), |el, path| {
+                    el.child(
+                        IconButton::new(
+                            "show-trash",
+                            IconName::FolderOpen,
+                            "Show project in Floe Trash",
+                        )
+                        .small()
+                        .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                    )
+                })
                 .map(|el| match progress {
                     Some(fraction) => el.child(
                         Progress::new("export-progress")
