@@ -53,7 +53,7 @@ impl Studio {
 
     /// Toggle the Scissors cut tool (`C` or transport bar button).
     pub(super) fn toggle_cut_mode(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.opening || self.playhead.is_none() {
+        if self.busy() || self.playhead.is_none() {
             return;
         }
         if self.cut_mode {
@@ -88,7 +88,7 @@ impl Studio {
 
     /// Restore both outer trim and all interior cut fragments as one undoable step.
     pub(super) fn reset_clip_edits(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.opening || !self.has_clip_edits() {
+        if self.busy() || !self.has_clip_edits() {
             return;
         }
         self.scene.trim = None;
@@ -138,7 +138,7 @@ impl Studio {
 
     /// Begin dragging (or clicking) on the clip lane while Cut mode is armed.
     pub(super) fn begin_cut_select(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if self.busy() || self.opening {
+        if self.busy() {
             return;
         }
         let (Some(t), Some((from, to))) = (self.raw_time_at_x(x), self.kept()) else {
@@ -160,7 +160,7 @@ impl Studio {
 
     /// Begin dragging the start or end handle of an existing cut gap.
     pub(super) fn begin_cut_resize(&mut self, index: usize, edge: CutEdge, cx: &mut Context<Self>) {
-        if self.busy() || self.opening {
+        if self.busy() {
             return;
         }
         if self.playing() {
@@ -253,7 +253,7 @@ impl Studio {
 
     /// Restore one cut-out fragment by its index in the resolved cuts list.
     pub(super) fn restore_cut_at(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.busy() || self.opening {
+        if self.busy() {
             return;
         }
         let Some(kept) = self.kept() else {

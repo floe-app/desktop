@@ -486,7 +486,7 @@ impl Studio {
     fn show_zoom_page(&mut self, cx: &mut Context<Self>) {
         if !self.inspector_open {
             self.page = Page::Zoom;
-            self.fold(layout::Panel::Inspector, cx);
+            self.fold_inspector(cx);
         } else if self.page != Page::Zoom {
             if self.recording().is_none() {
                 self.page_direction = 1.;

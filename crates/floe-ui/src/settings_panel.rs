@@ -196,7 +196,7 @@ impl Render for SettingsPanel {
         let folder = col()
             .w_full()
             .gap(px(space::S))
-            .child(strong("Takes folder"))
+            .child(strong("Folder for new projects"))
             .child(mono(self.folder_label(), font::SMALL, Tone::TextMuted).truncate())
             .child(if env_library {
                 small(

@@ -1,7 +1,6 @@
 //! Background jobs where only the newest one matters. The still is decoded one at a
 //! time with only the newest ask waiting: while a frame is read, the playhead or the
 //! look may change many times, and only the last of those is worth reading next.
-//! Take reads run side by side, and only the one started last applies.
 
 #[derive(Debug)]
 pub(super) struct Latest<T> {
@@ -52,28 +51,9 @@ impl<T: Clone + PartialEq> Latest<T> {
     }
 }
 
-/// Numbers jobs that may finish out of order, so only the one started last applies
-/// its result. Opening a take works this way: a slow read must not land over a later
-/// one, even one for the same take.
-#[derive(Debug, Default)]
-pub(super) struct Newest(u64);
-
-impl Newest {
-    /// Start a job. Every job started before it is now stale.
-    pub fn start(&mut self) -> u64 {
-        self.0 += 1;
-        self.0
-    }
-
-    /// Whether `job` is still the one started last.
-    pub fn is(&self, job: u64) -> bool {
-        self.0 == job
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Latest, Newest};
+    use super::Latest;
 
     #[test]
     fn a_slow_settings_write_only_yields_to_the_last_choice() {
@@ -90,19 +70,6 @@ mod tests {
         assert!(writes.busy());
         assert!(writes.done().is_none());
         assert!(!writes.busy());
-    }
-
-    #[test]
-    fn only_the_job_started_last_is_current() {
-        let mut jobs = Newest::default();
-        let first = jobs.start();
-        assert!(jobs.is(first));
-        let second = jobs.start();
-        assert!(!jobs.is(first), "a later job makes the first one stale");
-        assert!(jobs.is(second));
-        // The same take asked for again is a new job, and the old read stays stale.
-        let again = jobs.start();
-        assert!(!jobs.is(second) && jobs.is(again));
     }
 
     #[test]

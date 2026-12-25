@@ -114,7 +114,7 @@ impl Studio {
     /// Recording and export read the look, so it cannot change under them. Reading the
     /// still does not lock it: a change made meanwhile is read once that frame lands.
     pub(super) fn style_locked(&self) -> bool {
-        self.recording().is_some() || self.exporting() || self.opening
+        self.busy()
     }
 
     /// Follow the sliders. A drag updates the numbers; letting go saves and redraws.
@@ -152,10 +152,10 @@ impl Studio {
     /// ends where it started saves nothing.
     pub(super) fn commit_scene(&mut self, cx: &mut Context<Self>) {
         // A take still being read would get the look of the one before it.
-        if self.opening || self.opened != self.take || !self.history.commit(&self.scene) {
+        if self.style_locked() || !self.history.commit(&self.scene) {
             return;
         }
-        if let Some(dir) = self.take.clone() {
+        if let Some(dir) = self.project_dir().map(Path::to_owned) {
             self.save_scene(dir, self.scene.clone(), cx);
         }
     }
@@ -183,7 +183,7 @@ impl Studio {
         self.cut_pending_start = None;
         self.scene = scene;
         self.look.sync(&self.scene, w, cx);
-        if let Some(dir) = self.take.clone() {
+        if let Some(dir) = self.project_dir().map(Path::to_owned) {
             self.save_scene(dir, self.scene.clone(), cx);
         }
         self.refresh_zooms();
@@ -196,7 +196,7 @@ impl Studio {
 
     /// Undo and Redo in the top bar, while a take is open.
     pub(super) fn history_buttons(&self, cx: &Context<Self>) -> Vec<IconButton> {
-        if self.selected().is_none() || self.recording().is_some() {
+        if self.take.is_none() || self.recording().is_some() {
             return Vec::new();
         }
         let locked = self.style_locked();
@@ -337,7 +337,7 @@ impl Studio {
             return;
         }
         if self.inspector_open && self.page == page {
-            self.fold(layout::Panel::Inspector, cx);
+            self.fold_inspector(cx);
             return;
         }
         let previous = self.page;
@@ -353,7 +353,7 @@ impl Studio {
             }
             cx.notify();
         } else {
-            self.fold(layout::Panel::Inspector, cx);
+            self.fold_inspector(cx);
         }
     }
 
@@ -433,7 +433,7 @@ impl Studio {
         let page = self.shown_page();
         let header = panel_header(page.name());
         let content = if self.take.is_none() {
-            div().child(small("Select a take to style it.", Tone::TextMuted))
+            div().child(small("Open a project to style it.", Tone::TextMuted))
         } else {
             self.page_controls(page, cx)
         };

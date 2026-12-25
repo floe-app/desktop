@@ -18,7 +18,7 @@ pub enum Tone {
     /// The window behind the panels: the top bar, the stage around the frame and the
     /// timeline. The darkest surface.
     Canvas,
-    /// The take list and inspector panels, toasts' ground and dialogs.
+    /// The inspector panel, toasts' ground and dialogs.
     Surface,
     /// Hover fill on rows and quiet buttons; pressed fill on raised buttons.
     Hover,
@@ -44,8 +44,7 @@ pub enum Tone {
     AccentPressed,
     /// Text selection and drop targets.
     AccentSubtle,
-    /// The fill of what is chosen in a list: the selected take. The accent, faint, so
-    /// the chosen row still reads as a row.
+    /// A faint accent on a selected export format or timeline control.
     Selected,
     /// Text on an accent fill.
     OnAccent,
@@ -148,7 +147,7 @@ impl From<Tone> for Fill {
 pub mod font {
     /// Everything that is not a note.
     pub const BODY: f32 = 13.;
-    /// Notes and the take list heading.
+    /// Notes and secondary details.
     pub const SMALL: f32 = 12.;
     /// Line height as a multiple of the size, rounded to whole pixels.
     pub const LEADING: f32 = 1.4;
@@ -197,8 +196,6 @@ pub mod size {
     /// travel its own width between off and on.
     pub const SWITCH_W: f32 = 2. * THUMB + 2. * space::XXS;
     pub const SWITCH_H: f32 = THUMB + 2. * space::XXS;
-    /// Width of the take list panel beside the frame.
-    pub const SIDEBAR: f32 = 240.;
     /// Export progress in its toast.
     pub const PROGRESS: f32 = 160.;
     /// Widest a toast grows before its message wraps.
@@ -217,11 +214,6 @@ pub mod size {
     pub const TARGET_PAD_H: f32 = 128.;
     /// Height of a choice in a segmented control, such as an export's format.
     pub const SEGMENT: f32 = 28.;
-    /// One take in the list: its thumbnail with 8 px above and below.
-    pub const ROW: f32 = THUMB_H + 2. * space::S;
-    /// A take's thumbnail in the list, 16:9.
-    pub const THUMB_W: f32 = 80.;
-    pub const THUMB_H: f32 = 45.;
     /// Height of the transport row under the frame: the time, Play and the take's
     /// facts, with room for tools in each group.
     pub const ACTION_BAR: f32 = 36.;
@@ -240,27 +232,14 @@ pub mod size {
     /// spare. Labels are measured in the interface font; this stands in only where
     /// that font cannot measure one.
     pub const LANE_LABEL: f32 = 56.;
-    /// The narrowest the frame area gets: with both panels open in the smallest
-    /// window, a 16:9 take still shows at 416 × 234.
-    pub const FRAME_MIN_W: f32 = 416.;
-    /// The frame never gets shorter than this: a 16:9 frame at `FRAME_MIN_W`.
-    pub const CANVAS_MIN: f32 = FRAME_MIN_W * 9. / 16.;
-    /// Height the take list and the inspector get in the smallest window: the
-    /// tallest inspector page, Look under its heading, fits without scrolling. The
-    /// frame column beside them needs less.
+    /// The minimum frame column leaves room for transport controls and the
+    /// playhead timestamp with the inspector open at the 1000 px window minimum.
+    pub const FRAME_MIN_W: f32 = 664.;
     pub const PANEL_MIN_H: f32 = 420.;
-    /// The smallest window: the take list, the narrowest frame area, the rail and
-    /// the inspector side by side, with the gaps around them.
-    pub const WINDOW_MIN_W: f32 = space::S
-        + SIDEBAR
-        + space::S
-        + FRAME_MIN_W
-        + space::S
-        + RAIL
-        + space::S
-        + INSPECTOR
-        + space::S;
-    /// The smallest window's height: the top bar, the panels and the timeline.
+    /// At minimum height the well gets the full column less its two gaps and bar.
+    pub const CANVAS_MIN: f32 = PANEL_MIN_H - 2. * space::S - ACTION_BAR;
+    /// Frame, rail and inspector, with a gap at each edge and between columns.
+    pub const WINDOW_MIN_W: f32 = FRAME_MIN_W + RAIL + INSPECTOR + 4. * space::S;
     pub const WINDOW_MIN_H: f32 = TOP_BAR + PANEL_MIN_H + TIMELINE;
     /// Fixed width of Record, so Stop, Cancel and Saving… do not move it.
     pub const RECORD: f32 = 104.;
@@ -289,13 +268,13 @@ pub mod radius {
     pub const CONTROL: f32 = 6.;
     /// The frame, toasts and dialogs.
     pub const LARGE: f32 = 10.;
-    /// The take list and inspector panels.
+    /// The inspector panel.
     pub const PANEL: f32 = 12.;
-    /// Thumbnails in the take list.
+    /// Export previews and small timeline details.
     pub const THUMB: f32 = 4.;
 }
 
-/// Monospace face for the elapsed time and the takes folder path.
+/// Monospace face for the elapsed time and the projects folder path.
 pub fn mono_font() -> &'static str {
     if cfg!(windows) {
         "Consolas"
@@ -565,7 +544,7 @@ mod tests {
     }
 
     /// Both text levels on every surface, including Kit tooltips (Overlay), keycaps
-    /// (Raised), hovered and pressed buttons, dialogs (Surface) and the selected take.
+    /// (Raised), hovered and pressed buttons, dialogs (Surface) and selected formats.
     /// Disabled controls are exempt, as in WCAG 1.4.3; Kit draws their labels at half
     /// strength on purpose.
     #[test]
@@ -588,7 +567,7 @@ mod tests {
         }
     }
 
-    /// The selected take is filled with Selected on a panel's Surface; the selected
+    /// The selected format uses Selected on a panel's Surface; the selected
     /// rail tab draws its accent icon directly on Canvas (and Hover while pointed at).
     #[test]
     fn what_is_selected_stays_readable() {

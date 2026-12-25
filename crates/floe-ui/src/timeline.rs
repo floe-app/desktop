@@ -387,7 +387,7 @@ impl Studio {
     }
 
     fn begin_scrollbar_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if self.busy() || self.opening {
+        if self.busy() {
             return;
         }
         let Some(bounds) = self.timeline_viewport else {
@@ -412,10 +412,7 @@ impl Studio {
     }
 
     fn begin_middle_pan(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if self.busy()
-            || self.opening
-            || max_scroll_x(self.timeline_viewport_px(), self.timeline_zoom) <= 0.0
-        {
+        if self.busy() || max_scroll_x(self.timeline_viewport_px(), self.timeline_zoom) <= 0.0 {
             return;
         }
         self.zoom_hover_t = None;
@@ -477,7 +474,7 @@ impl Studio {
         _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.recording().is_some() || self.opening {
+        if self.busy() {
             return;
         }
         let Some(playhead) = self.playhead.as_mut() else {
@@ -499,7 +496,7 @@ impl Studio {
 
     /// Move the playhead to `time` seconds, as Home or a click on a zoom does.
     pub(super) fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
-        if self.recording().is_some() || self.opening {
+        if self.busy() {
             return;
         }
         if let Some(playhead) = self.playhead.as_mut() {
@@ -588,7 +585,7 @@ impl Studio {
 
     /// I and O: start or end the kept span at the playhead.
     pub(super) fn trim_at_playhead(&mut self, edge: TrimEdge, cx: &mut Context<Self>) {
-        if self.busy() || self.opening {
+        if self.busy() {
             return;
         }
         let (Some(playhead), Some((from, to))) = (self.playhead, self.kept()) else {
@@ -671,7 +668,7 @@ impl Studio {
     /// A press on the timeline: playback pauses for the drag and carries on from
     /// where it ends. Pressing outside a zoom block clears any zoom selection.
     fn start_scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if self.recording().is_some() || self.opening || self.playhead.is_none() {
+        if self.busy() || self.playhead.is_none() {
             return;
         }
         self.selected_zoom = None;
@@ -710,7 +707,7 @@ impl Studio {
     /// and horizontal timeline zoom slider on the right.
     pub(super) fn transport_row(&self, cx: &Context<Self>) -> Option<Toolbar> {
         let playhead = self.playhead?;
-        let take = self.selected()?;
+        let take = self.take.as_ref()?;
         let bar = Toolbar::new("transport", "Playback");
         // While recording, the row keeps its place but not the take open before:
         // its time and facts would read as the recording's.
@@ -718,7 +715,7 @@ impl Studio {
             return Some(bar);
         }
         let playing = self.playing();
-        let still = self.busy() || self.opening || playhead.last() == 0;
+        let still = self.busy() || playhead.last() == 0;
         let to_start = IconButton::new("to-start", IconName::SkipBack, "Go to the start")
             .keys("home")
             .disabled(still)
@@ -850,7 +847,7 @@ impl Studio {
                 "{} / {} \u{00b7} {}",
                 timecode(playhead.time()),
                 timecode(playhead.duration()),
-                library::duration(kept_len)
+                playhead::duration(kept_len)
             )
         } else {
             format!(
@@ -860,12 +857,10 @@ impl Studio {
             )
         };
         let mut facts = Vec::new();
-        if let Some((w, h)) = take.size {
+        if let Some((w, h)) = take.source.map(|source| source.size) {
             facts.push(format!("{w}\u{00d7}{h}"));
         }
-        if let Some(info) = take.info {
-            facts.push(format!("{} fps", info.fps));
-        }
+        facts.push(format!("{} fps", take.info.fps));
         let facts = small(facts.join(" \u{00b7} "), Tone::TextMuted)
             .min_w_0()
             .truncate();
@@ -1281,7 +1276,7 @@ impl Studio {
     /// gaps that can be restored in one click, and the live Scissors cut-selection
     /// preview when Cut mode is armed.
     fn clip_lane(&self, duration: f64, cx: &Context<Self>) -> Stateful<Div> {
-        let locked = self.busy() || self.opening;
+        let locked = self.busy();
         let cut_mode = self.cut_mode && !locked;
         let lane_px = self.lane_px;
         let at = |t: f64| relative((t / duration).clamp(0., 1.) as f32);
@@ -1340,7 +1335,7 @@ impl Studio {
                 } else {
                     200.
                 };
-                let clock = library::duration(seg_len);
+                let clock = playhead::duration(seg_len);
                 let left_cut = cuts.iter().position(|c| (c.end - seg_start).abs() <= 1e-4);
                 let right_cut = cuts.iter().position(|c| (c.start - seg_end).abs() <= 1e-4);
                 let is_outer_start = left_cut.is_none() && (seg_start - outer_from).abs() <= 1e-4;
@@ -1372,7 +1367,7 @@ impl Studio {
                             "Drag to trim the start",
                             Some("i"),
                             Box::new(|s, _, _, cx| {
-                                if !s.busy() && !s.opening {
+                                if !s.busy() {
                                     if s.playing() {
                                         s.pause(cx);
                                     }
@@ -1408,7 +1403,7 @@ impl Studio {
                             "Drag to trim the end",
                             Some("o"),
                             Box::new(|s, _, _, cx| {
-                                if !s.busy() && !s.opening {
+                                if !s.busy() {
                                     if s.playing() {
                                         s.pause(cx);
                                     }
@@ -1653,7 +1648,7 @@ impl Studio {
     /// single ScreenStudio-style `+` ghost appears only while hovering an open spot
     /// strictly inside a kept clip segment.
     fn zoom_lane(&self, duration: f64, cx: &Context<Self>) -> Stateful<Div> {
-        let locked = self.busy() || self.opening;
+        let locked = self.busy();
         let lane_px = self.lane_px;
         let kept_segments = self.kept_segments();
         let cuts = self.scene().resolved_cuts(duration);

@@ -42,7 +42,7 @@ impl Studio {
 
     /// Space and the Play button. At the last kept frame, playing starts over.
     pub(super) fn toggle_play(&mut self, cx: &mut Context<Self>) {
-        if self.opening {
+        if self.busy() {
             return;
         }
         if let Some(old) = self.play.take() {
@@ -71,11 +71,11 @@ impl Studio {
 
     /// Play from the playhead with the current look and size, replacing any run.
     pub(super) fn play_from_playhead(&mut self, cx: &mut Context<Self>) {
-        let (Some(dir), Some(playhead)) = (self.take.clone(), self.playhead) else {
+        let (Some(dir), Some(playhead)) = (self.project_dir().map(Path::to_owned), self.playhead)
+        else {
             return;
         };
-        if self.busy() || self.opening || playhead.last() == 0 || self.blocking_problem().is_some()
-        {
+        if self.busy() || playhead.last() == 0 || self.blocking_problem().is_some() {
             return;
         }
         if let Some(old) = self.play.take() {

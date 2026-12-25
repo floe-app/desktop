@@ -17,7 +17,6 @@ pub struct IconButton {
     keys: Option<&'static str>,
     small: bool,
     disabled: bool,
-    focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
 }
 
@@ -30,7 +29,6 @@ impl IconButton {
             keys: None,
             small: false,
             disabled: false,
-            focus: None,
             on_click: None,
         }
     }
@@ -52,12 +50,6 @@ impl IconButton {
         self
     }
 
-    /// Uses a focus handle the caller owns, to move focus to the button.
-    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
-        self.focus = Some(focus.clone());
-        self
-    }
-
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -74,7 +66,7 @@ impl RenderOnce for IconButton {
         } else {
             (size::CONTROL, size::ICON)
         };
-        let focus = focus_handle(&self.id, self.focus, window, cx);
+        let focus = focus_handle(&self.id, None, window, cx);
         let ring = shows_focus(&focus, window);
         let live = !self.disabled;
         base::Button::new(self.id)

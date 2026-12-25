@@ -83,7 +83,7 @@ fn export_summary(progress: ExportProgress, left: Option<Duration>) -> String {
     match left {
         Some(left) => format!(
             "Exporting · {done}% · {} left",
-            library::clock(left.as_secs().max(1))
+            playhead::clock(left.as_secs().max(1))
         ),
         None => format!("Exporting · {done}%"),
     }
@@ -131,8 +131,8 @@ impl Studio {
         }
     }
     /// While recording, the desk under the top bar is cached and drawn again only
-    /// when asked (see [`Desk`]): once per phase, so its hint and the take list
-    /// follow Starting, Recording and Saving while the clock ticks on its own.
+    /// when asked (see [`Desk`]): once per phase, so its hint follows Starting,
+    /// Recording and Saving while the clock ticks on its own.
     pub(super) fn repaint_desk(&self, cx: &mut Context<Self>) {
         self.desk.update(cx, |_, cx| cx.notify());
     }
@@ -149,8 +149,6 @@ impl Studio {
             Err(e) => self.message = Notice::error(e.to_string()),
             Ok(r) => {
                 self.clear_timeline_interactions();
-                self.takes_motion = None;
-                self.takes_timer = None;
                 self.inspector_motion = None;
                 self.inspector_timer = None;
                 self.page_transition = 0;
@@ -162,12 +160,15 @@ impl Studio {
                 self.activity = Activity::Recording(r, Phase::Starting);
                 self.output = None;
                 self.message = Notice::default();
-                cx.spawn(async move |this, cx| {
+                cx.spawn_in(w, async move |this, cx| {
                     loop {
                         cx.background_executor()
                             .timer(Duration::from_millis(160))
                             .await;
-                        if !this.update(cx, |s, cx| s.poll_capture(cx)).unwrap_or(false) {
+                        if !this
+                            .update_in(cx, |s, w, cx| s.poll_capture(w, cx))
+                            .unwrap_or(false)
+                        {
                             break;
                         }
                     }
@@ -177,7 +178,7 @@ impl Studio {
         }
         cx.notify();
     }
-    fn poll_capture(&mut self, cx: &mut Context<Self>) -> bool {
+    fn poll_capture(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let Activity::Recording(r, _) = &self.activity else {
             return false;
         };
@@ -202,10 +203,9 @@ impl Studio {
                 Some(Phase::Recording)
             }
             State::Saved(dir, rate) => {
-                self.take = Some(dir);
                 self.message = saved(&rate, fallback.as_deref());
-                self.refresh_takes(cx);
-                None
+                self.read_project(Some(dir), w, cx);
+                return false;
             }
             State::Cancelled => {
                 self.message = Notice::info("Recording cancelled.");
@@ -224,15 +224,10 @@ impl Studio {
             }
             (_, Some(_)) => {}
             (_, None) => {
-                // Saved or failed: the worker has finished, so this drop does not wait.
+                // Cancellation or failure leaves the previous project selected.
+                // The still was cleared for capture, so ask for it again.
                 self.activity = Activity::Idle;
-                // A recording that failed or was cancelled leaves the take open before
-                // it selected, and its still was cleared when recording began: read it
-                // again, or the frame would wait on a still nobody asked for. A saved
-                // take is opened by the next render instead.
-                if self.opened == self.take {
-                    self.show_still(cx);
-                }
+                self.show_still(cx);
                 cx.notify()
             }
         }
@@ -243,7 +238,6 @@ impl Studio {
     pub(super) fn export_ready(&self) -> bool {
         !self.busy()
             && !self.editing_scene()
-            && !self.opening
             && self.take.is_some()
             && self.export_problem().is_none()
     }
@@ -252,7 +246,7 @@ impl Studio {
         if !self.export_ready() {
             return false;
         }
-        let Some(path) = self.take.clone() else {
+        let Some(path) = self.project_dir().map(Path::to_owned) else {
             return false;
         };
         self.pause(cx);
@@ -342,7 +336,7 @@ impl Studio {
     pub(super) fn reveal(&self, cx: &mut Context<Self>) {
         if let Some(p) = &self.output {
             cx.reveal_path(p)
-        } else if let Some(p) = &self.take {
+        } else if let Some(p) = self.project_dir() {
             cx.reveal_path(&p.join("source.mkv"))
         }
     }

@@ -54,8 +54,8 @@ impl ExportPanel {
         selected: Option<(PathBuf, Scene)>,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The take's size and frame rate are read in the background, and the take may
-        // still be opening: show them, and look for an existing export, once they land.
+        // The source size arrives in the background. Show the current facts
+        // and check for an existing export when the studio is ready.
         cx.observe(studio, |this, _, cx| {
             let ready = this.ready(cx);
             if ready && !this.was_ready {
@@ -84,7 +84,9 @@ impl ExportPanel {
     fn check(&mut self, cx: &mut Context<Self>) {
         let selected = self.studio.upgrade().and_then(|studio| {
             let studio = studio.read(cx);
-            studio.take.clone().map(|take| (take, studio.scene()))
+            studio
+                .project_dir()
+                .map(|dir| (dir.to_owned(), studio.scene()))
         });
         self.look_for(selected, cx);
     }
@@ -183,23 +185,15 @@ impl ExportPanel {
             return TakeSummary::default();
         };
         let studio = studio.read(cx);
-        let Some(take) = studio.selected() else {
+        let Some(take) = studio.take.as_ref() else {
             return TakeSummary::default();
         };
-        let kept_duration = take
-            .info
-            .map(|info| studio.scene.kept_duration(info.duration));
-        let preview = studio
-            .review
-            .as_ref()
-            .map(|r| r.image.clone())
-            .or_else(|| take.thumb.clone());
         TakeSummary {
-            source: take.size,
-            audio: take.audio,
-            take_fps: take.info.map(|info| info.fps),
-            kept_duration,
-            preview,
+            source: take.source.map(|s| s.size),
+            audio: take.source.is_some_and(|s| s.audio),
+            take_fps: Some(take.info.fps),
+            kept_duration: Some(studio.scene.kept_duration(take.info.duration)),
+            preview: studio.review.as_ref().map(|r| r.image.clone()),
         }
     }
 
@@ -217,7 +211,7 @@ impl ExportPanel {
             .take_fps
             .map(|take| format!("{} fps", o.frame_rate(take)))
             .unwrap_or_else(|| "Take fps".to_owned());
-        let duration_badge = summary.kept_duration.map(library::duration);
+        let duration_badge = summary.kept_duration.map(playhead::duration);
         let estimate = estimated_size(&o, summary).map(format_bytes);
 
         let thumb = div()

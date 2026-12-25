@@ -29,7 +29,7 @@ pub fn text(value: impl Into<SharedString>, tone: Tone) -> Div {
 pub fn strong(value: impl Into<SharedString>) -> Div {
     text(value, Tone::Text).font_weight(FontWeight::MEDIUM)
 }
-/// Notes and the take list heading.
+/// Notes and secondary details.
 pub fn small(value: impl Into<SharedString>, tone: Tone) -> Div {
     styled_text(value, font::SMALL, tone)
 }
@@ -38,7 +38,7 @@ pub fn mono(value: impl Into<SharedString>, size: f32, tone: Tone) -> Div {
     styled_text(value, size, tone).font_family(mono_font())
 }
 
-/// A raised panel on the window's ground: the take list and the inspector. Its
+/// A raised inspector panel on the window's ground. Its
 /// hairline edge, not a shadow, separates it from the window.
 pub fn panel() -> Div {
     col()
@@ -48,8 +48,7 @@ pub fn panel() -> Div {
         .border_color(Tone::Border)
 }
 
-/// Pinned header shared by both side panels so their titles and hairlines sit on
-/// one horizontal line across the studio, aligned with the top rail icon.
+/// Pinned inspector header, aligned with the top rail icon.
 pub fn panel_header(title: &'static str) -> Div {
     row()
         .w_full()
@@ -97,22 +96,6 @@ pub fn tooltip(
             .key_binding(keys.and_then(keycap))
             .build(w, cx)
     }
-}
-
-/// One entry of the take list. Selection is a fill; keyboard focus adds an accent
-/// edge, which is reserved in every state so focus never shifts the text.
-pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
-    row()
-        .id(id)
-        .w_full()
-        .h(px(size::ROW))
-        .flex_none()
-        .px(px(space::S))
-        .gap(px(space::M))
-        .rounded(px(radius::CONTROL))
-        .border_1()
-        .border_color(transparent_black())
-        .when(selected, |el| el.bg(Tone::Selected))
 }
 
 /// A setting: its name and an optional note on the left, the control on the right.

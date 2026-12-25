@@ -4,14 +4,13 @@ mod components;
 mod cut_edit;
 mod design;
 mod export_panel;
-mod focus;
 mod history;
 mod inspector;
 mod layout;
-mod library;
 mod look;
 mod player;
 mod playhead;
+mod project;
 mod requirements;
 mod review;
 mod saves;
@@ -32,7 +31,6 @@ use gpui::component::{Sizable as _, progress::Progress};
 use gpui::{component::WindowExt, prelude::*, *};
 pub use layout::min_window;
 use std::{
-    fs, io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -99,6 +97,8 @@ enum Phase {
 /// controls that would start another.
 enum Activity {
     Idle,
+    /// A folder chooser or project read. Never replace the open scene on failure.
+    Opening,
     /// A recording, with the phase last polled from it.
     Recording(Recording, Phase),
     Exporting,
@@ -107,7 +107,7 @@ enum Activity {
 struct Elapsed(u64);
 impl Render for Elapsed {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let time = library::clock(self.0);
+        let time = playhead::clock(self.0);
         div()
             .id("elapsed")
             .role(Role::Timer)
@@ -131,8 +131,8 @@ pub struct Studio {
     settings_error: Option<String>,
     /// The look of the selected take, as saved in it.
     scene: Scene,
-    /// The take the look, playhead and still were opened for.
-    opened: Option<PathBuf>,
+    /// The only open project. Its path and metadata change together.
+    take: Option<project::Active>,
     look: look::Look,
     /// Where in the selected take the still is taken.
     playhead: Option<playhead::Playhead>,
@@ -196,32 +196,17 @@ pub struct Studio {
     /// The open take's pointer track and length, read once when it opens, so zooms
     /// are planned again in memory whenever the look changes.
     pointer: Option<(floe_core::CursorTrack, f64)>,
-    /// The selected take is being read in the background; its look cannot change or
-    /// export until it arrives.
-    opening: bool,
-    /// Numbers the take reads, so only the newest one applies.
-    reads: still::Newest,
-    /// Window scale the take thumbnails were read for.
-    thumb_scale: f32,
     /// Laid-out width of the timeline lanes in pixels, for which blocks fit a label.
     lane_px: f32,
     /// The take playing, if it is.
     play: Option<player::Play>,
     /// Playback runs started, so a tick of a replaced run stops itself.
     plays: u64,
-    /// Frames playback has put on screen, so a still asked for before the last of them
-    /// does not land over it.
+    /// Advance on playback frames and project changes, so a late still cannot
+    /// replace either, even when the same folder is reopened.
     played: u64,
     /// Playback paused for a drag on the timeline, to carry on when it ends.
     resume_after_scrub: bool,
-    /// The take list is shown beside the frame. Ctrl/Cmd+B folds it.
-    takes_open: bool,
-    /// In-flight fold or unfold of the take list panel.
-    takes_motion: Option<inspector::PanelMotion>,
-    /// Settles `takes_motion` and triggers one final still read at the end width.
-    takes_timer: Option<Task<()>>,
-    /// Counts take list fold/unfold transitions so GPUI restarts each animation cleanly.
-    takes_folds: u64,
     /// The inspector is shown beside the frame. Ctrl/Cmd+Alt+B folds it.
     inspector_open: bool,
     /// Progress of the running export, shared with the exporting thread.
@@ -231,18 +216,12 @@ pub struct Studio {
     history: history::History<Scene>,
     activity: Activity,
     elapsed: Entity<Elapsed>,
-    takes: Vec<library::TakeEntry>,
-    take: Option<PathBuf>,
     output: Option<PathBuf>,
     message: Notice,
     /// Wakes the window when the toast is due to fade.
     toast_timer: Option<Task<()>>,
-    /// The takes folder could not be listed; a toast says why.
-    unreadable: bool,
     review: Option<review::ReviewImage>,
     desk: Entity<Desk>,
-    /// The take list's scroll position.
-    scroll: ScrollHandle,
     show_focus: FocusHandle,
     export_focus: FocusHandle,
 }
@@ -283,12 +262,6 @@ pub fn init(cx: &mut App) {
         cx.set_text_rendering_mode(TextRenderingMode::Subpixel);
     }
     install_theme(ui_font(cx), cx);
-}
-fn name(p: &Path) -> String {
-    p.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
 }
 impl Studio {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -333,11 +306,11 @@ impl Studio {
             tool_problem: None,
             checking_tools: false,
             tools_checked: false,
-            settings: Settings::load(),
+            settings: Settings::default(),
             settings_writes: Default::default(),
             settings_error: None,
             scene: Scene::default(),
-            opened: None,
+            take: None,
             look: look::Look::new(&Scene::default(), cx),
             playhead: None,
             track: None,
@@ -380,38 +353,27 @@ impl Studio {
             inspector_timer: None,
             inspector_folds: 0,
             pointer: None,
-            opening: false,
-            reads: still::Newest::default(),
             lane_px: 0.,
-            thumb_scale: 0.,
             play: None,
             plays: 0,
             played: 0,
             resume_after_scrub: false,
-            takes_open: true,
-            takes_motion: None,
-            takes_timer: None,
-            takes_folds: 0,
             inspector_open: true,
             export_watch: None,
             saves: Default::default(),
             history: history::History::new(Scene::default()),
             activity: Activity::Idle,
             elapsed: cx.new(|_| Elapsed(0)),
-            takes: vec![],
-            take: None,
             output: None,
             message: Notice::default(),
             toast_timer: None,
-            unreadable: false,
             review: None,
             desk,
-            scroll: ScrollHandle::new(),
             show_focus: cx.focus_handle(),
             export_focus: cx.focus_handle(),
         };
         studio.watch_look(w, cx);
-        studio.refresh_takes(cx);
+        studio.read_project(None, w, cx);
         studio.check_tools(cx);
         studio
     }
@@ -440,21 +402,13 @@ impl Studio {
 
     /// Apply a choice now, keeping only the newest snapshot behind a slow write.
     fn apply_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
-        let library_changed = settings.library != self.settings.library;
         self.settings_error = None;
         if let Some(next) = self.settings_writes.ask(settings.clone()) {
             self.write_settings(next, cx);
         }
         self.settings = settings;
-        if library_changed {
-            // A still from the old folder must not stay on screen without its take.
-            if let Some(old) = self.review.take() {
-                cx.drop_image(old.image, None)
-            }
-            self.take = None;
-            self.output = None;
-            self.refresh_takes(cx);
-        }
+        // A change of destination applies to the next recording, never to the
+        // project being edited, which may have been opened from anywhere.
         cx.notify();
     }
     fn open_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -500,14 +454,12 @@ impl Studio {
             || !self.history.is_current(&self.scene)
     }
 
-    /// The export dialog for the selected take. Playback stops, as an export would
-    /// stop it; the dialog's Export waits for the take to finish opening. When the
-    /// take already has an export like the one chosen, the main button shows that
-    /// file instead of exporting again.
+    /// The export dialog pauses playback. A matching export can be revealed
+    /// in its folder instead of rendering it again.
     fn open_export(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy()
             || self.editing_scene()
-            || self.selected().is_none()
+            || self.take.is_none()
             || self.export_problem().is_some()
         {
             return;
@@ -517,7 +469,7 @@ impl Studio {
         let studio = cx.entity();
         let settings = self.settings.clone();
         let ready = self.export_ready();
-        let selected = self.take.clone().map(|take| (take, self.scene()));
+        let selected = self.project_dir().map(|dir| (dir.to_owned(), self.scene()));
         let panel =
             cx.new(|cx| export_panel::ExportPanel::new(&studio, settings, ready, selected, cx));
         w.open_dialog(cx, move |dialog, _, cx| {
@@ -601,45 +553,10 @@ impl Studio {
     fn exporting(&self) -> bool {
         matches!(self.activity, Activity::Exporting)
     }
-    /// Three parts on one line. On the left the take list toggle and Show in folder;
-    /// in the middle what is open, or the elapsed time of a recording; on the right
-    /// the tools, Record and Export. The sides share the width, so the title stays
-    /// centred on the window whatever the sides hold.
-    fn top_bar(&self, cx: &Context<Self>) -> Div {
-        let title = row()
-            .flex_none()
-            .max_w(relative(0.5))
-            .min_w_0()
-            .justify_center()
-            .gap(px(space::S))
-            .map(|el| {
-                // The clock stands in for the title from the press to the saved take:
-                // starting shows 0:00 and saving freezes the count, since the
-                // selected take's name says nothing about the recording under way.
-                if self.phase().is_some() {
-                    el.child(record_mark()).child(self.elapsed.clone())
-                } else if let Some(heading) = self.heading() {
-                    el.child(text(heading, Tone::Text).min_w_0().truncate())
-                } else {
-                    el
-                }
-            });
-        // The take list folds away so the frame gets its width; the inspector is
-        // folded directly from its rail tabs or Ctrl+Alt+B.
-        let (icon, tip) = if self.takes_open {
-            (IconName::PanelLeftClose, "Hide the take list")
-        } else {
-            (IconName::PanelLeftOpen, "Show the take list")
-        };
-        let toggle = IconButton::new("takes-toggle", icon, tip)
-            .keys("secondary-b")
-            .on_click(cx.listener(|s, _, _, cx| s.fold(layout::Panel::Takes, cx)));
-        let left = row()
-            .flex_1()
-            .min_w_0()
-            .gap(px(space::XS))
-            .child(toggle)
-            .children(self.show_button(cx));
+    /// The project tools and filename share the left edge. Only the stem can
+    /// shrink, so a long name never pushes the recording controls off screen.
+    fn top_bar(&self, w: &Window, cx: &Context<Self>) -> Div {
+        let left = self.project_controls(w, cx);
         let settings = IconButton::new("settings", IconName::Settings, "Settings")
             .keys("secondary-,")
             .disabled(self.busy())
@@ -668,7 +585,6 @@ impl Studio {
             .px(px(space::S))
             .gap(px(space::M))
             .child(left)
-            .child(title)
             .child(right)
     }
     /// Record, which becomes Cancel, Stop and Saving… in the same place and width.
@@ -683,7 +599,7 @@ impl Studio {
             None => (
                 "Record",
                 "Start recording",
-                self.can_record() && !self.exporting(),
+                self.can_record() && !self.busy(),
             ),
         };
         // Stop shows a square, the other states the dot; Saving… shows the spinner.
@@ -712,61 +628,32 @@ impl Studio {
                 .tooltip(tip, enabled.then_some("r")),
         }
     }
-    /// Whether either side panel is mid-fold, so still re-decoding waits for it to settle.
-    fn panel_animating(&self) -> bool {
-        self.takes_motion.is_some() || self.inspector_motion.is_some()
-    }
-    /// Fold `panel` away, or bring it back. While recording the desk is cached, so it
-    /// is asked to draw again.
-    fn fold(&mut self, panel: layout::Panel, cx: &mut Context<Self>) {
-        if panel == layout::Panel::Inspector {
-            // Unfolding plays the panel transition on its own, without stacking
-            // an earlier page-switch crossfade on top of it.
-            self.page_transition = 0;
-        }
-        let instant = self.recording().is_some() || cx.reduce_motion();
-        let (open, motion, timer, folds) = match panel {
-            layout::Panel::Takes => (
-                &mut self.takes_open,
-                &mut self.takes_motion,
-                &mut self.takes_timer,
-                &mut self.takes_folds,
-            ),
-            layout::Panel::Inspector => (
-                &mut self.inspector_open,
-                &mut self.inspector_motion,
-                &mut self.inspector_timer,
-                &mut self.inspector_folds,
-            ),
-        };
-        if instant {
-            *motion = None;
-            *timer = None;
-            *open = !*open;
+    /// Fold the inspector from its rail or shortcut. While the slot animates the
+    /// existing still fills it; only the final size warrants another decode.
+    fn fold_inspector(&mut self, cx: &mut Context<Self>) {
+        self.page_transition = 0;
+        let was_open = self.inspector_open;
+        self.inspector_open = !was_open;
+        if self.recording().is_some() || cx.reduce_motion() {
+            self.inspector_motion = None;
+            self.inspector_timer = None;
         } else {
             let now = std::time::Instant::now();
-            let from = motion.map_or(if *open { 1. } else { 0. }, |m| m.progress(now));
-            *open = !*open;
-            let to = if *open { 1. } else { 0. };
-            *folds += 1;
-            let next = inspector::PanelMotion::start(from, to, *folds, now);
+            let from = self
+                .inspector_motion
+                .map_or(if was_open { 1. } else { 0. }, |m| m.progress(now));
+            let to = if self.inspector_open { 1. } else { 0. };
+            self.inspector_folds += 1;
+            let next = inspector::PanelMotion::start(from, to, self.inspector_folds, now);
             let wait = next.duration() + Duration::from_millis(16);
-            *motion = Some(next);
+            self.inspector_motion = Some(next);
             let clock = cx.background_executor().clone();
-            *timer = Some(cx.spawn(async move |this, cx| {
+            self.inspector_timer = Some(cx.spawn(async move |this, cx| {
                 clock.timer(wait).await;
                 this.update(cx, |s, cx| {
-                    match panel {
-                        layout::Panel::Takes => {
-                            s.takes_motion = None;
-                            s.takes_timer = None;
-                        }
-                        layout::Panel::Inspector => {
-                            s.inspector_motion = None;
-                            s.inspector_timer = None;
-                        }
-                    }
-                    if s.still_on && !s.panel_animating() {
+                    s.inspector_motion = None;
+                    s.inspector_timer = None;
+                    if s.still_on {
                         s.show_still(cx);
                     }
                     cx.notify();
@@ -777,54 +664,9 @@ impl Studio {
         self.repaint_desk(cx);
         cx.notify();
     }
-    /// The take list panel: a pinned header matching the inspector's over its
-    /// scrollable list, wrapped in an animated slot while folding or unfolding.
-    fn takes_slot(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let motion = self.takes_motion.filter(|_| self.recording().is_none());
-        if !self.takes_open && motion.is_none() {
-            return None;
-        }
-        let body = div()
-            .id("takes-scroll")
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_y_scroll()
-            .p(px(space::S))
-            .child(self.take_list(cx));
-        let card = panel()
-            .overflow_hidden()
-            .w(px(size::SIDEBAR))
-            .h_full()
-            .flex_none()
-            .child(panel_header("Takes"))
-            .child(body);
-        match motion {
-            Some(motion) => Some(
-                row()
-                    .h_full()
-                    .flex_none()
-                    .justify_end()
-                    .overflow_hidden()
-                    .child(card)
-                    .with_animation(
-                        ("takes-fold", motion.generation),
-                        Animation::new(motion.duration()).with_easing(ease_out_quint()),
-                        move |el, t| {
-                            let p = motion.at(t);
-                            el.w(px(size::SIDEBAR * p)).opacity(p)
-                        },
-                    )
-                    .into_any_element(),
-            ),
-            None => Some(card.into_any_element()),
-        }
-    }
-    /// The take list, the frame with the transport row under it, the rail and the
-    /// inspector, side by side on the window's own ground; the timeline runs across
-    /// the whole window below them. A folded panel leaves its width to the frame; the
-    /// rail stays, so its tabs can bring the inspector back.
+
+    /// The frame and transport fill the space up to the rail. Only the inspector
+    /// folds away; the timeline always runs across the full window.
     fn workspace(&self, cx: &Context<Self>) -> Stateful<Div> {
         let preview = col()
             .flex_1()
@@ -846,8 +688,7 @@ impl Studio {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .px(px(space::S))
-                    .children(self.takes_slot(cx))
+                    .pr(px(space::S))
                     .child(preview)
                     .child(self.rail(cx))
                     .children(self.inspector_slot(cx)),
@@ -951,14 +792,7 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.opened != self.take {
-            self.open_take(w, cx);
-        }
         self.arm_toast(cx);
-        // Without FFmpeg every thumbnail would fail; they are read once it is back.
-        if self.blocking_problem().is_none() {
-            self.load_thumbs(w.scale_factor(), cx);
-        }
         let desk = if self.recording().is_some() {
             self.desk
                 .clone()
@@ -1025,9 +859,12 @@ impl Render for Studio {
                     cx.stop_propagation();
                     return;
                 }
-                if let Some(panel) = layout::panel_for_key(&k.key, m.secondary(cx), m.alt, m.shift)
-                {
-                    s.fold(panel, cx);
+                if m.secondary(cx) && !m.shift {
+                    match (k.key.as_str(), m.alt) {
+                        ("o", false) => s.choose_project(w, cx),
+                        ("b", true) => s.fold_inspector(cx),
+                        _ => return,
+                    }
                     cx.stop_propagation();
                     return;
                 }
@@ -1062,7 +899,7 @@ impl Render for Studio {
                 }
                 cx.stop_propagation();
             }))
-            .child(self.top_bar(cx))
+            .child(self.top_bar(w, cx))
             .child(div().flex_1().min_h_0().w_full().child(desk))
             // With a take's frame on screen the toast sits inside it; otherwise it
             // floats at the bottom of the window.

@@ -12,8 +12,6 @@ gpui::assets::icon_assets!(
         MousePointer2,
         MoveHorizontal,
         Palette,
-        PanelLeftClose,
-        PanelLeftOpen,
         Pause,
         Play,
         Plus,

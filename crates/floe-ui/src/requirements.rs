@@ -63,7 +63,7 @@ impl Studio {
                 s.tools_checked = true;
                 // Reads that failed while FFmpeg was missing are asked again.
                 if was_blocked && s.blocking_problem().is_none() {
-                    s.retry_reads(cx);
+                    s.probe_source(cx);
                     s.show_still(cx);
                 }
                 cx.notify();

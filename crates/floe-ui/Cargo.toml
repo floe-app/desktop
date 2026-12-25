@@ -13,7 +13,6 @@ gpui.workspace = true
 floe-core.workspace = true
 floe-capture.workspace = true
 image.workspace = true
-chrono.workspace = true
 
 [lints]
 workspace = true

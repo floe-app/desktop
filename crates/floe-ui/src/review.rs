@@ -65,21 +65,21 @@ impl Studio {
         if fit != self.still_size || scale != self.still_scale {
             self.still_size = fit;
             self.still_scale = scale;
-            // While a side panel is mid-fold, let the existing still scale smoothly
+            // While the inspector is mid-fold, let the existing still scale smoothly
             // with the frame and decode one crisp still once the panel settles.
-            if self.still_on && !self.panel_animating() {
+            if self.still_on && self.inspector_motion.is_none() {
                 self.show_still(cx);
             }
         }
     }
-    /// Read the still at the playhead with the current look; it replaces the one on
-    /// screen when it lands. While another take is being read the ask would pair the
-    /// new take's folder with the old look, so it waits with the rest of the transport.
+    /// Keep the current project visible even as a picker or export runs. The
+    /// project and look switch together; capture alone replaces the whole desk.
     pub(super) fn show_still(&mut self, cx: &mut Context<Self>) {
-        let (Some(dir), Some(playhead)) = (self.take.clone(), self.playhead) else {
+        let (Some(dir), Some(playhead)) = (self.project_dir().map(Path::to_owned), self.playhead)
+        else {
             return;
         };
-        if self.recording().is_some() || self.opening || self.blocking_problem().is_some() {
+        if self.recording().is_some() || self.blocking_problem().is_some() {
             return;
         }
         self.still_on = true;
@@ -117,7 +117,7 @@ impl Studio {
             let _ = this.update(cx, |s, cx| {
                 let wanted = s.still_on
                     && s.recording().is_none()
-                    && ask.is_current(s.take.as_deref(), s.played);
+                    && ask.is_current(s.project_dir(), s.played);
                 match result {
                     Ok(frame) if wanted => {
                         if let Some(old) = s.review.replace(frame) {
