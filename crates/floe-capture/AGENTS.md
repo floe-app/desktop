@@ -8,7 +8,8 @@ Capture, the take format, export, preview, playback and thumbnails. Read
 
 | Path | Holds |
 | :-- | :-- |
-| `take.rs` | The take folder format and `take.json` |
+| `project.rs` | `.floe` naming, discovery, opening and recoverable moves; see [Projects](../../docs/PROJECTS.md) |
+| `take.rs` | The version-1 `take.json` document and atomic scene save |
 | `recording.rs`, `capture_command.rs`, `monitor.rs`, `windows_*.rs` | Live recording and pointer sampling |
 | `export.rs`, `export/render.rs` | Export: plan, decode, compose (`FrameLayout`, `Motion`), encode, publish |
 | `export/options.rs` | Export options (format, size, frame rate, quality), the plan they give a take, and the record each export leaves |

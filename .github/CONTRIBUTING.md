@@ -22,13 +22,13 @@ For recording or export problems, say where the problem shows up. These are diff
 2. The captured **`source.mkv`** stutters or is wrong.
 3. Only the **exported MP4** looks wrong.
 
-Attach the logs from the take. Each take is a folder inside the takes folder (by default `Floe` in your Videos folder):
+Attach the logs from the affected [project folder](../docs/PROJECTS.md). By default this is a `.floe` directory under `Videos/Floe`; older `Take-…` directories have the same contents:
 
 ```text
-Take-…/
+Floe 2026-12-25 21.24.00.floe/
 ├── source.mkv        captured screen (on Windows, without the pointer)
 ├── capture.log       capture diagnostics
-├── take.json         capture settings, pointer data and duration
+├── take.json         scene, pointer data, duration and frame rate
 └── renders/Take-…/
     ├── decode.log    export: reading the source
     ├── render.log    export: composing and encoding
@@ -68,7 +68,7 @@ cargo run --locked -p floe
 
 | Variable | Effect |
 | :-- | :-- |
-| `FLOE_LIBRARY` | Takes folder to use instead of the configured one |
+| `FLOE_LIBRARY` | Parent folder for new projects and startup discovery, overriding Settings |
 | `FLOE_CONFIG_DIR` | Folder for `settings.json` and cached capture capabilities |
 | `FLOE_CAPTURE_NATIVE=1` | Always record at the native desktop size |
 | `FLOE_FFMPEG_DIR` | Folder with the `ffmpeg` and `ffprobe` to use |
@@ -97,7 +97,7 @@ The tests need `ffmpeg` and `ffprobe` with libx264. Don't change versions in `Ca
 | :-- | :-- |
 | [`crates/floe`](../crates/floe) | The application binary: window, icon and Windows resources |
 | [`crates/floe-ui`](../crates/floe-ui) | The studio UI. `design.rs` holds every colour and size, `ui.rs` the shared pieces |
-| [`crates/floe-capture`](../crates/floe-capture) | Capture, take folders, settings, the FFmpeg commands and MP4 export. `take.rs` holds the take format, `recording.rs` a live recording, `export.rs` the export |
+| [`crates/floe-capture`](../crates/floe-capture) | Capture, projects, settings, FFmpeg and export. `project.rs` handles `.floe` directories, `take.rs` holds the document format, `recording.rs` a live recording, `export.rs` the export |
 | [`crates/floe-core`](../crates/floe-core) | UI-independent engine: cursor smoothing, auto-zoom, camera and scenes |
 | [`scripts`](../scripts) | FFmpeg build, CI helpers, packaging and release checks |
 | [`packaging`](../packaging) | Icons, desktop entry, installer resources and third-party notices |

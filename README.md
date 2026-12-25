@@ -17,7 +17,7 @@
 
 <br>
 
-<img src="docs/assets/studio.png" alt="The Floe studio with a take open: the take list, the frame with playback and cut controls, the icon rail and Look inspector, and the timeline with split clip segments and zoom blocks" width="860">
+<img src="docs/assets/studio.png" alt="A .floe project open in the studio: the project controls, wide preview with playback and cut tools, the icon rail and Look inspector, and the timeline with split clip segments and zoom blocks" width="860">
 
 </div>
 
@@ -32,7 +32,7 @@ Floe records your screen for product demos, tutorials and bug reports. It zooms 
 - **Smooth cursor.** The pointer is recorded apart from the video and redrawn without jitter, at the size you choose.
 - **Studio.** Play a take with zoom, cursor, background, padding, corners and shadow applied, exactly as it will export. Trim its ends, cut out unwanted fragments with the scissors tool, and zoom the timeline for fine edits.
 - **Non-destructive.** The original capture is kept. Every export is a new MP4 or animated GIF, so you can change the look and export again.
-- **Local.** Recordings stay in a folder on your computer. Nothing is uploaded.
+- **Local projects.** Each recording is a portable `.floe` folder. Nothing is uploaded.
 - **Free and open source.** MIT licensed. No account and no subscription.
 - **Microphone.** Record your voice with the screen.
 
@@ -50,6 +50,12 @@ Get the latest version from the [releases page](https://github.com/floe-app/desk
 On a Mac, check **About This Mac**. Choose `arm64` for an Apple chip or `x86_64` for an Intel processor. Both builds target macOS 12 (Monterey) or later, including macOS 14 (Sonoma). CI tests both builds on macOS 15 only.
 
 Windows builds are unsigned. Mac builds are ad-hoc signed, not notarized. On Windows, if SmartScreen warns you, choose **More info**, then **Run anyway**. On macOS, open Floe once, allow it in **System Settings → Privacy & Security** and grant **Screen Recording** when asked.
+
+## Working with projects
+
+Floe saves each recording in its own `.floe` folder under `Videos/Floe` by default. Change **Folder for new projects** in Settings. Use the folder button or **Ctrl+O** (**Cmd+O** on macOS) to open a project, including an older `Take-…` folder. Click the project name to find the source or your latest export.
+
+The trash button moves the whole project to **Floe Trash** beside it after confirmation. Move it back to restore it. To share only what viewers should see, send an exported MP4 or GIF, not the editable project. See [Floe projects](docs/PROJECTS.md) for the layout, sharing and recovery.
 
 ## Platform support
 

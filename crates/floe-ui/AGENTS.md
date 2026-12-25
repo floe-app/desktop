@@ -14,7 +14,7 @@ the root [AGENTS.md](../../AGENTS.md) for checks and boundaries.
 | `stage.rs` | The frame: still, placeholder, export button |
 | `export_panel.rs` | The export dialog: format, size, frame rate and quality of the next export |
 | `timeline.rs`, `playhead.rs`, `player.rs` | Transport, ruler, clip and zoom lanes, trimming, playback |
-| `library.rs` | The take list, thumbnails |
+| `project.rs` | Project picker, title, active recording, folder moves and confirmation |
 | `inspector.rs`, `look.rs` | The look: background, frame, cursor, zoom; the inspector's pages and their tabs in the rail |
 | `review.rs`, `still.rs` | Reading stills off the UI thread |
 | `requirements.rs` | What the system lacks (session, FFmpeg), the controls it disables and its explanation in the frame area |

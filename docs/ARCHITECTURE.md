@@ -13,8 +13,8 @@ floe (binary)
 ```
 
 - **`floe-core`** has no UI or platform code. It turns a pointer track into a smoothed cursor path, clicks into zoom segments, and both into a camera position for every frame. It is tested on its own.
-- **`floe-capture`** runs FFmpeg to record and export, owns the take folder format and the user settings, and samples the pointer and picks the monitor and encoder.
-- **`floe-ui`** is the studio: record and stop, the takes list, preview and export. It never reads takes, decodes or encodes on the UI thread.
+- **`floe-capture`** runs FFmpeg to record and export, owns the `.floe` project folder, take document and user settings, and samples the pointer and picks the monitor and encoder.
+- **`floe-ui`** is the studio: open one project, record and stop, edit, preview and export. Project selection, settings reads, file moves, decoding and encoding run off the UI thread.
 
 ## Requirements
 
@@ -22,22 +22,24 @@ Recording needs a session Floe can capture, and everything that reads a take nee
 
 ## Recording
 
-1. Floe creates a new take folder, `Take-<unix millis>-<n>`, in the takes folder.
+1. Floe reserves a new project directory, `Floe YYYY-MM-DD HH.MM.SS.floe`, in the configured folder. The time is local. A numeric suffix before `.floe` distinguishes colliding names.
 2. FFmpeg captures the screen into `source.mkv`:
    - Windows: Desktop Duplication (`ddagrab`) or GDI (`gdigrab`), encoded with a hardware encoder when one works, otherwise `libx264`. The pointer is not drawn into the video.
    - Linux: `x11grab`, with XCB pointer positions in root pixels.
    - macOS (experimental): `avfoundation`, with the display index from `CGGetActiveDisplayList` and pointer positions in Quartz points.
 3. Each capture attempt samples primary clicks and pointer motion relative to the selected display. On macOS and X11, if tracking cannot start, FFmpeg draws the native cursor and the pointer track stays empty.
-4. On stop, FFmpeg finalizes the file. The pointer track is trimmed to the recorded media interval and `take.json` is written. The take appears in the studio once `take.json` exists.
+4. On stop, FFmpeg finalizes the file. The pointer track is trimmed to the recorded media interval and `take.json` is written. The studio opens the saved project directly once the metadata has been published.
 
 Auto probes available hardware encoders before recording. If hardware capture fails in its first 5 seconds, Floe retries once with `libx264` on the same display, using `gdigrab` on Windows. The file from the failed attempt is kept as `source-attempt-1.mkv`.
 
 A stop before the studio shows the recording as started cancels it: nothing is saved, and the take folder goes again when it holds only `capture.log` and `source.mkv`. A folder with anything else, such as `source-attempt-1.mkv`, is kept for diagnosis.
 
-## Take folder
+## Project folder
+
+A [`.floe` project](PROJECTS.md) is a directory containing one take. The studio opens it from the folder picker without changing the default recording destination. At startup it looks for the latest complete recording in that destination by the modification time of `source.mkv`. It probes only the selected source, not every recording in the folder.
 
 ```text
-Take-…/
+Floe 2026-12-25 21.24.00.floe/
 ├── source.mkv        captured screen
 ├── capture.log       capture diagnostics
 ├── take.json         version, scene, pointer track, duration, frame rate
@@ -48,7 +50,9 @@ Take-…/
     └── Floe.mp4
 ```
 
-`take.json` is version 1 and is defined in `crates/floe-capture/src/take.rs`. Version-1 takes from older releases, including ones with dither backgrounds, must keep loading and exporting. `crates/floe-capture/tests/upgrade_take.rs` covers this.
+The folder name is not a schema version. `crates/floe-capture/src/project.rs` handles naming, discovery and moving a confirmed recording to a recoverable `Floe Trash` folder. A move takes the original, edits and every export together. The studio retains its current selection on a cancelled or failed open or move.
+
+`take.json` is version 1 and is defined in `crates/floe-capture/src/take.rs`. Extensionless `Take-<unix millis>-<n>` folders open without a rename or migration. Version-1 takes from older releases, including ones with dither backgrounds, must keep loading and exporting. `crates/floe-capture/tests/upgrade_take.rs` covers the old format. `project.rs` tests folder moves and compatibility, and `tests/playback.rs` exercises playback and export from `.floe` paths.
 
 ## Export
 

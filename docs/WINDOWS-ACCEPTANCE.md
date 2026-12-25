@@ -5,14 +5,20 @@ Run this on a real Windows 11 machine before tagging a release. A Linux build, a
 ## Setup
 
 - Extract the candidate's portable `.zip` and close other recording software.
-- Give each run its own empty takes folder with `$env:FLOE_LIBRARY`. For anything that changes settings or cached capabilities, also set a throwaway `$env:FLOE_CONFIG_DIR`. Start `floe.exe` from that shell.
+- Give each run its own empty projects folder with `$env:FLOE_LIBRARY`. For anything that changes settings or cached capabilities, also set a throwaway `$env:FLOE_CONFIG_DIR`. Start `floe.exe` from that shell.
 - Note the display size, refresh rate, scaling, monitor layout, CPU, GPU and power plan for the report.
 
 ## Recording
 
 1. Record 10 s of scrolling, 10 s of dragging a window, then clicks in the centre and near all four edges. Stop. If anything lags, say whether it was the **desktop while recording**, **`source.mkv`**, or **only the exported MP4**.
-2. Check that the take folder has `source.mkv` and `take.json`, and that `source.mkv` plays outside Floe without a pointer. Export, play the MP4 and check where the pointer is drawn. If only the MP4 looks wrong, export again with Smooth cursor and Click to zoom off. The second export must leave the first export and the source unchanged.
+2. Check that the new `.floe` folder has `source.mkv` and `take.json`, and that `source.mkv` plays outside Floe without a pointer. Export, play the MP4 and check where the pointer is drawn. If only the MP4 looks wrong, export again with Smooth cursor and Click to zoom off. The second export must leave the first export and the source unchanged.
 3. Repeat with a very short recording and with the studio at its minimum window size. Export a take from an older version, including one with a dither background, and check that its files don't change.
+
+## Project folders
+
+1. At minimum window size, check that the project title ends in `.floe`, the folder and trash buttons are visible, and the preview extends to the left of the window. Ctrl+Alt+B should still fold the inspector.
+2. Close Floe. Copy a test project elsewhere, give it a long name ending in `.floe` and open it with Ctrl+O. The extension stays visible. Check playback, edit a zoom, reopen the copy and export it. The original project stays unchanged. Cancelling Open or selecting an unrelated directory must leave the current scene intact.
+3. On the copy, cancel the trash confirmation, then confirm it. Check that the editor clears and the entire folder, including exports, appears in `Floe Trash` next to its old location. Move it back, reopen it, and check that the edit and export survived. Repeat with an old `Take-…` folder. Delete and Backspace on a selected zoom must never remove the recording.
 
 ## 1080p, 60 fps
 
