@@ -8,6 +8,13 @@ Run this on a real Windows 11 machine before tagging a release. A Linux build, a
 - Give each run its own empty projects folder with `$env:FLOE_LIBRARY`. For anything that changes settings or cached capabilities, also set a throwaway `$env:FLOE_CONFIG_DIR`. Start `floe.exe` from that shell.
 - Note the display size, refresh rate, scaling, monitor layout, CPU, GPU and power plan for the report.
 
+## Start screen and editor
+
+1. Start with an empty folder. Check the recording details and Tab through Record screen, Open project and Settings. Ctrl+Alt+B, C, Z and E must not open or change anything. Open Settings, change the frame rate and check the start screen again.
+2. Open a recording. At 1000 × 600, make a cut and check that the timecodes, kept duration, resolution and frame rate are readable. Zoom the timeline, activate its scale to fit, then try Cut and Reset with Tab and Enter. Undo the reset.
+3. Select Cursor, then open a take without a pointer track. Look should be selected, its tab should fold the panel on the first click, and manual zooms should still work. Aim a manual zoom, click Manual again and verify the target stays put.
+4. Start recording with a project open. No editor controls or details of the old project should remain. After stopping, the new recording should open with the inspector available again.
+
 ## Recording
 
 1. Record 10 s of scrolling, 10 s of dragging a window, then clicks in the centre and near all four edges. Stop. If anything lags, say whether it was the **desktop while recording**, **`source.mkv`**, or **only the exported MP4**.
@@ -18,7 +25,7 @@ Run this on a real Windows 11 machine before tagging a release. A Linux build, a
 
 1. At minimum window size, check that the project title ends in `.floe`, the folder and trash buttons are visible, and the preview extends to the left of the window. Ctrl+Alt+B should still fold the inspector.
 2. Close Floe. Copy a test project elsewhere, give it a long name ending in `.floe` and open it with Ctrl+O. The extension stays visible. Check playback, edit a zoom, reopen the copy and export it. The original project stays unchanged. Cancelling Open or selecting an unrelated directory must leave the current scene intact.
-3. On the copy, cancel the trash confirmation, then confirm it. Check that the editor clears and the entire folder, including exports, appears in `Floe Trash` next to its old location. Move it back, reopen it, and check that the edit and export survived. Repeat with an old `Take-…` folder. Delete and Backspace on a selected zoom must never remove the recording.
+3. On the copy, cancel the trash confirmation, then confirm it. Check that the start screen returns and the entire folder, including exports, appears in `Floe Trash` next to its old location. Move it back, reopen it, and check that the edit and export survived. Repeat with an old `Take-…` folder. Delete and Backspace on a selected zoom must never remove the recording.
 
 ## 1080p, 60 fps
 

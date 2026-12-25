@@ -17,7 +17,7 @@
 
 <br>
 
-<img src="docs/assets/studio.png" alt="A .floe project open in the studio: the project controls, wide preview with playback and cut tools, the icon rail and Look inspector, and the timeline with split clip segments and zoom blocks" width="860">
+<img src="docs/assets/studio.png" alt="A .floe project open in the studio: the project controls, wide preview with playback, cut and timeline zoom controls, the icon rail and Look inspector, and the timeline with split clip segments and zoom blocks" width="860">
 
 </div>
 
@@ -53,7 +53,9 @@ Windows builds are unsigned. Mac builds are ad-hoc signed, not notarized. On Win
 
 ## Working with projects
 
-Floe saves each recording in its own `.floe` folder under `Videos/Floe` by default. Change **Folder for new projects** in Settings. Use the folder button or **Ctrl+O** (**Cmd+O** on macOS) to open a project, including an older `Take-…` folder. Click the project name to find the source or your latest export.
+When no project is open, the [start screen](docs/assets/start.png) shows your recording settings and three actions. Choose **Record screen** (R), **Open project** (Ctrl+O or Cmd+O) or **Settings**. The editor appears when a recording opens.
+
+Floe saves each recording in its own `.floe` folder under `Videos/Floe` by default. Change **Folder for new projects** in Settings. In the editor, the folder button opens another project, including an older `Take-…` folder. Click the project name to find the source or your latest export.
 
 The trash button moves the whole project to **Floe Trash** beside it after confirmation. Move it back to restore it. To share only what viewers should see, send an exported MP4 or GIF, not the editable project. See [Floe projects](docs/PROJECTS.md) for the layout, sharing and recovery.
 

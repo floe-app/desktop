@@ -5,7 +5,7 @@
 ## Open, move or share a project
 
 - **New recordings** go in **Settings → Folder for new projects**, normally `Videos/Floe`. `FLOE_LIBRARY` overrides that choice. Changing the destination does not move or close the project on screen.
-- **Open** with the folder button or Ctrl+O (Cmd+O on macOS). Select the individual `.floe` folder, not its parent or `source.mkv`. Older `Take-…` folders open the same way. The title shows the actual name, including the extension when present. Click it to reveal the source or the latest export from this session.
+- **Open** with **Open project** on the [start screen](assets/start.png), the folder button in the editor or Ctrl+O (Cmd+O on macOS). Select the individual `.floe` folder, not its parent or `source.mkv`. Older `Take-…` folders open the same way. The title shows the actual name, including the extension when present. Click it to reveal the source or the latest export from this session.
 - **Move or rename** a project after closing it. Keep the files together. You can add `.floe` to an older take's name yourself, but you do not have to. Opening it does not convert it.
 - **Share a video** by sending the export. **Share an editable project** by zipping the entire folder after closing Floe. Unzip before opening. The project includes the uncut source, any microphone audio, pointer data, logs and previous exports. A cut in the timeline does not redact those files.
 
@@ -35,7 +35,7 @@ The implementation is split between [project discovery and moves](../crates/floe
 
 The trash button asks before moving the **whole project**, including its exports. Cancel or Escape leaves it in place. The button is unavailable during another operation, an unfinished edit or an outstanding or failed save for that project. A renamed legacy folder without `.floe` can be opened, but only `.floe` and original `Take-<millis>-<nnn>` names are eligible for removal.
 
-Floe checks the recording again and moves its directory in a single rename to `Floe Trash/<local timestamp>-<nnn>/<original name>` beside the project. Each move gets its own slot. A locked file or failed rename does not start a file-by-file deletion. The editor clears only on success. The toast's folder button reveals the moved project.
+Floe checks the recording again and moves its directory in a single rename to `Floe Trash/<local timestamp>-<nnn>/<original name>` beside the project. Each move gets its own slot. A locked file or failed rename does not start a file-by-file deletion. Only a successful move returns you to the start screen. The toast's folder button reveals the moved project.
 
 **Floe Trash is not the system trash.** It is not emptied automatically and does not free space. To restore, move the project folder back out of its slot, choose a different name if necessary, and open it. To free space, permanently remove the unwanted project from Floe Trash in the file manager.
 
