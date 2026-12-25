@@ -213,6 +213,8 @@ impl RenderOnce for Button {
             .when_some(self.on_click, |b, handler| {
                 b.on_click(move |e, w, cx| handler(e, w, cx))
             })
-            .when_some(self.tooltip, |b, (tip, keys)| b.tooltip(tooltip(tip, keys)))
+            .when_some(self.tooltip, |b, (tip, keys)| {
+                b.tooltip(tooltip(tip, if live { keys } else { None }))
+            })
     }
 }

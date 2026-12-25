@@ -89,6 +89,6 @@ impl RenderOnce for IconButton {
             .when_some(self.on_click, |b, handler| {
                 b.on_click(move |e, w, cx| handler(e, w, cx))
             })
-            .tooltip(tooltip(self.label, self.keys))
+            .tooltip(tooltip(self.label, if live { self.keys } else { None }))
     }
 }

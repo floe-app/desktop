@@ -37,7 +37,7 @@ impl Studio {
         // While recording, the well says how to stop and what is being recorded. No
         // frame of the take open before stays: it would read as the one recording.
         if let Some(phase) = self.phase() {
-            return well.child(self.recording_hint(phase));
+            return well.child(self.recording_hint(phase, cx));
         }
         // A missing requirement is explained where its absence shows: in place of a
         // frame that cannot be read, or of the hint to record.
@@ -53,8 +53,8 @@ impl Studio {
                 col()
                     .items_center()
                     .gap(px(space::S))
-                    .child(key_hint("r", "to record"))
-                    .child(key_hint("secondary-o", "to open a project")),
+                    .child(key_hint("r", "to record", cx))
+                    .child(key_hint("secondary-o", "to open a project", cx)),
             )
         })
     }
@@ -68,10 +68,10 @@ impl Studio {
     /// will hold. Drawn once per phase and never animated, so the window keeps still
     /// in the recording. Saving keeps the key line's room, so the facts don't move
     /// when the key no longer applies.
-    fn recording_hint(&self, phase: Phase) -> Div {
+    fn recording_hint(&self, phase: Phase, cx: &App) -> Div {
         let key = match phase {
-            Phase::Starting => key_hint("r", "to cancel"),
-            Phase::Recording | Phase::Saving => key_hint("r", "to stop"),
+            Phase::Starting => key_hint("r", "to cancel", cx),
+            Phase::Recording | Phase::Saving => key_hint("r", "to stop", cx),
         };
         col()
             .items_center()

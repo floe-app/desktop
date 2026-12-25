@@ -71,16 +71,18 @@ pub fn record_mark() -> Div {
         .flex_none()
 }
 
-fn keycap(keys: &'static str) -> Option<Kbd> {
-    Keystroke::parse(keys).ok().map(Kbd::new)
+/// Resolve the same platform modifier as the window's shortcut handler. Without
+/// a host OS, GPUI rejects `secondary-` and silently dropping the key leaves a gap.
+pub fn keycap(keys: &'static str, os: OperatingSystem) -> Option<Kbd> {
+    Keystroke::parse_with_os(keys, os).ok().map(Kbd::new)
 }
 
 /// "Press [key] to …", the hint an empty frame shows.
-pub fn key_hint(keys: &'static str, action: &'static str) -> Div {
+pub fn key_hint(keys: &'static str, action: &'static str, cx: &App) -> Div {
     row()
         .gap(px(space::XS))
         .child(text("Press", Tone::TextMuted))
-        .children(keycap(keys))
+        .children(keycap(keys, cx.platform_info().os))
         .child(text(action, Tone::TextMuted))
 }
 
@@ -93,7 +95,7 @@ pub fn tooltip(
     let tip = tip.into();
     move |w, cx| {
         Tooltip::new(tip.clone())
-            .key_binding(keys.and_then(keycap))
+            .key_binding(keys.and_then(|k| keycap(k, cx.platform_info().os)))
             .build(w, cx)
     }
 }
@@ -126,4 +128,26 @@ pub fn setting_row(
 /// A switch aligned to the end of the setting's control column.
 pub fn end(control: impl IntoElement) -> Div {
     row().justify_end().child(control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OperatingSystem, keycap};
+
+    #[test]
+    fn platform_shortcuts_have_visible_keycaps() {
+        use OperatingSystem::{Linux, Mac, Windows};
+        for os in [Mac, Windows, Linux] {
+            for keys in [
+                "r",
+                "secondary-o",
+                "secondary-,",
+                "secondary-alt-b",
+                "secondary-z",
+                "secondary-shift-z",
+            ] {
+                assert!(keycap(keys, os).is_some(), "{keys} on {os:?}");
+            }
+        }
+    }
 }
