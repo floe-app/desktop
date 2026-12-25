@@ -12,6 +12,7 @@ How the studio looks and behaves. Tokens live in `crates/floe-ui/src/design.rs`,
 
 ## Layout
 
+- At launch the window shows only the canvas until the first project scan finishes. After 350 ms a slow scan shows a quiet status message. The delay applies only to that hint: a project opens directly in the editor as soon as it is found. An empty folder or a failed scan leads to the start screen. Opening the folder picker later keeps the current screen in place.
 - With no project open, the [start screen](assets/start.png) centres the Floe mark and one group of actions: Record screen, Open project and Settings. Each whole row is a button. The first shows the current resolution limit, frame rate and microphone state. Only available actions show their platform shortcuts. The same screen returns after moving a project to Floe Trash.
 - The [editor](assets/studio.png) appears only with an open project. The frame with its transport row starts at the left edge of the workspace. The rail and inspector sit to its right. The timeline spans the full window below them. There is no permanent library panel or background thumbnail pass.
 - The editor’s 48 px top bar starts with Open project folder, a trash button when a project is open, then the real project name. The stem truncates first; the muted `.floe` extension stays visible. Older folders keep their actual name. The title reveals the source or the last export from this session in its folder. The right end holds Undo, Redo, Settings, Record and Export.
