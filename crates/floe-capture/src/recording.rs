@@ -5,8 +5,7 @@ use crate::pointer;
 use crate::windows_timing;
 use crate::{
     atomic, capabilities, capture_command, capture_progress, err, export, monitors,
-    settings::Settings,
-    take::{Take, fresh_dir},
+    project::fresh_project, settings::Settings, take::Take,
 };
 use floe_core::{CursorSample, CursorTrack, Scene};
 use std::{
@@ -254,7 +253,7 @@ fn record(
     if stop_requested(&events) {
         return Ok(Outcome::Cancelled);
     }
-    let dir = fresh_dir(root)?;
+    let dir = fresh_project(root)?;
     let log = dir.join("capture.log");
     writeln!(
         fs::File::create(&log)?,
@@ -317,7 +316,7 @@ const STARTUP_FILES: [&str; 2] = ["capture.log", "source.mkv"];
 /// Only a folder holding nothing but [`STARTUP_FILES`] is removed. Anything else, such
 /// as `source-attempt-1.mkv` from a failed first attempt, keeps the whole folder with
 /// its log, so a failure can still be looked into. Best effort: a folder left behind
-/// has no `take.json`, so the take list never shows it.
+/// has no `take.json`, so the studio never opens it.
 fn discard(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;

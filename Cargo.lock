@@ -1602,6 +1602,7 @@ dependencies = [
 name = "floe-capture"
 version = "0.10.0"
 dependencies = [
+ "chrono",
  "dirs 7.0.0",
  "floe-core",
  "rayon",

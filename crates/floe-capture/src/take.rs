@@ -1,5 +1,4 @@
-//! The on-disk take library: where takes live, how a take directory is named and the
-//! `take.json` document next to each recording.
+//! The `take.json` document beside each recording and the default project location.
 use crate::{atomic, err};
 use floe_core::{CursorTrack, Scene};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -7,7 +6,7 @@ use std::{
     fs,
     io::{self, BufReader},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Non-destructive metadata. The source file is always next to this document.
@@ -164,18 +163,6 @@ pub fn take_info(dir: &Path) -> io::Result<TakeInfo> {
         fps: checked_rate(head.fps),
     })
 }
-/// When a take started, from the `Take-<unix millis>-<n>` name its directory gets on
-/// creation. `None` for directories named any other way.
-pub fn take_started(dir: &Path) -> Option<SystemTime> {
-    let name = dir.file_name()?.to_str()?;
-    let millis = name
-        .strip_prefix("Take-")?
-        .split('-')
-        .next()?
-        .parse()
-        .ok()?;
-    UNIX_EPOCH.checked_add(Duration::from_millis(millis))
-}
 /// `FLOE_LIBRARY`, otherwise `Videos/Floe`. [`crate::Settings::library`] adds the chosen folder.
 pub fn default_library() -> io::Result<PathBuf> {
     if let Some(p) = std::env::var_os("FLOE_LIBRARY") {
@@ -188,28 +175,35 @@ pub fn default_library() -> io::Result<PathBuf> {
             io::Error::other("No videos directory. Set FLOE_LIBRARY to a writable directory.")
         })
 }
+/// Export jobs keep their original timestamp names inside `renders/`.
 pub(crate) fn fresh_dir(root: &Path) -> io::Result<PathBuf> {
-    fs::create_dir_all(root)?;
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
+    reserve_dir(root, |n| format!("Take-{millis}-{n:03}"))
+}
+
+/// Only a successful create owns the name, even across simultaneous processes.
+pub(crate) fn reserve_dir(root: &Path, name: impl Fn(u32) -> String) -> io::Result<PathBuf> {
+    fs::create_dir_all(root)?;
     for n in 0..1000 {
-        let p = root.join(format!("Take-{millis}-{n:03}"));
+        let p = root.join(name(n));
         match fs::create_dir(&p) {
             Ok(()) => return Ok(p),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
             Err(e) => return Err(e),
         }
     }
-    Err(io::Error::other("Could not reserve a new take"))
+    Err(io::Error::other("Could not reserve a new folder."))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch::Scratch;
+    use crate::{scratch::Scratch, take_started};
     use floe_core::{Background, dither::Rgba8};
+    use std::time::Duration;
 
     #[test]
     fn take_start_comes_from_the_directory_name() {

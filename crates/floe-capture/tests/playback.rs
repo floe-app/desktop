@@ -28,7 +28,7 @@ fn take() -> Scratch {
         .unwrap()
         .as_nanos();
     let dir = Scratch(env::temp_dir().join(format!(
-        "floe-play-{}-{n}-{}",
+        "Floe playback {}-{n}-{}.floe",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )));
@@ -152,6 +152,8 @@ fn a_trimmed_export_holds_only_the_kept_span() {
     json["scene"]["trim"] = serde_json::json!({"start": 0.2, "end": 0.7});
     fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
     let output = export(&dir.0, None, &Settings::default()).unwrap();
+    assert!(output.starts_with(dir.0.join("renders")));
+    assert!(output.parent().unwrap().extension().is_none());
     let probed = Command::new("ffprobe")
         .args(["-v", "error", "-count_frames", "-select_streams", "v:0"])
         .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])

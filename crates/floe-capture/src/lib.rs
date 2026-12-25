@@ -6,6 +6,7 @@ mod capture_progress;
 mod export;
 mod monitor;
 mod pointer;
+mod project;
 mod recording;
 mod requirements;
 #[cfg(test)]
@@ -25,12 +26,13 @@ pub use export::{
     source_info, source_size, thumbnail, zoom_segments,
 };
 pub use monitor::{Monitor, monitors};
+pub use project::{Project, take_started};
 pub use recording::{CaptureRate, Recording, State};
 pub use requirements::{Problem, Reach, session_problem, tool_problem};
 pub use settings::{FRAME_RATES, Quality, Resolution, Settings};
 pub use take::{
     OpenedTake, Take, TakeHead, TakeInfo, default_library, open_take, read_head, save_scene,
-    take_info, take_started,
+    take_info,
 };
 
 use std::io;

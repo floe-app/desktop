@@ -42,6 +42,7 @@ fn real_cpu_desktop_ten_seconds() {
         }
         thread::sleep(Duration::from_millis(10));
     };
+    assert_eq!(take.extension().unwrap(), "floe");
     let text = fs::read_to_string(take.join("capture.log")).unwrap();
     let summary = text.lines().last().unwrap();
     println!("{summary}");
