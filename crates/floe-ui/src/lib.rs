@@ -227,7 +227,7 @@ pub struct Studio {
     message: Notice,
     /// Wakes the window when the toast is due to fade.
     toast_timer: Option<Task<()>>,
-    review: Option<review::ReviewImage>,
+    review: review::Review,
     desk: Entity<Desk>,
     show_focus: FocusHandle,
     export_focus: FocusHandle,
@@ -385,7 +385,7 @@ impl Studio {
             output: None,
             message: Notice::default(),
             toast_timer: None,
-            review: None,
+            review: review::Review::default(),
             desk,
             show_focus: cx.focus_handle(),
             export_focus: cx.focus_handle(),

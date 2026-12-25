@@ -193,7 +193,7 @@ impl ExportPanel {
             audio: take.source.is_some_and(|s| s.audio),
             take_fps: Some(take.info.fps),
             kept_duration: Some(studio.scene.kept_duration(take.info.duration)),
-            preview: studio.review.as_ref().map(|r| r.image.clone()),
+            preview: studio.review.frame().map(|r| r.image.clone()),
         }
     }
 

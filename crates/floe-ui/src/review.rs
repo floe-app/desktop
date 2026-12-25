@@ -5,6 +5,31 @@
 //! once recording starts, or after playback has shown a frame of its own, is dropped.
 use super::*;
 
+/// Only the first read needs a loading placeholder. A replacement can keep the
+/// last good frame on screen, but an error must not look like a successful edit.
+#[derive(Default)]
+pub(super) enum Review {
+    #[default]
+    Waiting,
+    Frame(ReviewImage),
+    Failed(String),
+}
+
+impl Review {
+    pub fn frame(&self) -> Option<&ReviewImage> {
+        match self {
+            Self::Frame(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
+    fn begin_read(&mut self) {
+        if matches!(self, Self::Failed(_)) {
+            *self = Self::Waiting;
+        }
+    }
+}
+
 pub(super) struct ReviewImage {
     pub time: f64,
     pub image: Arc<RenderImage>,
@@ -48,8 +73,17 @@ pub(super) fn from_rgba(mut pixels: Vec<u8>, w: u32, h: u32) -> std::io::Result<
 impl Studio {
     pub(super) fn clear_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.pause(cx);
-        if let Some(old) = self.review.take() {
-            cx.drop_image(old.image, Some(w))
+        self.set_review(Review::Waiting, Some(w), cx);
+    }
+
+    pub(super) fn set_review(
+        &mut self,
+        review: Review,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Review::Frame(old) = std::mem::replace(&mut self.review, review) {
+            cx.drop_image(old.image, window)
         }
     }
     /// Size the still for the frame area as laid out, in physical pixels. The frame
@@ -104,6 +138,7 @@ impl Studio {
         cx.notify();
     }
     fn read(&mut self, ask: Ask, cx: &mut Context<Self>) {
+        self.review.begin_read();
         let job = ask.clone();
         let decode = cx.background_executor().spawn(async move {
             floe_capture::preview(&job.dir, &job.scene, job.at, job.size).and_then(|frame| {
@@ -120,18 +155,15 @@ impl Studio {
                 let wanted = s.still_on
                     && !matches!(s.activity, Activity::Recording(..) | Activity::Trashing)
                     && ask.is_current(s.project_dir(), s.played);
+                let next = s.reader.done();
                 match result {
-                    Ok(frame) if wanted => {
-                        if let Some(old) = s.review.replace(frame) {
-                            cx.drop_image(old.image, None)
-                        }
-                    }
-                    Err(e) if wanted => {
-                        s.message = Notice::error(format!("Preview unavailable: {e}"))
+                    Ok(frame) if wanted => s.set_review(Review::Frame(frame), None, cx),
+                    Err(e) if wanted && next.is_none() => {
+                        s.set_review(Review::Failed(e.to_string()), None, cx)
                     }
                     _ => {}
                 }
-                if let Some(next) = s.reader.done() {
+                if let Some(next) = next {
                     s.read(next, cx);
                 }
                 cx.notify()
@@ -143,7 +175,7 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ask, Path, Scene, from_rgba};
+    use super::{Ask, Path, Review, ReviewImage, Scene, from_rgba};
     use crate::still::Latest;
 
     #[test]
@@ -169,6 +201,20 @@ mod tests {
         assert!(reader.ask(first).is_some());
         assert!(reader.ask(ask(1., 40)).is_none());
         assert!(reader.done().is_some_and(|next| next.is_current(open, 40)));
+    }
+
+    #[test]
+    fn retry_clears_the_failure_but_seeking_keeps_a_visible_frame() {
+        let mut view = Review::Failed("Could not read the recording".into());
+        view.begin_read();
+        assert!(matches!(view, Review::Waiting));
+        view = Review::Frame(ReviewImage {
+            image: from_rgba(vec![0; 8], 1, 2).unwrap(),
+            time: 1.,
+            area: (1, 2),
+        });
+        view.begin_read();
+        assert_eq!(view.frame().unwrap().time, 1.);
     }
 
     #[test]

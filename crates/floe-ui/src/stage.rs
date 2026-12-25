@@ -31,15 +31,36 @@ impl Studio {
             .overflow_hidden()
             .flex_1()
             .min_h(px(size::CANVAS_MIN));
-        match self.problem_in_frame() {
-            Some(problem) => well.child(self.problem_view(problem, cx)),
-            None => well.child(self.frame_view(cx)),
+        if let Some(problem) = self.problem_in_frame() {
+            return well.child(self.problem_view(problem, cx));
         }
+        if let review::Review::Failed(reason) = &self.review {
+            return well.child(
+                col()
+                    .max_w(px(size::NOTICE))
+                    .items_center()
+                    .gap(px(space::S))
+                    .child(strong("Preview unavailable"))
+                    .child(small(reason.clone(), Tone::TextMuted))
+                    .child(
+                        Button::new("retry-preview", Kind::Secondary, "Retry preview")
+                            .icon(IconName::RotateCcw)
+                            .disabled(self.busy() || self.playing())
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.probe_source(cx);
+                                s.show_still(cx);
+                            })),
+                    ),
+            );
+        }
+        well.child(self.frame_view(cx))
     }
 
     /// The selected take's frame is on screen, so messages sit inside it.
     pub(super) fn shows_frame(&self) -> bool {
-        self.screen() == Screen::Editor && self.problem_in_frame().is_none()
+        self.screen() == Screen::Editor
+            && self.problem_in_frame().is_none()
+            && !matches!(self.review, review::Review::Failed(_))
     }
 
     /// The well while recording: the key that ends it, and under it what the take
@@ -61,7 +82,7 @@ impl Studio {
     /// The selected take's frame. Until its still is read, a placeholder drawn at once
     /// stands in: the look's backdrop with a softly pulsing panel where the screen
     /// will be, placed by the export's own padding and corner rules, so the still
-    /// lands on it without a jump and fades in over it. The placeholder shows no
+    /// fades into the same space without a jump. The placeholder shows no
     /// picture: a thumbnail would show the wrong moment and no zoom, and the still
     /// would then replace one picture with another. The still is drawn one image pixel
     /// per screen pixel: it is composed for the frame area, and scaling it again on
@@ -83,13 +104,50 @@ impl Studio {
         let source = self.take.as_ref().and_then(|t| t.source).map(|s| s.size);
         let shown = self
             .review
-            .as_ref()
+            .frame()
             .map(|frame| (pixels(&frame.image), frame.area));
         let (w, h) = frame_size(self.still_size, scale, source, shown);
+        // A repeating pulse behind an opaque still would keep requesting
+        // animation frames for as long as the project is open, even when idle.
+        let (label, content) = if let Some(frame) = self.review.frame() {
+            let still = img(frame.image.clone())
+                .size_full()
+                .object_fit(ObjectFit::Fill)
+                .with_animation(
+                    ("still-in", key),
+                    Animation::new(Duration::from_millis(150)),
+                    |el, t| el.opacity(t),
+                );
+            (
+                format!("Frame at {}", playhead::timecode(frame.time)),
+                still.into_any_element(),
+            )
+        } else {
+            (
+                "Reading the frame".to_owned(),
+                self.frame_placeholder(w, h, key).into_any_element(),
+            )
+        };
+        div()
+            .id("frame")
+            .role(Role::Image)
+            .aria_label(label)
+            .relative()
+            .flex_none()
+            .w(px(w))
+            .h(px(h))
+            .max_w_full()
+            .max_h_full()
+            .child(content)
+            // Messages sit inside the frame, clear of its bottom edge.
+            .children(self.toast_layer(space::L, cx))
+    }
+
+    fn frame_placeholder(&self, w: f32, h: f32, key: usize) -> Div {
         // The export's FrameLayout: padding as a share of the short side, the inner
         // frame fitted to the output's shape and centred, corners as a share of the
         // inner frame's short side.
-        let scene = self.scene();
+        let scene = &self.scene;
         let pad = (scene.padding.clamp(0., Scene::MAX_PADDING) * w.min(h)).round();
         let (aw, ah) = ((w - 2. * pad).max(1.), (h - 2. * pad).max(1.));
         let (iw, ih) = if aw / ah > w / h {
@@ -98,7 +156,7 @@ impl Studio {
             (aw, aw * h / w)
         };
         let corner = scene.corner_radius.clamp(0., Scene::MAX_CORNER_RADIUS) * iw.min(ih);
-        let placeholder = div()
+        div()
             .absolute()
             .top_0()
             .left_0()
@@ -123,45 +181,7 @@ impl Studio {
                         Animation::new(std::time::Duration::from_millis(1400)).repeat(),
                         |el, t| el.opacity(0.45 + 0.55 * (1. - (2. * t - 1.).abs())),
                     ),
-            );
-        let still = self.review.as_ref().map(|frame| {
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                // Fill, not the default Contain: a still read for the area before a
-                // layout change has the frame's shape, and must not leave a sliver of
-                // placeholder showing beside it while it stands in.
-                .child(
-                    img(frame.image.clone())
-                        .size_full()
-                        .object_fit(ObjectFit::Fill),
-                )
-                .with_animation(
-                    ("still-in", key),
-                    Animation::new(std::time::Duration::from_millis(150)),
-                    |el, t| el.opacity(t),
-                )
-        });
-        let label = match &self.review {
-            Some(frame) => format!("Frame at {}", playhead::timecode(frame.time)),
-            None => "Reading the frame".to_string(),
-        };
-        div()
-            .id("frame")
-            .role(Role::Image)
-            .aria_label(label)
-            .relative()
-            .flex_none()
-            .w(px(w))
-            .h(px(h))
-            .max_w_full()
-            .max_h_full()
-            .child(placeholder)
-            .children(still)
-            // Messages sit inside the frame, clear of its bottom edge.
-            .children(self.toast_layer(space::L, cx))
+            )
     }
 
     /// Export, at the right end of the top bar while a take is selected. It opens the

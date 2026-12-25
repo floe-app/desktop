@@ -488,7 +488,7 @@ impl Studio {
         let moved = playhead.step(if forward { frames } else { -frames });
         let moved = self.clamp_to_kept_dir(forward) || moved;
         self.keep_playhead_visible();
-        if moved || self.review.is_none() {
+        if moved || self.review.frame().is_none() {
             self.show_still(cx);
         }
         cx.notify();
@@ -659,7 +659,7 @@ impl Studio {
         let fraction = (offset / width).clamp(0., 1.);
         let moved = playhead.go((fraction * playhead.last() as f32).round() as u64);
         self.clamp_to_kept();
-        if moved || self.review.is_none() {
+        if moved || self.review.frame().is_none() {
             self.show_still(cx);
         }
         cx.notify();

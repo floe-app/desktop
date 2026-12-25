@@ -3,7 +3,7 @@
 //! follows the frame on screen. Moving the playhead, changing the look or resizing
 //! the window while playing carries on from there; recording, export and choosing
 //! another take stop it, and the last frame shown stays as the still.
-use super::review::{ReviewImage, from_rgba};
+use super::review::{Review, ReviewImage, from_rgba};
 use super::*;
 use floe_capture::{Next, Playback};
 use std::time::{Duration, Instant};
@@ -154,9 +154,7 @@ impl Studio {
             // A still asked for before this frame is out of date, read or waiting.
             self.played += 1;
             self.reader.forget();
-            if let Some(old) = self.review.replace(frame) {
-                cx.drop_image(old.image, None)
-            }
+            self.set_review(Review::Frame(frame), None, cx);
             cx.notify();
         }
         match ended {
