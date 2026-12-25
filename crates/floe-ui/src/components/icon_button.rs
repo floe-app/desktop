@@ -16,6 +16,7 @@ pub struct IconButton {
     label: SharedString,
     keys: Option<&'static str>,
     small: bool,
+    toggled: Option<bool>,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -28,6 +29,7 @@ impl IconButton {
             label: label.into(),
             keys: None,
             small: false,
+            toggled: None,
             disabled: false,
             on_click: None,
         }
@@ -42,6 +44,12 @@ impl IconButton {
     /// The small size, for a control inside something small, such as a toast.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// A mode button exposes the same pressed state it shows in the accent.
+    pub fn toggled(mut self, active: bool) -> Self {
+        self.toggled = Some(active);
         self
     }
 
@@ -69,7 +77,13 @@ impl RenderOnce for IconButton {
         let focus = focus_handle(&self.id, None, window, cx);
         let ring = shows_focus(&focus, window);
         let live = !self.disabled;
+        let (tone, hover) = if self.toggled == Some(true) {
+            (Tone::Accent, Tone::AccentHover)
+        } else {
+            (Tone::TextMuted, Tone::Text)
+        };
         base::Button::new(self.id)
+            .when_some(self.toggled, |b, pressed| b.aria_toggled(pressed.into()))
             .track_focus(&focus)
             .disabled(self.disabled)
             .accessibility_label(self.label.clone())
@@ -83,8 +97,8 @@ impl RenderOnce for IconButton {
             .when(self.disabled, |b| b.opacity(opacity::DISABLED))
             .when(ring, |b| b.focus_ring_style(window, cx))
             .child(
-                glyph(self.icon, icon, Tone::TextMuted)
-                    .when(live, |g| g.group_hover(GROUP, |s| s.text_color(Tone::Text))),
+                glyph(self.icon, icon, tone)
+                    .when(live, |g| g.group_hover(GROUP, |s| s.text_color(hover))),
             )
             .when_some(self.on_click, |b, handler| {
                 b.on_click(move |e, w, cx| handler(e, w, cx))

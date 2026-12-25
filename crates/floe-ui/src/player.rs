@@ -42,7 +42,7 @@ impl Studio {
 
     /// Space and the Play button. At the last kept frame, playing starts over.
     pub(super) fn toggle_play(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.transport_locked() || self.blocking_problem().is_some() {
             return;
         }
         if let Some(old) = self.play.take() {

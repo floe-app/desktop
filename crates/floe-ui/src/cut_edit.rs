@@ -53,7 +53,7 @@ impl Studio {
 
     /// Toggle the Scissors cut tool (`C` or transport bar button).
     pub(super) fn toggle_cut_mode(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.playhead.is_none() {
+        if self.transport_locked() {
             return;
         }
         if self.cut_mode {

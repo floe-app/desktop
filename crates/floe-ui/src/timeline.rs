@@ -10,6 +10,33 @@ use gpui::component::{ActiveTheme as _, slider::SliderEvent, tooltip::Tooltip};
 pub(super) const TIMELINE_ZOOM_MIN: f32 = 1.0;
 pub(super) const TIMELINE_ZOOM_MAX: f32 = 8.0;
 
+/// A slider step is a quarter; a trackpad can stop anywhere in between.
+fn timeline_scale(zoom: f32) -> String {
+    let value = format!("{zoom:.2}");
+    format!("{}×", value.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// The two compact, labelled transport actions share click and keyboard behavior.
+fn transport_action(id: &'static str, tip: impl Into<SharedString>, enabled: bool) -> base::Button {
+    let tip = tip.into();
+    base::Button::new(id)
+        .disabled(!enabled)
+        .accessibility_label(tip.clone())
+        .h(px(size::CONTROL_SMALL))
+        .flex_none()
+        .gap(px(space::XS))
+        .rounded(px(radius::CONTROL))
+        .border_1()
+        .border_color(transparent_black())
+        .focus_visible(|s| s.border_color(Tone::Accent))
+        .hover(|s| s.bg(Tone::Hover))
+        .active(|s| s.bg(Tone::Raised))
+        .when(enabled, |b| {
+            b.cursor_pointer().on_any_mouse_down(components::keep_focus)
+        })
+        .tooltip(tooltip(tip, None))
+}
+
 /// Spacing between labelled ticks on the ruler, in seconds; the first that leaves
 /// enough room for a label is used.
 const TICK_STEPS: [f64; 11] = [0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600.];
@@ -702,6 +729,10 @@ impl Studio {
         cx.notify();
     }
 
+    pub(super) fn transport_locked(&self) -> bool {
+        self.busy() || self.playhead.is_none_or(|p| p.last() == 0)
+    }
+
     /// The transport row under the frame: time and facts on the left, playback
     /// transport centred, and Reset (when edited), the unboxed Scissors cut tool
     /// and horizontal timeline zoom slider on the right.
@@ -710,7 +741,7 @@ impl Studio {
         let take = self.take.as_ref()?;
         let bar = Toolbar::new("transport", "Playback");
         let playing = self.playing();
-        let still = self.busy() || playhead.last() == 0;
+        let still = self.transport_locked();
         let to_start = IconButton::new("to-start", IconName::SkipBack, "Go to the start")
             .keys("home")
             .disabled(still)
@@ -722,112 +753,46 @@ impl Studio {
         };
         let play = IconButton::new("play", icon, tip)
             .keys("space")
-            .disabled(still)
+            .disabled(still || self.blocking_problem().is_some())
             .on_click(cx.listener(|s, _, _, cx| s.toggle_play(cx)));
         let to_end = IconButton::new("to-end", IconName::SkipForward, "Go to the end")
             .keys("end")
             .disabled(still)
             .on_click(cx.listener(|s, _, _, cx| s.seek_to_end(cx)));
 
-        // Unboxed Scissors toggle matching the vertical inspector rail tabs: no box
-        // or resting border; accent icon colour signals Cut mode is active.
-        let cut_active = self.cut_mode;
-        let cut_tip = if cut_active {
-            if self.cut_pending_start.is_some() {
-                "Click end point to cut fragment, or press Escape"
-            } else {
-                "Drag across the clip (or click start & end) to cut"
-            }
-        } else {
-            "Cut a fragment from the track"
+        let cut_tip = match (self.cut_mode, self.cut_pending_start) {
+            (false, _) => "Cut a fragment from the track",
+            (true, None) => "Drag across the clip or click both ends to cut",
+            (true, Some(_)) => "Click the end of the cut or press Escape to start over",
         };
-        let cut_key = if cut_active { "escape" } else { "c" };
-        let (cut_tone, cut_hover_tone) = if cut_active {
-            (Tone::Accent, Tone::AccentHover)
-        } else {
-            (Tone::TextMuted, Tone::Text)
-        };
-        let cut_tool = div()
-            .id("cut-tool")
-            .group("cut-tool")
-            .role(Role::Button)
-            .aria_toggled(cut_active.into())
-            .aria_label("Cut fragment")
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_none()
-            .size(px(size::CONTROL))
-            .rounded(px(radius::CONTROL))
-            .border_1()
-            .border_color(transparent_black())
-            .when(still, |el| el.opacity(opacity::DISABLED))
-            .when(!still, |el| {
-                el.cursor_pointer()
-                    .hover(|s| s.bg(Tone::Hover))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|s, _: &MouseDownEvent, w, cx| {
-                            w.prevent_default();
-                            s.toggle_cut_mode(cx);
-                        }),
-                    )
-            })
-            .child(
-                svg()
-                    .path(IconName::Scissors.path())
-                    .flex_none()
-                    .size(px(size::ICON))
-                    .text_color(cut_tone)
-                    .when(!still, |el| {
-                        el.group_hover("cut-tool", move |s| s.text_color(cut_hover_tone))
-                    }),
-            )
-            .tooltip(ui::tooltip(cut_tip, Some(cut_key)));
+        let cut_tool = IconButton::new("cut-tool", IconName::Scissors, cut_tip)
+            .toggled(self.cut_mode)
+            .keys("c")
+            .disabled(still)
+            .on_click(cx.listener(|s, _, _, cx| s.toggle_cut_mode(cx)));
 
         let zoomed = self.timeline_zoom > TIMELINE_ZOOM_MIN + 0.01;
-        let zoom_tip = if zoomed {
-            format!(
-                "Timeline zoom {:.1}\u{00d7} \u{00b7} Click to fit",
-                self.timeline_zoom
-            )
+        let scale = timeline_scale(self.timeline_zoom);
+        let tip = if zoomed && !still {
+            format!("Timeline zoom: {scale}. Fit the entire recording")
         } else {
-            "Zoom timeline (1\u{00d7} \u{2013} 8\u{00d7})".to_owned()
+            format!("Timeline zoom: {scale}")
         };
-        let zoom_icon = div()
-            .id("timeline-zoom-reset")
-            .group("tz-icon")
-            .role(Role::Button)
-            .aria_label(zoom_tip.clone())
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_none()
-            .size(px(size::CONTROL_SMALL))
-            .rounded(px(radius::CONTROL))
-            .when(!still && zoomed, |el| {
-                el.cursor_pointer()
-                    .hover(|s| s.bg(Tone::Hover))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|s, _: &MouseDownEvent, w, cx| {
-                            w.prevent_default();
-                            s.reset_timeline_zoom(w, cx);
-                        }),
-                    )
-            })
-            .child(
-                svg()
-                    .path(IconName::MoveHorizontal.path())
-                    .flex_none()
-                    .size(px(size::ICON_SMALL))
-                    .text_color(if zoomed {
-                        Tone::Accent
-                    } else {
-                        Tone::TextMuted
-                    }),
-            )
-            .tooltip(move |w, cx| Tooltip::new(zoom_tip.clone()).build(w, cx));
+        let tone = if zoomed {
+            Tone::Accent
+        } else {
+            Tone::TextMuted
+        };
+        let zoom_fit = transport_action("timeline-zoom-reset", tip, zoomed && !still)
+            .w(px(size::TIMELINE_SCALE))
+            .when(still, |b| b.opacity(opacity::DISABLED))
+            .child(components::glyph(
+                IconName::MoveHorizontal,
+                size::ICON_SMALL,
+                tone,
+            ))
+            .child(mono(scale, font::SMALL, tone))
+            .on_click(cx.listener(|s, _, w, cx| s.reset_timeline_zoom(w, cx)));
 
         let zoom_slider = CompactSlider::new(
             &self.timeline_zoom_slider,
@@ -836,64 +801,52 @@ impl Studio {
         )
         .disabled(still);
 
-        let kept_len = self.kept_duration();
-        let time = if self.has_clip_edits() {
-            format!(
-                "{} / {} \u{00b7} {}",
-                timecode(playhead.time()),
-                timecode(playhead.duration()),
-                playhead::duration(kept_len)
-            )
-        } else {
-            format!(
-                "{} / {}",
-                timecode(playhead.time()),
-                timecode(playhead.duration())
-            )
-        };
+        let time = row()
+            .flex_none()
+            .child(mono(timecode(playhead.time()), font::SMALL, Tone::Text))
+            .child(mono(
+                format!(" / {}", timecode(playhead.duration())),
+                font::SMALL,
+                Tone::TextMuted,
+            ));
+        let edited = self.has_clip_edits();
         let mut facts = Vec::new();
+        if edited {
+            facts.push(format!("{} kept", playhead::duration(self.kept_duration())));
+        }
         if let Some((w, h)) = take.source.map(|source| source.size) {
-            facts.push(format!("{w}\u{00d7}{h}"));
+            facts.push(format!("{w}×{h}"));
         }
         facts.push(format!("{} fps", take.info.fps));
-        let facts = small(facts.join(" \u{00b7} "), Tone::TextMuted)
+        // At minimum width, wrap the facts as a unit onto the second line.
+        // Playback stays centred and the frame rate isn't lost to an ellipsis.
+        let details = row()
+            .flex_1()
             .min_w_0()
-            .truncate();
+            .flex_wrap()
+            .gap_x(px(space::M))
+            .child(time)
+            .child(
+                small(facts.join(" · "), Tone::TextMuted)
+                    .max_w_full()
+                    .truncate(),
+            );
 
-        let reset_edits = (self.has_clip_edits() && !still).then(|| {
-            div()
-                .id("reset-clip-edits")
-                .group("reset-edits")
-                .role(Role::Button)
-                .aria_label("Reset trim and cuts")
-                .flex()
-                .items_center()
-                .gap(px(space::XS))
-                .px(px(space::S))
-                .h(px(size::CONTROL_SMALL))
-                .rounded(px(radius::CONTROL))
-                .cursor_pointer()
-                .hover(|s| s.bg(Tone::Hover))
-                .child(
-                    svg()
-                        .path(IconName::RotateCcw.path())
-                        .flex_none()
-                        .size(px(size::ICON_SMALL))
-                        .text_color(Tone::TextMuted)
-                        .group_hover("reset-edits", |s| s.text_color(Tone::Text)),
-                )
-                .child(
-                    small("Reset", Tone::TextMuted)
-                        .group_hover("reset-edits", |s| s.text_color(Tone::Text)),
-                )
-                .tooltip(ui::tooltip("Restore trimmed ends and cut fragments", None))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|s, _: &MouseDownEvent, w, cx| {
-                        w.prevent_default();
-                        s.reset_clip_edits(cx);
-                    }),
-                )
+        let reset_edits = edited.then(|| {
+            transport_action(
+                "reset-clip-edits",
+                "Restore trimmed ends and cut fragments",
+                !still,
+            )
+            .px(px(space::XS))
+            .when(still, |b| b.opacity(opacity::DISABLED))
+            .child(components::glyph(
+                IconName::RotateCcw,
+                size::ICON_SMALL,
+                Tone::TextMuted,
+            ))
+            .child(small("Reset", Tone::TextMuted))
+            .on_click(cx.listener(|s, _, _, cx| s.reset_clip_edits(cx)))
         });
 
         let tools_divider = div()
@@ -902,25 +855,19 @@ impl Studio {
             .bg(Tone::BorderStrong);
 
         Some(
-            bar.leading(
-                row()
-                    .min_w_0()
-                    .gap(px(space::M))
-                    .child(mono(time, font::SMALL, Tone::TextMuted).flex_none())
-                    .child(facts),
-            )
-            .center(to_start)
-            .center(play)
-            .center(to_end)
-            .trailing(
-                row()
-                    .flex_none()
-                    .gap(px(space::S))
-                    .children(reset_edits)
-                    .child(cut_tool)
-                    .child(tools_divider)
-                    .child(row().gap(px(space::XS)).child(zoom_icon).child(zoom_slider)),
-            ),
+            bar.leading(details)
+                .center(to_start)
+                .center(play)
+                .center(to_end)
+                .trailing(
+                    row()
+                        .flex_none()
+                        .gap(px(space::XS))
+                        .children(reset_edits)
+                        .child(cut_tool)
+                        .child(tools_divider)
+                        .child(row().gap(px(space::XS)).child(zoom_fit).child(zoom_slider)),
+                ),
         )
     }
 
@@ -1909,6 +1856,19 @@ mod tests {
 
     /// Room a "2×" label takes with its padding, about what the interface font gives.
     const NEED: f32 = 24.;
+
+    #[test]
+    fn timeline_scale_keeps_quarter_steps_and_limits_trackpad_precision() {
+        for (zoom, label) in [
+            (1., "1×"),
+            (1.25, "1.25×"),
+            (4.5, "4.5×"),
+            (7.638, "7.64×"),
+            (8., "8×"),
+        ] {
+            assert_eq!(super::timeline_scale(zoom), label);
+        }
+    }
 
     #[test]
     fn a_zoom_wide_enough_for_its_label_keeps_its_span() {

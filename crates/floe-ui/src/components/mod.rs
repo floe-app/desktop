@@ -60,7 +60,7 @@ fn shows_focus(focus: &FocusHandle, window: &Window) -> bool {
 /// Keeps keyboard focus where it is when a control is pressed with the pointer. Mouse
 /// listeners run before the one that moves focus on a press, so preventing the
 /// default here stops it.
-fn keep_focus(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
+pub(super) fn keep_focus(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
     window.prevent_default();
 }
 
