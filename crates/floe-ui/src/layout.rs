@@ -2,6 +2,27 @@
 use crate::design::size;
 use gpui::{Pixels, Size, px};
 
+/// The presence of a project decides which controls are mounted and which
+/// shortcuts work. Capture takes precedence over a previously open project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Screen {
+    Start,
+    Capture,
+    Editor,
+}
+
+impl Screen {
+    pub fn for_state(project_open: bool, recording: bool) -> Self {
+        if recording {
+            Self::Capture
+        } else if project_open {
+            Self::Editor
+        } else {
+            Self::Start
+        }
+    }
+}
+
 /// The window always fits the inspector, frame, transport and timeline.
 pub fn min_window() -> Size<Pixels> {
     gpui::size(px(size::WINDOW_MIN_W), px(size::WINDOW_MIN_H))
@@ -12,7 +33,17 @@ const _: () = assert!(size::WINDOW_MIN_W <= 1280. && size::WINDOW_MIN_H <= 720.)
 
 #[cfg(test)]
 mod tests {
+    use super::Screen;
     use crate::design::{size, space};
+
+    #[test]
+    fn editor_tools_only_belong_to_a_visible_project() {
+        assert_eq!(Screen::for_state(false, false), Screen::Start);
+        assert_eq!(Screen::for_state(true, false), Screen::Editor);
+        for open in [false, true] {
+            assert_eq!(Screen::for_state(open, true), Screen::Capture);
+        }
+    }
 
     #[test]
     fn the_frame_uses_all_the_space_to_the_left_of_the_rail() {

@@ -433,11 +433,7 @@ impl Studio {
     fn inspector_card(&self, cx: &Context<Self>) -> Div {
         let page = self.shown_page();
         let header = panel_header(page.name());
-        let content = if self.take.is_none() {
-            div().child(small("Open a project to style it.", Tone::TextMuted))
-        } else {
-            self.page_controls(page, cx)
-        };
+        let content = self.page_controls(page, cx);
         let body_inner = if self.page_transition > 0 && self.recording().is_none() {
             let dir = self.page_direction;
             content

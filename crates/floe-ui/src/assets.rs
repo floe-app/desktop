@@ -3,6 +3,9 @@
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
+/// The existing app mark is only used on the start screen, never in a frame.
+pub(super) const MARK: &str = "floe-mark.png";
+
 gpui::assets::icon_assets!(
     StudioIcons,
     [
@@ -35,6 +38,11 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == MARK {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/floe-mark.png"
+            ))));
+        }
         match StudioIcons.load(path)? {
             Some(icon) => Ok(Some(icon)),
             None => gpui::assets::Assets.load(path),

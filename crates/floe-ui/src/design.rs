@@ -175,6 +175,9 @@ pub mod opacity {
 pub mod size {
     use super::space;
     pub const TOP_BAR: f32 = 48.;
+    /// The launcher and any explanation of missing recording support share a width.
+    pub const START: f32 = NOTICE;
+    pub const START_MARK: f32 = 2. * CONTROL;
     /// Height of a button, and the side of an icon button.
     pub const CONTROL: f32 = 32.;
     /// The side of a small icon button, such as a toast's close button.

@@ -65,7 +65,7 @@ fn keep_focus(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
 }
 
 /// An icon from GPUI Kit's Lucide set, `side` pixels square, drawn in `tone`.
-fn glyph(icon: IconName, side: f32, tone: Tone) -> Svg {
+pub(super) fn glyph(icon: IconName, side: f32, tone: Tone) -> Svg {
     svg()
         .path(icon.path())
         .flex_none()

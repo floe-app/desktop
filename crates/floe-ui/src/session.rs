@@ -142,7 +142,7 @@ impl Studio {
             cx.notify();
             return;
         }
-        if self.busy() || !self.can_record() {
+        if !self.can_record() {
             return;
         }
         match Recording::start(recording_look(self.scene()), &self.settings) {

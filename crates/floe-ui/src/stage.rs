@@ -27,48 +27,26 @@ impl Studio {
             .w_full()
             .items_center()
             .justify_center()
-            // The composed frame brings its own backdrop; the well only shows behind
-            // hints, so a frame never sits in black bars.
-            .when(self.take.is_none(), |el| el.bg(Tone::Canvas))
             .rounded(px(radius::LARGE))
             .overflow_hidden()
             .flex_1()
             .min_h(px(size::CANVAS_MIN));
-        // While recording, the well says how to stop and what is being recorded. No
-        // frame of the take open before stays: it would read as the one recording.
-        if let Some(phase) = self.phase() {
-            return well.child(self.recording_hint(phase, cx));
+        match self.problem_in_frame() {
+            Some(problem) => well.child(self.problem_view(problem, cx)),
+            None => well.child(self.frame_view(cx)),
         }
-        // A missing requirement is explained where its absence shows: in place of a
-        // frame that cannot be read, or of the hint to record.
-        if let Some(problem) = self.problem_in_frame() {
-            return well.child(self.problem_view(problem, cx));
-        }
-        if self.take.is_some() {
-            return well.child(self.frame_view(cx));
-        }
-        // Without a take, the well says how to start, once FFmpeg is known to work.
-        well.when(!self.busy() && self.tools_checked, |el| {
-            el.child(
-                col()
-                    .items_center()
-                    .gap(px(space::S))
-                    .child(key_hint("r", "to record", cx))
-                    .child(key_hint("secondary-o", "to open a project", cx)),
-            )
-        })
     }
 
     /// The selected take's frame is on screen, so messages sit inside it.
     pub(super) fn shows_frame(&self) -> bool {
-        self.take.is_some() && self.phase().is_none() && self.problem_in_frame().is_none()
+        self.screen() == Screen::Editor && self.problem_in_frame().is_none()
     }
 
     /// The well while recording: the key that ends it, and under it what the take
     /// will hold. Drawn once per phase and never animated, so the window keeps still
     /// in the recording. Saving keeps the key line's room, so the facts don't move
     /// when the key no longer applies.
-    fn recording_hint(&self, phase: Phase, cx: &App) -> Div {
+    pub(super) fn recording_hint(&self, phase: Phase, cx: &App) -> Div {
         let key = match phase {
             Phase::Starting => key_hint("r", "to cancel", cx),
             Phase::Recording | Phase::Saving => key_hint("r", "to stop", cx),

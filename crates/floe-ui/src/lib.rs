@@ -17,6 +17,7 @@ mod saves;
 mod session;
 mod settings_panel;
 mod stage;
+mod start;
 mod still;
 mod timeline;
 mod ui;
@@ -29,6 +30,7 @@ use floe_core::Scene;
 use gpui::assets::IconName;
 use gpui::component::{Sizable as _, progress::Progress};
 use gpui::{component::WindowExt, prelude::*, *};
+use layout::Screen;
 pub use layout::min_window;
 use std::{
     path::{Path, PathBuf},
@@ -235,9 +237,18 @@ pub struct Studio {
 struct Desk(WeakEntity<Studio>);
 impl Render for Desk {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.0
-            .update(cx, |s, cx| s.workspace(cx))
-            .unwrap_or_else(|_| div().id("closed"))
+        let hint = self
+            .0
+            .update(cx, |s, cx| {
+                s.phase().map(|phase| s.recording_hint(phase, cx))
+            })
+            .ok()
+            .flatten();
+        col()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .children(hint)
     }
 }
 /// Interface font: the platform face, or Inter on Linux when it is installed. On
@@ -542,6 +553,9 @@ impl Studio {
     fn scene(&self) -> Scene {
         self.scene.clone()
     }
+    fn screen(&self) -> Screen {
+        Screen::for_state(self.take.is_some(), self.recording().is_some())
+    }
     fn busy(&self) -> bool {
         !matches!(self.activity, Activity::Idle)
     }
@@ -563,7 +577,22 @@ impl Studio {
     /// The project tools and filename share the left edge. Only the stem can
     /// shrink, so a long name never pushes the recording controls off screen.
     fn top_bar(&self, w: &Window, cx: &Context<Self>) -> Div {
-        let left = self.project_controls(w, cx);
+        let bar = row()
+            .w_full()
+            .h(px(size::TOP_BAR))
+            .flex_none()
+            .px(px(space::S))
+            .gap(px(space::M))
+            .child(self.project_controls(w, cx));
+        if self.screen() == Screen::Capture {
+            // Stop stays under the pointer when recording from the editor, but
+            // the previous project's Export button is no longer in the focus tree.
+            return bar
+                .when(self.take.is_some(), |el| {
+                    el.pr(px(space::S + size::ACTION + space::XS))
+                })
+                .child(self.record_button(cx));
+        }
         let settings = IconButton::new("settings", IconName::Settings, "Settings")
             .keys("secondary-,")
             .disabled(self.busy())
@@ -585,14 +614,7 @@ impl Studio {
             .child(div().w(px(space::XS)).flex_none())
             .child(self.record_button(cx))
             .children(self.export_button(cx));
-        row()
-            .w_full()
-            .h(px(size::TOP_BAR))
-            .flex_none()
-            .px(px(space::S))
-            .gap(px(space::M))
-            .child(left)
-            .child(right)
+        bar.child(right)
     }
     /// Record, which becomes Cancel, Stop and Saving… in the same place and width.
     /// Record is tinted red with a red dot, so it reads as the button that records
@@ -603,11 +625,7 @@ impl Studio {
             Some(Phase::Starting) => ("Cancel", "Cancel recording start", true),
             Some(Phase::Recording) => ("Stop", "Stop recording", true),
             Some(Phase::Saving) => ("Saving…", "Saving the take", false),
-            None => (
-                "Record",
-                "Start recording",
-                self.can_record() && !self.busy(),
-            ),
+            None => ("Record", "Start recording", self.can_record()),
         };
         // Stop shows a square, the other states the dot; Saving… shows the spinner.
         let (kind, mark) = if self.phase() == Some(Phase::Recording) {
@@ -811,13 +829,15 @@ impl Studio {
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.arm_toast(cx);
-        let desk = if self.recording().is_some() {
-            self.desk
+        let screen = self.screen();
+        let desk = match screen {
+            Screen::Start => self.start_view(cx).into_any_element(),
+            Screen::Capture => self
+                .desk
                 .clone()
                 .cached(StyleRefinement::default().size_full())
-                .into_any_element()
-        } else {
-            self.workspace(cx).into_any_element()
+                .into_any_element(),
+            Screen::Editor => self.workspace(cx).into_any_element(),
         };
         col()
             .id("studio")
@@ -843,20 +863,43 @@ impl Render for Studio {
                     cx.stop_propagation();
                     return;
                 }
-                // Arrows move the playhead, held too, so holding one scrubs. A focused
-                // slider takes them first and stops them here.
+                if w.has_active_dialog(cx) {
+                    return;
+                }
+                // The launcher and the editor share just these actions. In
+                // capture, toggle still stops even if a tool check has changed.
+                if !e.is_held && !m.modified() && k.key == "r" {
+                    s.toggle(w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if !e.is_held
+                    && m.secondary(cx)
+                    && !m.alt
+                    && !m.shift
+                    && matches!(k.key.as_str(), "," | "o")
+                {
+                    if k.key == "," {
+                        s.open_settings(w, cx);
+                    } else {
+                        s.choose_project(w, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                // Hidden editor shortcuts must not change the next project's
+                // inspector or the scene kept behind a recording.
+                if s.screen() != Screen::Editor {
+                    return;
+                }
+                // Held arrows scrub. A focused slider consumes them first.
                 let plain = !m.control && !m.alt && !m.platform && !m.function;
-                if plain && matches!(k.key.as_str(), "left" | "right") && !w.has_active_dialog(cx) {
+                if plain && matches!(k.key.as_str(), "left" | "right") {
                     s.nudge(k.key == "right", m.shift, w, cx);
                     cx.stop_propagation();
                     return;
                 }
-                if e.is_held || w.has_active_dialog(cx) {
-                    return;
-                }
-                if k.key == "," && m.secondary(cx) && !m.alt && !m.shift {
-                    s.open_settings(w, cx);
-                    cx.stop_propagation();
+                if e.is_held {
                     return;
                 }
                 // Undo and redo: Ctrl+Z and Shift+Ctrl+Z (Cmd on macOS), and Ctrl+Y
@@ -877,12 +920,8 @@ impl Render for Studio {
                     cx.stop_propagation();
                     return;
                 }
-                if m.secondary(cx) && !m.shift {
-                    match (k.key.as_str(), m.alt) {
-                        ("o", false) => s.choose_project(w, cx),
-                        ("b", true) => s.fold_inspector(cx),
-                        _ => return,
-                    }
+                if k.key == "b" && m.secondary(cx) && m.alt && !m.shift {
+                    s.fold_inspector(cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -890,7 +929,6 @@ impl Render for Studio {
                     return;
                 }
                 match k.key.as_str() {
-                    "r" if s.can_record() => s.toggle(w, cx),
                     "e" => s.open_export(w, cx),
                     "space" => s.toggle_play(cx),
                     "home" => s.seek_to(0., cx),
@@ -917,7 +955,7 @@ impl Render for Studio {
                 }
                 cx.stop_propagation();
             }))
-            .child(self.top_bar(w, cx))
+            .when(screen != Screen::Start, |el| el.child(self.top_bar(w, cx)))
             .child(div().flex_1().min_h_0().w_full().child(desk))
             // With a take's frame on screen the toast sits inside it; otherwise it
             // floats at the bottom of the window.

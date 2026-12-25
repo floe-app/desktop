@@ -15,7 +15,10 @@ impl Studio {
     }
 
     pub(super) fn can_record(&self) -> bool {
-        self.recording_problem().is_none()
+        self.tools_checked
+            && self.recording_problem().is_none()
+            && !self.busy()
+            && !self.editing_scene()
     }
 
     /// Why Export is disabled, if it is.
@@ -78,36 +81,36 @@ impl Studio {
     /// It scrolls on its own when a short window leaves the frame area too little
     /// room for it.
     pub(super) fn problem_view(&self, problem: &Problem, cx: &Context<Self>) -> Stateful<Div> {
-        let retry = from_ffmpeg(problem);
         div()
             .id("requirement-scroll")
             .size_full()
             .overflow_y_scroll()
             .flex()
-            .child(
-                col()
-                    .id("requirement")
-                    .role(Role::Group)
-                    .aria_label(problem.title())
-                    .m_auto()
-                    .p(px(space::L))
-                    .w_full()
-                    .max_w(px(size::NOTICE))
-                    .gap(px(space::S))
-                    .child(text(problem.title(), Tone::Text))
-                    .child(text(problem.detail(), Tone::TextMuted))
-                    .child(text(problem.next_step(), Tone::TextMuted))
-                    .when(retry, |el| {
-                        el.child(
-                            row().pt(px(space::S)).child(
-                                Button::new("check-again", Kind::Secondary, "Check again")
-                                    .accessibility_label("Check FFmpeg again")
-                                    .loading(self.checking_tools)
-                                    .on_click(cx.listener(|s, _, _, cx| s.check_tools(cx))),
-                            ),
-                        )
-                    }),
-            )
+            .child(self.problem_notice(problem, cx).m_auto())
+    }
+
+    pub(super) fn problem_notice(&self, problem: &Problem, cx: &Context<Self>) -> Stateful<Div> {
+        col()
+            .id("requirement")
+            .role(Role::Group)
+            .aria_label(problem.title())
+            .p(px(space::L))
+            .w_full()
+            .max_w(px(size::NOTICE))
+            .gap(px(space::S))
+            .child(text(problem.title(), Tone::Text))
+            .child(text(problem.detail(), Tone::TextMuted))
+            .child(text(problem.next_step(), Tone::TextMuted))
+            .when(from_ffmpeg(problem), |el| {
+                el.child(
+                    row().pt(px(space::S)).child(
+                        Button::new("check-again", Kind::Secondary, "Check again")
+                            .accessibility_label("Check FFmpeg again")
+                            .loading(self.checking_tools)
+                            .on_click(cx.listener(|s, _, _, cx| s.check_tools(cx))),
+                    ),
+                )
+            })
     }
 }
 
