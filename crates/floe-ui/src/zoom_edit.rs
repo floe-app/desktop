@@ -168,7 +168,7 @@ impl Studio {
         self.selected_zoom = id;
         self.sync_selected_zoom_slider(w, cx);
         if id.is_some() && open_inspector {
-            self.show_zoom_page(cx);
+            self.show_page(Page::Zoom, cx);
         }
         cx.notify();
     }
@@ -185,7 +185,7 @@ impl Studio {
     /// clip segment without overlapping an existing zoom.
     pub(super) fn can_add_zoom_at(&self, at: f64) -> bool {
         let duration = self.zoom_duration();
-        if duration < MIN_ZOOM_DURATION || self.take.is_none() || self.style_locked() {
+        if duration < MIN_ZOOM_DURATION || self.style_locked() {
             return false;
         }
         let at = at.clamp(0.0, duration);
@@ -227,7 +227,7 @@ impl Studio {
     /// segment, selects it, opens the Zoom inspector and seeks into the new zoom so
     /// the frame shows its effect at once.
     pub(super) fn add_zoom_at(&mut self, at: f64, w: &mut Window, cx: &mut Context<Self>) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         let duration = self.zoom_duration();
@@ -254,7 +254,7 @@ impl Studio {
         self.refresh_zooms();
         self.selected_zoom = Some(id);
         self.sync_selected_zoom_slider(w, cx);
-        self.show_zoom_page(cx);
+        self.show_page(Page::Zoom, cx);
         if let Some(seg) = self.zooms.iter().find(|z| z.id == id).copied()
             && let Some(playhead) = self.playhead.as_mut()
         {
@@ -269,7 +269,7 @@ impl Studio {
 
     /// Removes zoom segment `id` and saves the scene as one undoable step.
     pub(super) fn delete_zoom_by_id(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         if self
@@ -315,7 +315,7 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         self.exit_cut_mode(cx);
@@ -352,7 +352,7 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         self.exit_cut_mode(cx);
@@ -418,7 +418,7 @@ impl Studio {
     /// Handles the per-zoom depth slider for the currently selected zoom segment.
     pub(super) fn turn_selected_zoom(&mut self, e: &SliderEvent, cx: &mut Context<Self>) {
         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = e;
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         let Some(id) = self.selected_zoom else {
@@ -441,7 +441,7 @@ impl Studio {
         commit: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         let Some(id) = self.selected_zoom else {
@@ -459,7 +459,7 @@ impl Studio {
 
     /// Toggles automatic click-to-zoom while keeping any manual zoom segments intact.
     pub(super) fn toggle_auto_zoom(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         self.scene.zoom.enabled = on;
@@ -480,20 +480,6 @@ impl Studio {
         }
         self.restyled_scene(cx);
         cx.notify();
-    }
-
-    /// Switches the inspector to `Page::Zoom`, unfolding it if currently folded.
-    fn show_zoom_page(&mut self, cx: &mut Context<Self>) {
-        if !self.inspector_open {
-            self.page = Page::Zoom;
-            self.fold_inspector(cx);
-        } else if self.page != Page::Zoom {
-            if self.recording().is_none() {
-                self.page_direction = 1.;
-                self.page_transition += 1;
-            }
-            self.page = Page::Zoom;
-        }
     }
 
     /// Commits the scene, re-resolves zooms and refreshes the frame still.

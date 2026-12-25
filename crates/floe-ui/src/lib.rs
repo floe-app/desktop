@@ -656,10 +656,13 @@ impl Studio {
     /// Fold the inspector from its rail or shortcut. While the slot animates the
     /// existing still fills it; only the final size warrants another decode.
     fn fold_inspector(&mut self, cx: &mut Context<Self>) {
+        if self.style_locked() {
+            return;
+        }
         self.page_transition = 0;
         let was_open = self.inspector_open;
         self.inspector_open = !was_open;
-        if self.recording().is_some() || cx.reduce_motion() {
+        if cx.reduce_motion() {
             self.inspector_motion = None;
             self.inspector_timer = None;
         } else {
@@ -686,7 +689,6 @@ impl Studio {
                 .ok();
             }));
         }
-        self.repaint_desk(cx);
         cx.notify();
     }
 

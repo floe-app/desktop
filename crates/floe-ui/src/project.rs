@@ -141,6 +141,8 @@ impl Studio {
                 source: None,
             }
         });
+        self.page = self.page.for_project(self.has_pointer_track());
+        self.page_transition = 0;
         self.apply_look(scene, w, cx);
         self.place_playhead(self.take.as_ref().map(|t| t.info), w, cx);
         self.refresh_zooms();

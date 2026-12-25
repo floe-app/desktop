@@ -94,6 +94,16 @@ impl Page {
         }
     }
 
+    /// Resolve the page once on project change. The selected tab and the page
+    /// a click would fold must agree, even after losing the pointer track.
+    pub(super) fn for_project(self, has_pointer: bool) -> Self {
+        if self.unavailable(has_pointer).is_some() {
+            Self::default()
+        } else {
+            self
+        }
+    }
+
     /// Manual zooms work even on old takes whose cursor is baked into the video.
     fn unavailable(self, has_pointer: bool) -> Option<&'static str> {
         match self {
@@ -114,7 +124,11 @@ impl Studio {
     /// Recording and export read the look, so it cannot change under them. Reading the
     /// still does not lock it: a change made meanwhile is read once that frame lands.
     pub(super) fn style_locked(&self) -> bool {
-        self.busy()
+        self.take.is_none() || self.busy()
+    }
+
+    fn history_locked(&self) -> bool {
+        self.style_locked() || self.editing_scene() || self.timeline_pan.is_some()
     }
 
     /// Follow the sliders. A drag updates the numbers; letting go saves and redraws.
@@ -163,13 +177,7 @@ impl Studio {
     /// Undo (`back`) or redo one change to the look, zooms, cuts or trim: the scene
     /// is saved into the take again, and the sliders, zooms, playhead and still follow.
     pub(super) fn step_history(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.style_locked()
-            || self.take.is_none()
-            || self.trimming.is_some()
-            || self.zoom_drag.is_some()
-            || self.cut_drag.is_some()
-            || self.timeline_pan.is_some()
-        {
+        if self.history_locked() {
             return;
         }
         let state = if back {
@@ -199,7 +207,7 @@ impl Studio {
         if self.take.is_none() || self.recording().is_some() {
             return Vec::new();
         }
-        let locked = self.style_locked();
+        let locked = self.history_locked();
         let button = |back: bool| {
             let (id, icon, tip, keys, enabled) = if back {
                 (
@@ -228,7 +236,7 @@ impl Studio {
 
     fn turn(&mut self, dial: Dial, e: &SliderEvent, cx: &mut Context<Self>) {
         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = e;
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         dial.set(&mut self.scene, value.start());
@@ -242,7 +250,7 @@ impl Studio {
     }
 
     fn pick_backdrop(&mut self, b: Backdrop, w: &mut Window, cx: &mut Context<Self>) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         self.scene.background = b.background();
@@ -256,7 +264,7 @@ impl Studio {
     }
 
     fn flip(&mut self, toggle: Toggle, on: bool, cx: &mut Context<Self>) {
-        if self.style_locked() || self.take.is_none() {
+        if self.style_locked() {
             return;
         }
         match toggle {
@@ -331,54 +339,49 @@ impl Studio {
             .on_change(cx.listener(move |s, on: &bool, _, cx| s.flip(toggle, *on, cx)))
     }
 
-    /// Open `page` in the inspector, unfolding it if it was folded away. The tab of
-    /// the page already on screen folds the inspector, as side bars in editors do.
-    fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if page.unavailable(self.has_pointer_track()).is_some() {
-            return;
+    fn page_problem(&self, page: Page) -> Option<&'static str> {
+        if self.style_locked() {
+            Some("wait for the current operation to finish")
+        } else {
+            page.unavailable(self.has_pointer_track())
         }
-        if self.inspector_open && self.page == page {
-            self.fold_inspector(cx);
+    }
+
+    /// A timeline selection reveals its page without toggling an already open
+    /// panel. Only explicitly pressing the current tab folds the inspector.
+    pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page_problem(page).is_some() {
             return;
         }
         let previous = self.page;
         self.page = page;
-        if self.inspector_open {
-            if self.recording().is_none() && previous != page {
-                self.page_direction = if (page as usize) > (previous as usize) {
-                    1.
-                } else {
-                    -1.
-                };
-                self.page_transition += 1;
-            }
-            cx.notify();
-        } else {
+        if !self.inspector_open {
             self.fold_inspector(cx);
+        } else if previous != page {
+            self.page_direction = if (page as usize) > (previous as usize) {
+                1.
+            } else {
+                -1.
+            };
+            self.page_transition += 1;
+            cx.notify();
         }
     }
 
-    /// The page the inspector shows: the one last opened, unless it has nothing to
-    /// style on this take.
-    fn shown_page(&self) -> Page {
-        if self.page.unavailable(self.has_pointer_track()).is_some() {
-            Page::default()
-        } else {
-            self.page
-        }
-    }
-
-    /// The rail on the left of the inspector: a tab for each page of the inspector
-    /// and, under them, the tools.
     pub(super) fn rail(&self, cx: &Context<Self>) -> Rail {
-        let shown = self.shown_page();
         let tabs = Page::ALL.map(|page| {
-            let selected = self.inspector_open && page == shown;
+            let selected = self.inspector_open && page == self.page;
             RailTab::new(("inspector-page", page as usize), page.icon(), page.name())
                 .selected(selected)
                 .when(selected, |t| t.keys("secondary-alt-b"))
-                .unavailable(page.unavailable(self.has_pointer_track()))
-                .on_click(cx.listener(move |s, _, _, cx| s.open_page(page, cx)))
+                .unavailable(self.page_problem(page))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if s.inspector_open && page == s.page {
+                        s.fold_inspector(cx);
+                    } else {
+                        s.show_page(page, cx);
+                    }
+                }))
         });
         Rail::new("inspector-pages", "Inspector pages")
             .tabs(tabs)
@@ -431,7 +434,7 @@ impl Studio {
     /// The inspector card itself: pinned page title separated by a hairline from its
     /// scrollable controls.
     fn inspector_card(&self, cx: &Context<Self>) -> Div {
-        let page = self.shown_page();
+        let page = self.page;
         let header = panel_header(page.name());
         let content = self.page_controls(page, cx);
         let body_inner = if self.page_transition > 0 && self.recording().is_none() {
@@ -448,7 +451,7 @@ impl Studio {
             content.into_any_element()
         };
         let body = div()
-            .id("look-scroll")
+            .id(("inspector-scroll", page as usize))
             .flex_1()
             .min_h_0()
             .w_full()
@@ -524,19 +527,22 @@ impl Studio {
             let can_follow = self.has_pointer_track();
             let auto_seg = segment("zoom-focus-auto", "Auto", is_auto)
                 .disabled(locked || !can_follow)
-                .when(!can_follow, |s| {
-                    s.cursor_default()
-                        .opacity(opacity::DISABLED)
-                        .tooltip(tooltip("This take has no separate pointer track.", None))
+                .when(locked || !can_follow, |s| {
+                    s.cursor_default().opacity(opacity::DISABLED)
                 })
-                .when(!locked && can_follow, |s| {
+                .when(!can_follow, |s| {
+                    s.tooltip(tooltip("This take has no separate pointer track.", None))
+                })
+                .when(!locked && can_follow && !is_auto, |s| {
                     s.on_click(cx.listener(|s, _, _, cx| {
                         s.set_selected_zoom_focus(ZoomFocus::FollowCursor, true, cx)
                     }))
                 });
+            // Clicking Manual again must not reset a carefully aimed point.
             let manual_seg = segment("zoom-focus-manual", "Manual", !is_auto)
                 .disabled(locked)
-                .when(!locked, |s| {
+                .when(locked, |s| s.cursor_default().opacity(opacity::DISABLED))
+                .when(!locked && is_auto, |s| {
                     s.on_click(cx.listener(|s, _, _, cx| {
                         s.set_selected_zoom_focus(
                             ZoomFocus::Fixed {
@@ -579,9 +585,9 @@ impl Studio {
                         .justify_between()
                         .gap(px(space::S))
                         .child(
-                            row()
+                            col()
                                 .min_w_0()
-                                .gap(px(space::S))
+                                .gap(px(space::XXS))
                                 .child(
                                     small("Selected zoom", Tone::Accent)
                                         .font_weight(FontWeight::MEDIUM),
@@ -622,7 +628,9 @@ impl Studio {
                     format!("{n} zooms on the timeline. Click one to edit its depth or position.")
                 }
             };
-            let tip = if can_add {
+            let tip = if locked {
+                "Wait for the current operation to finish"
+            } else if can_add {
                 "Add a zoom at the playhead"
             } else {
                 "Move the playhead to an open spot on the timeline"
@@ -682,6 +690,16 @@ mod tests {
         assert!(Page::Cursor.unavailable(false).is_some());
         assert!(Page::Cursor.unavailable(true).is_none());
         assert!(Page::Zoom.unavailable(false).is_none());
+    }
+
+    #[test]
+    fn switching_projects_only_replaces_an_unavailable_page() {
+        for page in Page::ALL {
+            assert_eq!(page.for_project(true), page);
+            assert!(page.for_project(false).unavailable(false).is_none());
+        }
+        assert_eq!(Page::Cursor.for_project(false), Page::Look);
+        assert_eq!(Page::Zoom.for_project(false), Page::Zoom);
     }
 
     #[test]
